@@ -1,11 +1,11 @@
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
-import { mkdtemp, readFile, rm } from "node:fs/promises";
+import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
 import type { ReelOrder } from "../../src/modules/reel-studio/reel.model.js";
-import { render } from "../../src/modules/reel-studio/reel-render.js";
+import { render, testRenderIo } from "../../src/modules/reel-studio/reel-render.js";
 
 test("renders a branded reel, reuses vertical output, and applies caption edits on the same timeline", async () => {
   const dir = await mkdtemp(join(tmpdir(), "hub-reel-test-"));
@@ -20,7 +20,7 @@ test("renders a branded reel, reuses vertical output, and applies caption edits 
       readObject: async () => new Response(new Uint8Array(footage)),
       downloadDriveClip: async () => { throw new Error("Unexpected Drive access."); },
       transcribe: async () => [{ text: "Welcome home", start: 0.15, end: 1 }],
-      plan: async () => { plans++; return [{ clip: 0, start: 0, end: 2 }]; },
+      plan: async (...args) => { plans++; return testRenderIo.plan(...args); },
       putObject: async (key, body) => { outputs.set(key, body); },
     };
     const order: ReelOrder = {
@@ -34,9 +34,19 @@ test("renders a branded reel, reuses vertical output, and applies caption edits 
     const stages: string[] = [];
     const first = await render(order, AbortSignal.timeout(120_000), async stage => { stages.push(stage); }, "first", io);
     assert.equal(first.outputs.length, 4);
-    assert.equal(outputs.size, 3);
+    assert.equal(outputs.size, 4);
+    assert.ok(first.outputs[0]?.previewKey);
+    const preview = outputs.get(first.outputs[0].previewKey);
+    assert.ok(preview);
+    const previewPath = join(dir, "preview.mp4");
+    await writeFile(previewPath, preview);
+    const dimensions = execFileSync("ffprobe", ["-v", "error", "-select_streams", "v:0", "-show_entries", "stream=width,height",
+      "-of", "csv=p=0", previewPath], { encoding: "utf8" });
+    assert.equal(dimensions.trim(), "360,640");
     assert.equal(first.outputs[0]?.key, first.outputs[1]?.key);
     assert.equal(first.captionLines[0]?.text, "Welcome home");
+    assert.equal(first.timeline[0]?.clip, 0);
+    assert.ok((first.timeline[0]?.end ?? 0) > 2.9);
     assert.deepEqual(stages, ["clips", "watch", "cut", "style", "export", "check"]);
     const second = await render({
       ...order, ...first, revisions: [{ kind: "captions", note: "Correct greeting", paid: false, edits: [{ i: 0, text: "Welcome to the listing" }] }],

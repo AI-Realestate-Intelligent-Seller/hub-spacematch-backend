@@ -4,7 +4,7 @@ export type Clip = { id: string; name: string; role?: string; keys?: string[]; d
 export type Payment = { code: string; amount: number; kind: "order" | "revision"; status: "awaiting" | "sent" | "confirmed"; sentAt?: number; confirmedAt?: number; confirmedBy?: string; note?: string; test?: boolean };
 export type Caption = { i: number; start: number; end: number; text: string };
 export type Revision = { note: string; at?: number; paid: boolean; kind?: "captions"; edits?: { i: number; text: string }[] };
-export type Output = { format: string; key: string; version: number; size?: number };
+export type Output = { format: string; key: string; version: number; size?: number; previewKey?: string };
 export type EditSegment = { clip: number; start: number; end: number };
 
 export const reelAssets = pgTable("reel_assets", {

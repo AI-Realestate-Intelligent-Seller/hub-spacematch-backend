@@ -28,5 +28,5 @@ services:
       # Enter true for the shared Vercel test environment and false when testing ends.
       - key: REEL_TEST_PAYMENTS
         sync: false
-      # Add REEL_SCRIBE_KEY, REEL_PLANNER_KEY, and REEL_PLANNER_MODEL in the
-      # Render service environment if testing AI edits and timed captions.
+      # Add ELEVEN_LABS_API_KEY and ANTHROPICS_API_KEY in the Render service
+      # environment for timed captions and frame-guided editing.

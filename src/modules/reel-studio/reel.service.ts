@@ -29,7 +29,7 @@ const canConfirm = (actor: AuthUser) => staff(actor) && config.reelStudio.confir
 const assetKey = (id: string, part: number) => `reels/assets/${id}/${part}`;
 const freeRevisions = (row: ReelOrder) => Math.max(0, (tiers[row.tier as keyof typeof tiers]?.revisions ?? 0) - row.revisions.filter(r => !r.paid && r.kind !== "captions").length);
 const openPayment = (row: ReelOrder) => row.payments.find(p => p.status !== "confirmed");
-const paid = (row: ReelOrder) => row.payments.filter(p => p.status === "confirmed" && !p.test).reduce((sum, p) => sum + p.amount, 0) / 100;
+const paid = (row: Pick<ReelOrder, "payments">) => row.payments.filter(p => p.status === "confirmed" && !p.test).reduce((sum, p) => sum + p.amount, 0) / 100;
 
 async function account(actor: AuthUser, as?: string) {
   const owner = (as ?? actor.email).toLowerCase();
@@ -200,6 +200,8 @@ function publicOptions(options: ReelOrder["options"]) {
 }
 async function view(row: ReelOrder, includeCosts = false) {
   const payment = openPayment(row);
+  const outputs = row.outputs.filter(output => output.version === row.version);
+  const previewKey = outputs.find(output => output.previewKey)?.previewKey;
   return {
     _id: row.id, agentName: row.agentName, tierName: tiers[row.tier as keyof typeof tiers]?.name ?? row.tier,
     status: row.status, statusLabel: row.status.replaceAll("_", " "), statusNote: row.statusNote ?? undefined,
@@ -208,7 +210,8 @@ async function view(row: ReelOrder, includeCosts = false) {
     notes: row.notes ?? undefined, question: row.question ?? undefined, options: publicOptions(row.options), clips: row.clips.map(({ id, name, role }) => ({ id, name, role })),
     openPayment: payment ? paymentView(payment) : null, payments: row.payments.map(paymentView),
     revisions: row.revisions.map((r, i) => ({ ...r, n: i + 1, at: r.at ?? +row.createdAt })), freeRevisionsLeft: freeRevisions(row), captionLines: row.captionLines, version: row.version, canEditCaptions: !!row.timeline,
-    outputs: await Promise.all(row.outputs.filter(o => o.version === row.version).map(async o => ({ format: o.format, version: o.version, size: o.size, url: await signedDownloadUrl(o.key) }))),
+    previewUrl: previewKey ? await signedDownloadUrl(previewKey) : undefined,
+    outputs: await Promise.all(outputs.map(async o => ({ format: o.format, version: o.version, size: o.size, url: await signedDownloadUrl(o.key) }))),
     queueAhead: null, sampleUrl: null, costUsd: includeCosts ? row.legacyCostCredits * 0.0025 : 0, costCredits: includeCosts ? row.legacyCostCredits : 0, deliveryNote: row.deliveryNote ?? undefined,
   };
 }
@@ -219,16 +222,55 @@ export async function mine(actor: AuthUser, as?: string) {
   return Promise.all(rows.map(row => view(row)));
 }
 
-export async function queue(actor: AuthUser) {
+async function reviewRows(actor: AuthUser) {
   const isStaff = staff(actor);
   if (!isStaff && !canTest(actor)) throw forbidden("Payment review access required.");
-  const rows = await getOrm().select().from(reelOrders)
+  const rows = await getOrm().select({
+    id: reelOrders.id, agentName: reelOrders.agentName, tier: reelOrders.tier,
+    title: sql<string | null>`${reelOrders.options}->>'title'`,
+    status: reelOrders.status, createdAt: reelOrders.createdAt, free: reelOrders.free,
+    version: reelOrders.version, payments: reelOrders.payments, costCredits: reelOrders.legacyCostCredits,
+    revisionCount: sql<number>`jsonb_array_length(${reelOrders.revisions})`,
+  }).from(reelOrders)
     .where(isStaff ? undefined : and(eq(reelOrders.owner, actor.email.toLowerCase()), testOrder))
     .orderBy(desc(reelOrders.createdAt)).limit(300);
-  const revenue = rows.reduce((sum, row) => sum + paid(row), 0);
-  const owedToConfirm = rows.flatMap(row => row.payments).filter(p => p.status === "sent" && !p.test).reduce((sum, p) => sum + p.amount / 100, 0);
-  const cost = rows.reduce((sum, row) => sum + row.legacyCostCredits * 0.0025, 0);
-  return { orders: await Promise.all(rows.map(row => view(row, isStaff))), isStaff, canConfirm: canConfirm(actor), canTestPayments: canTest(actor), totals: { revenue, owedToConfirm, cost } };
+  return { rows, isStaff };
+}
+
+type ReviewRow = Awaited<ReturnType<typeof reviewRows>>["rows"][number];
+function reviewSummary(row: ReviewRow, isStaff: boolean) {
+  const costCredits = isStaff ? row.costCredits : 0;
+  return {
+    _id: row.id, agentName: row.agentName, tierName: tiers[row.tier as keyof typeof tiers]?.name ?? row.tier,
+    createdAt: +row.createdAt, free: !!row.free, testOrder: row.payments.some(payment => payment.test),
+    paid: paid(row), costCredits, costUsd: costCredits * 0.0025, revisionCount: row.revisionCount,
+  };
+}
+
+export async function queue(actor: AuthUser) {
+  const { rows, isStaff } = await reviewRows(actor);
+  return {
+    orders: rows.map(row => ({
+      ...reviewSummary(row, isStaff), version: row.version, title: row.title, status: row.status,
+      statusLabel: row.status.replaceAll("_", " "),
+      payments: row.status === "payment_sent" ? row.payments.filter(payment => payment.status === "sent").map(paymentView) : [],
+    })),
+    isStaff, canConfirm: canConfirm(actor), canTestPayments: canTest(actor),
+  };
+}
+
+export async function ledger(actor: AuthUser) {
+  const { rows, isStaff } = await reviewRows(actor);
+  const orders = rows.map(row => reviewSummary(row, isStaff));
+  const revenue = orders.reduce((sum, order) => sum + order.paid, 0);
+  const cost = orders.reduce((sum, order) => sum + order.costUsd, 0);
+  const owedToConfirm = rows.flatMap(row => row.payments)
+    .filter(payment => payment.status === "sent" && !payment.test).reduce((sum, payment) => sum + payment.amount / 100, 0);
+  return {
+    orders: orders.filter(order => order.paid > 0 || order.costCredits > 0 || order.testOrder),
+    isStaff,
+    totals: { revenue, owedToConfirm, cost },
+  };
 }
 
 export const actionBody = z.discriminatedUnion("action", [

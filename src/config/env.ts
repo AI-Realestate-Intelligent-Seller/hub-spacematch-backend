@@ -52,6 +52,9 @@ const EnvSchema = z.object({
   REEL_DRIVE_PRIVATE_KEY: optionalString,
   REEL_DRIVE_FOLDERS: z.string().default("{}"),
   REEL_SCRIBE_KEY: optionalString,
+  ANTHROPICS_API_KEY: optionalString,
+  ANTHROPIC_API_KEY: optionalString,
+  REEL_ANTHROPIC_MODEL: z.string().trim().min(1).default("claude-haiku-4-5"),
   REEL_PLANNER_KEY: optionalString,
   REEL_PLANNER_MODEL: optionalString,
 
@@ -148,16 +151,14 @@ export type Env = z.infer<typeof EnvSchema>;
 
 function loadEnv(): Env {
   const values = { ...process.env };
-  if (!values.REEL_SCRIBE_KEY?.trim()) {
-    values.REEL_SCRIBE_KEY = values.ELEVENLABS_API_KEY?.trim();
-    if (!values.REEL_SCRIBE_KEY && values.NODE_ENV !== "production") {
-      // ElevenLabs onboarding writes this key to the workspace root, while the API loads backend/.env.
-      try {
-        const workspaceEnv = readFileSync(new URL("../../../.env", import.meta.url), "utf8");
-        values.REEL_SCRIBE_KEY = parseDotenv(workspaceEnv).ELEVENLABS_API_KEY;
-      } catch (error) {
-        if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error;
-      }
+  values.REEL_SCRIBE_KEY = values.ELEVEN_LABS_API_KEY?.trim() || values.REEL_SCRIBE_KEY?.trim() || values.ELEVENLABS_API_KEY?.trim();
+  if (!values.REEL_SCRIBE_KEY && values.NODE_ENV !== "production") {
+    // The ElevenLabs CLI can write its key to the workspace root.
+    try {
+      const workspaceEnv = parseDotenv(readFileSync(new URL("../../../.env", import.meta.url), "utf8"));
+      values.REEL_SCRIBE_KEY = workspaceEnv.ELEVEN_LABS_API_KEY?.trim() || workspaceEnv.ELEVENLABS_API_KEY?.trim();
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error;
     }
   }
   const parsed = EnvSchema.safeParse(values);

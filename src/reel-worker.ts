@@ -57,11 +57,16 @@ async function renderJob(payload: Record<string, unknown>, attempts: number) {
     const useTestRenderer = testOrder && config.reelStudio.testPayments && !config.reelStudio.editingConfigured;
     if (testOrder && !config.reelStudio.testPayments) throw new Error("Test reel payments are disabled on the worker.");
     if (!useTestRenderer && !config.reelStudio.editingConfigured) throw new Error("AI reel editing is not configured on the worker.");
+    const deliveryNote = useTestRenderer
+      ? config.reelStudio.scribeKey
+        ? "ElevenLabs test. Clips were joined in order. Captions use the original speech when enabled."
+        : "Test render. Clips were joined in order. Add an ElevenLabs key for automatic captions."
+      : null;
     const output = await render(order, AbortSignal.any([stop.signal, AbortSignal.timeout(12 * 60_000)]), stage, randomUUID(), useTestRenderer ? testRenderIo : undefined);
     await db.transaction(async tx => {
       const [row] = await tx.update(reelOrders).set({
         ...output, outputs: [...order.outputs, ...output.outputs],
-        deliveryNote: useTestRenderer ? "Test render. Clips were joined in order. AI editing and captions require provider credentials." : null,
+        deliveryNote,
         status: "delivered", stage: null, statusNote: null, updatedAt: new Date(),
       }).where(current).returning({ id: reelOrders.id });
       if (row) await enqueue(REEL_NOTIFY, { id, event: "delivered" }, new Date(), tx);

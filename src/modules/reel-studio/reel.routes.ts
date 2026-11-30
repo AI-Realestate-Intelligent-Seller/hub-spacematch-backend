@@ -14,5 +14,6 @@ reelStudioRoutes.post("/assets", async (req, res) => { res.status(201).json(awai
 reelStudioRoutes.post("/assets/:id/complete", async (req, res) => { res.json(await service.finishUpload(req.user!, id.parse(req.params.id), service.asQuery.parse(req.body).as)); });
 reelStudioRoutes.get("/orders", async (req, res) => { res.json(await service.mine(req.user!, service.asQuery.parse(req.query).as)); });
 reelStudioRoutes.get("/queue", async (req, res) => { res.json(await service.queue(req.user!)); });
+reelStudioRoutes.get("/ledger", async (req, res) => { res.json(await service.ledger(req.user!)); });
 reelStudioRoutes.post("/orders", async (req, res) => { res.status(201).json(await service.place(req.user!, service.placeBody.parse(req.body))); });
 reelStudioRoutes.post("/orders/:id/actions", async (req, res) => { res.json(await service.transition(req.user!, id.parse(req.params.id), service.actionBody.parse(req.body))); });

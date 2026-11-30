@@ -10,6 +10,8 @@ function splitList(value: string): string[] {
     .filter(Boolean);
 }
 
+const anthropicKey = env.ANTHROPICS_API_KEY ?? env.ANTHROPIC_API_KEY;
+
 export const config = {
   env: env.NODE_ENV,
   isProduction: env.NODE_ENV === "production",
@@ -52,9 +54,11 @@ export const config = {
     driveKey: env.REEL_DRIVE_PRIVATE_KEY,
     driveFolders: env.REEL_DRIVE_FOLDERS,
     scribeKey: env.REEL_SCRIBE_KEY,
+    anthropicKey,
+    anthropicModel: env.REEL_ANTHROPIC_MODEL,
     plannerKey: env.REEL_PLANNER_KEY,
     plannerModel: env.REEL_PLANNER_MODEL,
-    editingConfigured: !!(env.REEL_SCRIBE_KEY && env.REEL_PLANNER_KEY && env.REEL_PLANNER_MODEL),
+    editingConfigured: !!(env.REEL_SCRIBE_KEY && (anthropicKey || (env.REEL_PLANNER_KEY && env.REEL_PLANNER_MODEL))),
   },
 
   reels: {
