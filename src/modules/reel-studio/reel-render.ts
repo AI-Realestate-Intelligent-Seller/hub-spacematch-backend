@@ -271,7 +271,7 @@ export async function render(order: ReelOrder, signal: AbortSignal, stage: (name
     const background = color(profile.bg);
     const grouped = ["pop", "karaoke", "outline"].includes(profile.caption);
     const subtitleStyles = [
-      `Style: Default,${font},46,${grouped ? accent : "&H00FFFFFF"},&H00FFFFFF,${profile.caption === "box" ? background : "&H00000000"},&H50000000,${profile.weight >= 650 ? -1 : 0},0,0,0,100,100,0,0,${profile.caption === "box" ? 3 : 1},3,0,${captionPosition},118,118,${captionMargin},1`,
+      `Style: Default,${font},76,${grouped ? accent : "&H00FFFFFF"},&H00FFFFFF,${profile.caption === "box" ? background : "&H00000000"},&H50000000,${profile.weight >= 650 ? -1 : 0},0,0,0,100,100,0,0,${profile.caption === "box" ? 3 : 1},4,0,${captionPosition},118,118,${captionMargin},1`,
       `Style: Brand,${font},52,${color(profile.text)},&H00FFFFFF,${background},${background},-1,0,0,0,100,100,0,0,3,6,0,8,70,70,300,1`,
     ];
     const safe = (value: unknown) => typeof value === "string" ? value.replace(/[{}\\\r\n]/g, " ").slice(0, 180) : "";
