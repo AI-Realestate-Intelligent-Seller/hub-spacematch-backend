@@ -8,13 +8,15 @@ import { badRequest, forbidden, notFound } from "../../utils/http-error.js";
 import { randomString } from "../../utils/id.js";
 import { publishedSummary } from "../cma-builder/cma-builder.public.js";
 import { countSignins, listSignins } from "../forms/form.repository.js";
-import { enqueue, enqueueMany } from "../jobs/job.service.js";
+import { enqueue, enqueueMany, enqueueUnique } from "../jobs/job.service.js";
 import * as users from "../users/user.service.js";
 import { publicAds, runningCounts } from "../listing-ads/listing-ad.service.js";
 import { onListingDeleted, onListingStatus } from "../listing-social/listing-social.service.js";
 import { type DigestRow, mailFeedbackToReview, mailMondayReminders, mailPlanApproved, mailSellerWeekly, mailTuesdayNudge } from "./listing.mail.js";
 import type { LaunchStepState, ListingEventRow, ListingLinks, ListingMetricRow, ListingRow, ListingSuggestionRow } from "./listing.model.js";
 import { syncListingSeller } from "./listing.lofty.js";
+import { JOB_ZILLOW_CHECK, pasteZillow } from "./listing.zillow.js";
+import { forwardingCode, zillowReportsFor } from "./listing.zillow-mail.js";
 import * as repo from "./listing.repository.js";
 import { computeRules, daysOn, type RuleInput } from "./listing.rules.js";
 import type {
@@ -250,6 +252,30 @@ export async function updateListing(actor: AuthUser, id: string, a: UpdateListin
   return toListing(updated);
 }
 
+/** "Filled in automatically" on the listing page: recent Zillow report days and scan health. */
+export async function zillowReports(actor: AuthUser, id: string) {
+  return zillowReportsFor(await mine(actor, id));
+}
+
+/** Forwarding setup: the Gmail confirmation code sent to the reports mailbox for this agent's address. */
+export async function zillowForwardingCode(actor: AuthUser, email: string) {
+  return { result: await forwardingCode(actor, email) };
+}
+
+/** "Paste from Zillow": numbers from the agent's own copy of the Zillow page (no automation touches Zillow). */
+export async function zillowPaste(actor: AuthUser, id: string, text: string, url?: string) {
+  const result = await pasteZillow(await mine(actor, id), text, url);
+  if ("error" in result) throw badRequest(result.error);
+  return result;
+}
+
+/** "Check Zillow now" on the listing page: queues one plain page check for the browser worker. */
+export async function checkZillow(actor: AuthUser, id: string) {
+  await mine(actor, id);
+  const queued = await enqueueUnique(JOB_ZILLOW_CHECK, { listingId: id }, "listingId");
+  return { queued, message: queued ? "Zillow check queued. Refresh in a minute." : "A Zillow check is already waiting for this listing." };
+}
+
 /** "Link to Lofty" / "Try again" on the listing page. */
 export async function linkLofty(actor: AuthUser, id: string) {
   const l = await mine(actor, id);
@@ -366,6 +392,22 @@ async function insertShowingEvent(listingId: string, p: ParsedShowingInput, exte
     source,
     externalId,
   });
+}
+
+/**
+ * A forwarded ShowingTime email (listing.showingtime-mail.ts): match the listing by MLS #, then by address;
+ * unmatched ones wait in the showing inbox for admins. Feedback waits for the agent's review (they get an email).
+ */
+export async function ingestShowingEmail(externalId: string, subject: string, p: ParsedShowingInput) {
+  const l = (p.mls ? await repo.findListingByMls(p.mls) : undefined) ?? (p.address ? (await repo.listingsByAddressKey(addressKey(p.address)))[0] : undefined);
+  if (!l) {
+    await repo.insertInbox({ externalId, subject: subject.slice(0, 200), address: p.address.slice(0, 200), mls: p.mls ?? null, parsed: p });
+    return "unmatched" as const;
+  }
+  const ev = await insertShowingEvent(l.id, p, externalId);
+  await repo.touchListing(l.id);
+  if (ev.kind === "feedback") await notifyFeedbackToReview(l.id);
+  return "matched" as const;
 }
 
 /** Agent pastes a ShowingTime email (fallback when the forward rule isn't set up). */
@@ -573,7 +615,7 @@ export async function portal(token: string) {
     suggestions: suggestions
       .filter(r => r.status === "published")
       .map(r => ({ id: r.id, title: r.title, why: r.why, action: r.action, approvedAt: r.approvedAt })),
-    zillowTotals: l.zillowPage ? { views: l.zillowPage.views, saves: l.zillowPage.saves } : null,
+    zillowTotals: l.zillowPage?.views != null ? { views: l.zillowPage.views, saves: l.zillowPage.saves ?? 0 } : null,
     updatedAt: lastActivity,
   };
 }

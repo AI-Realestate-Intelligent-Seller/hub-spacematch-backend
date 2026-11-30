@@ -10,6 +10,7 @@ import { claimOne, enqueue, failJob, finishJob } from "./modules/jobs/job.servic
 import { reelOrders } from "./modules/reel-studio/reel.model.js";
 import { ReelNeedsInfo, render, testRenderIo } from "./modules/reel-studio/reel-render.js";
 import { REEL_NOTIFY, REEL_RENDER } from "./modules/reel-studio/reel.service.js";
+import { cloneVoiceJob, REEL_CLONE } from "./modules/reel-studio/reel-voice.js";
 import { logger } from "./utils/logger.js";
 
 const stop = new AbortController();
@@ -39,6 +40,9 @@ async function notify(payload: Record<string, unknown>) {
   await pushToEmail(to, { title: subject, body: "Open Reel Studio to review this update.", url: `/reels?tab=${tab}` });
 }
 
+/** A short, readable cause for the order card ("Error: " prefix and stack removed). */
+const reason = (error: unknown) => String(error instanceof Error ? error.message : error).replace(/^Error:\s*/, "").split("\n")[0]!.replace(/\.$/, "").slice(0, 160);
+
 async function renderJob(payload: Record<string, unknown>, attempts: number) {
   const { id, generation } = z.object({ id: z.string(), generation: z.number().int() }).parse(payload);
   const db = getOrm();
@@ -62,23 +66,30 @@ async function renderJob(payload: Record<string, unknown>, attempts: number) {
         ? "ElevenLabs test. Clips were joined in order. Captions use the original speech when enabled."
         : "Test render. Clips were joined in order. Add an ElevenLabs key for automatic captions."
       : null;
-    const output = await render(order, AbortSignal.any([stop.signal, AbortSignal.timeout(12 * 60_000)]), stage, randomUUID(), useTestRenderer ? testRenderIo : undefined);
+    // Full-length edits (lengthSec 0) can be minutes long: give them more time than a 60-second reel.
+    const minutes = Number(order.options.lengthSec) > 0 ? 12 : 30;
+    const { notes, ...output } = await render(order, AbortSignal.any([stop.signal, AbortSignal.timeout(minutes * 60_000)]), stage, randomUUID(), useTestRenderer ? testRenderIo : undefined);
     await db.transaction(async tx => {
       const [row] = await tx.update(reelOrders).set({
         ...output, outputs: [...order.outputs, ...output.outputs],
-        deliveryNote,
+        // What the editor couldn't do (no music tracks yet, a graphic that failed) is told to the agent.
+        deliveryNote: [deliveryNote, ...notes].filter(Boolean).join(" ") || null,
         status: "delivered", stage: null, statusNote: null, updatedAt: new Date(),
       }).where(current).returning({ id: reelOrders.id });
       if (row) await enqueue(REEL_NOTIFY, { id, event: "delivered" }, new Date(), tx);
     });
   } catch (error) {
+    // Cancelled (or re-queued) while editing: the order isn't ours any more, so stop quietly instead of retrying.
+    if (error instanceof Error && error.message.includes("no longer owns")) return;
     const needsInfo = error instanceof ReelNeedsInfo;
     const final = !stop.signal.aborted && attempts >= 3;
     await db.transaction(async tx => {
       const [row] = await tx.update(reelOrders).set({
         status: needsInfo ? "needs_info" : final ? "failed" : "queued", stage: null,
         question: needsInfo ? error.message : null,
-        statusNote: needsInfo ? "Please review the editor’s question." : final ? "Editing could not finish. Staff can retry this order." : "Waiting to retry editing.",
+        statusNote: needsInfo ? "Please review the editor’s question." : final
+          ? `Editing could not finish: ${reason(error)}. Staff can retry it, or you can cancel it.`
+          : `Attempt ${attempts} of 3 didn't finish: ${reason(error)}. Trying again in about ${5 * attempts * attempts} minutes.`,
         updatedAt: new Date(),
       }).where(current).returning({ id: reelOrders.id });
       if (row && needsInfo) await enqueue(REEL_NOTIFY, { id, event: "needs_info" }, new Date(), tx);
@@ -97,6 +108,7 @@ async function work(kind: string) {
       }
       try {
         if (job.kind === REEL_NOTIFY) await notify(job.payload);
+        else if (job.kind === REEL_CLONE) await cloneVoiceJob(job.payload);
         else await renderJob(job.payload, job.attempts);
         await finishJob(job.id);
       } catch (error) {
@@ -109,5 +121,5 @@ async function work(kind: string) {
     }
   }
 }
-await Promise.all([work(REEL_NOTIFY), work(REEL_RENDER)]);
+await Promise.all([work(REEL_NOTIFY), work(REEL_RENDER), work(REEL_CLONE)]);
 await getDb().end();

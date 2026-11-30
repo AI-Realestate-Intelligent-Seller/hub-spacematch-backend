@@ -1,0 +1,5 @@
+{
+  "tracks": [
+    { "id": "test-upbeat-bed", "file": "test-upbeat-bed.mp3", "mood": "upbeat", "title": "Test bed (placeholder)", "source": "Synthesized in-house with ffmpeg (reel-assets/music: test placeholder)", "license": "Ours, no third-party rights. Replace with real licensed tracks before going live." }
+  ]
+}

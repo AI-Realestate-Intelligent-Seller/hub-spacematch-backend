@@ -1,4 +1,5 @@
 import { and, desc, eq, inArray, sql } from "drizzle-orm";
+import { deleteVoiceAt, getVoice, REEL_CLONE, saveVoice } from "./reel-voice.js";
 import { z } from "zod";
 import { config } from "../../config/index.js";
 import { getOrm } from "../../db/client.js";
@@ -16,9 +17,11 @@ export const REEL_NOTIFY = "reelStudio.notify";
 const CHUNK = 16 * 1024 ** 2;
 const MAX_CLIP_BYTES = 5 * 1024 ** 3;
 const FREE = 5;
-const tiers = {
-  quick: { price: 1200, maxClips: 3, seconds: 30, revisions: 1, name: "Quick" },
-  signature: { price: 2500, maxClips: 10, seconds: 60, revisions: 2, name: "Signature" },
+// Two packages (keys kept so earlier orders still resolve): a short reel up to 60 s, and a full-length edit
+// (seconds: null) that keeps everything meaningful and only cuts what isn't needed.
+const tiers: Record<"quick" | "signature", { price: number; maxClips: number; seconds: number | null; revisions: number; name: string }> = {
+  quick: { price: 1200, maxClips: 3, seconds: 60, revisions: 1, name: "Short" },
+  signature: { price: 2500, maxClips: 10, seconds: null, revisions: 2, name: "Full length" },
 };
 const formats = ["instagram", "tiktok", "shorts", "fb_reel", "fb_feed", "youtube"];
 export const staff = (actor: AuthUser) => actor.role === "admin" || actor.role === "ops";
@@ -27,6 +30,8 @@ const canTest = (actor: AuthUser) => config.reelStudio.testPayments &&
 const testOrder = sql`exists (select 1 from jsonb_array_elements(${reelOrders.payments}) p where p->>'test' = 'true')`;
 const canConfirm = (actor: AuthUser) => staff(actor) && config.reelStudio.confirmers.includes(actor.email.toLowerCase());
 const assetKey = (id: string, part: number) => `reels/assets/${id}/${part}`;
+/** Queued again after a failed attempt (the worker writes "Attempt n of 3 didn't finish…"). */
+const retrying = (row: Pick<ReelOrder, "status" | "statusNote">) => row.status === "queued" && !!row.statusNote?.startsWith("Attempt ");
 const freeRevisions = (row: ReelOrder) => Math.max(0, (tiers[row.tier as keyof typeof tiers]?.revisions ?? 0) - row.revisions.filter(r => !r.paid && r.kind !== "captions").length);
 const openPayment = (row: ReelOrder) => row.payments.find(p => p.status !== "confirmed");
 const paid = (row: Pick<ReelOrder, "payments">) => row.payments.filter(p => p.status === "confirmed" && !p.test).reduce((sum, p) => sum + p.amount, 0) / 100;
@@ -64,7 +69,7 @@ export async function configuration(actor: AuthUser) {
   return { isStaff, isAdmin: isStaff, canConfirm: canConfirm(actor), canTestPayments: canTest(actor), toConfirm: count?.n ?? 0, zelleTo: config.reelStudio.recipient ?? "", myCell: (await account(actor)).phone, agents };
 }
 
-export const uploadBody = z.object({ name: z.string().trim().min(1).max(180), size: z.number().int().min(1).max(MAX_CLIP_BYTES), mimeType: z.string().regex(/^video\/[\w.+-]+$/), as: z.email().optional() });
+export const uploadBody = z.object({ name: z.string().trim().min(1).max(180), size: z.number().int().min(1).max(MAX_CLIP_BYTES), mimeType: z.string().regex(/^(video|audio)\/[\w.+-]+$/), as: z.email().optional() });
 export async function beginUpload(actor: AuthUser, input: z.infer<typeof uploadBody>) {
   const { owner } = await account(actor, input.as);
   const id = newId();
@@ -94,7 +99,8 @@ export async function finishUpload(actor: AuthUser, id: string, as?: string) {
 export async function assetList(actor: AuthUser, as?: string) {
   const { owner } = await account(actor, as);
   const assets = await getOrm().select().from(reelAssets).where(and(eq(reelAssets.owner, owner), eq(reelAssets.ready, 1))).orderBy(desc(reelAssets.createdAt)).limit(100);
-  return assets.map(a => ({ id: `hub:${a.id}`, name: a.name, mimeType: a.mimeType, size: a.size, link: "hub" }));
+  // Audio uploads are "My voice" recordings, not clips.
+  return assets.filter(a => !a.mimeType.startsWith("audio/")).map(a => ({ id: `hub:${a.id}`, name: a.name, mimeType: a.mimeType, size: a.size, link: "hub" }));
 }
 export async function driveList(actor: AuthUser, as?: string) {
   const { owner, driveFolderId } = await account(actor, as);
@@ -130,14 +136,15 @@ export const placeBody = z.object({
     pace: z.enum(["calm", "normal", "fast"]),
     music: z.enum(["none", "none_trending"]),
     /** ElevenLabs voice ID: the speech is re-voiced in this voice after the cut. Omitted = original voice. */
-    voice: z.string().regex(/^[A-Za-z0-9]{16,32}$/).optional(),
+    voice: z.union([z.literal("mine"), z.string().regex(/^(fish:[A-Za-z0-9_-]{8,64}|[A-Za-z0-9]{16,32})$/)]).optional(),
     trendSound: z.string().max(120).optional(),
     cta: z.string().max(20),
     ctaText: z.string().max(80).optional(),
     broll: z.array(z.string().max(20)).max(7),
     autoOrder: z.boolean().optional(),
     formats: z.array(z.enum(formats as [string, ...string[]])).min(1).max(6),
-    lengthSec: z.number().finite().min(15).max(60),
+    /** Seconds (15–60), or 0 for full length (only with the Full length package). */
+    lengthSec: z.number().finite().refine(n => n === 0 || (n >= 15 && n <= 60), "Choose 15–60 seconds or full length"),
     sample: z.object({ storageId: z.string().max(128), fileName: z.string().max(180).optional(), size: z.number().optional(), match: z.array(z.enum(["edit", "story"])).max(2) }).optional(),
   }),
   clips: z.array(z.object({ id: z.string().regex(/^(hub|drive):[\w-]+$/).max(160), role: z.string().max(30).optional() })).min(1).max(10),
@@ -158,7 +165,14 @@ export async function place(actor: AuthUser, input: z.infer<typeof placeBody>) {
   if (!input.testPayment && !config.reelStudio.editingConfigured) {
     throw serviceUnavailable("AI reel editing is not configured. When test payments are enabled, use Profile → Add test request to test the queue and rendering.");
   }
-  if (input.options.voice && !config.reelStudio.scribeKey) throw serviceUnavailable("Voice changing is not configured. Choose the original voice.");
+  if (input.options.voice === "mine") {
+    const mine = await getVoice(owner);
+    if (mine?.status !== "ready" || !mine.voiceId) throw badRequest("Your voice isn't ready yet. Set it up under Settings → My voice, or choose another voice.");
+    // Fish Audio voices dub the reel from its words ("fish:<id>"); ElevenLabs voices re-voice the recording.
+    input = { ...input, options: { ...input.options, voice: mine.provider === "fish" ? `fish:${mine.voiceId}` : mine.voiceId } };
+  }
+  const voiceOpt = input.options.voice;
+  if (voiceOpt && (voiceOpt.startsWith("fish:") ? !config.reelStudio.fishKey : !config.reelStudio.scribeKey)) throw serviceUnavailable("Voice changing is not configured. Choose the original voice.");
   const sample = input.options.sample;
   if (sample && !sample.storageId) throw badRequest("Upload a reference video to use it with this order.");
   const hubIds = input.clips.filter(c => c.id.startsWith("hub:")).map(c => c.id.slice(4));
@@ -184,7 +198,7 @@ export async function place(actor: AuthUser, input: z.infer<typeof placeBody>) {
     if (existing) throw conflict("The order identifier is already in use.");
     const free = !input.testPayment && (await remaining(owner, tx)) > 0;
     const now = new Date();
-    const options = { ...input.options, agentPhone: phone, photoKey, lengthSec: Math.min(input.options.lengthSec, tier.seconds), formats: [...new Set(input.options.formats)],
+    const options = { ...input.options, agentPhone: phone, photoKey, lengthSec: tier.seconds === null ? input.options.lengthSec : Math.min(input.options.lengthSec || tier.seconds, tier.seconds), formats: [...new Set(input.options.formats)],
       sampleKeys: reference ? Array.from({ length: reference.parts }, (_, part) => assetKey(reference.id, part)) : undefined };
     await tx.insert(reelOrders).values({
       id, owner, agentName: name, tier: input.tier, price: free ? 0 : tier.price, free: +free, status: free ? "queued" : "awaiting_payment",
@@ -207,7 +221,7 @@ async function view(row: ReelOrder, includeCosts = false) {
   const previewKey = outputs.find(output => output.previewKey)?.previewKey;
   return {
     _id: row.id, agentName: row.agentName, tierName: tiers[row.tier as keyof typeof tiers]?.name ?? row.tier,
-    status: row.status, statusLabel: row.status.replaceAll("_", " "), statusNote: row.statusNote ?? undefined,
+    status: row.status, statusLabel: retrying(row) ? "retrying" : row.status.replaceAll("_", " "), statusNote: row.statusNote ?? undefined,
     createdAt: +row.createdAt, queuedAt: row.queuedAt ? +row.queuedAt : undefined, pickedUpAt: row.pickedUpAt ? +row.pickedUpAt : undefined,
     stage: row.stage ?? undefined, stageAt: +row.updatedAt, free: !!row.free, testOrder: row.payments.some(p => p.test), price: row.price / 100, paid: paid(row),
     notes: row.notes ?? undefined, question: row.question ?? undefined, options: publicOptions(row.options), clips: row.clips.map(({ id, name, role }) => ({ id, name, role })),
@@ -229,7 +243,7 @@ async function reviewRows(actor: AuthUser) {
   const isStaff = staff(actor);
   if (!isStaff && !canTest(actor)) throw forbidden("Payment review access required.");
   const rows = await getOrm().select({
-    id: reelOrders.id, agentName: reelOrders.agentName, tier: reelOrders.tier,
+    id: reelOrders.id, agentName: reelOrders.agentName, tier: reelOrders.tier, statusNote: reelOrders.statusNote,
     title: sql<string | null>`${reelOrders.options}->>'title'`,
     status: reelOrders.status, createdAt: reelOrders.createdAt, free: reelOrders.free,
     version: reelOrders.version, payments: reelOrders.payments, costCredits: reelOrders.legacyCostCredits,
@@ -255,7 +269,7 @@ export async function queue(actor: AuthUser) {
   return {
     orders: rows.map(row => ({
       ...reviewSummary(row, isStaff), version: row.version, title: row.title, status: row.status,
-      statusLabel: row.status.replaceAll("_", " "),
+      statusLabel: retrying(row) ? "retrying" : row.status.replaceAll("_", " "), statusNote: row.statusNote ?? undefined,
       payments: row.status === "payment_sent" ? row.payments.filter(payment => payment.status === "sent").map(paymentView) : [],
     })),
     isStaff, canConfirm: canConfirm(actor), canTestPayments: canTest(actor),
@@ -353,12 +367,68 @@ export async function transition(actor: AuthUser, id: string, input: z.infer<typ
         if (!rendered) throw conflict("This reel has not been delivered.");
         patch.status = "done";
         break;
-      case "cancel":
-        if (rendered || order.status === "cancelled" || (!staff(actor) && order.status !== "awaiting_payment")) throw conflict("This order cannot be cancelled here.");
+      case "cancel": {
+        // The agent (or staff) can stop an order any time before it's delivered: waiting for payment, queued,
+        // being edited, waiting on a question, or failed. A render in progress stops at its next step (the worker
+        // only saves while it still owns the order), and the waiting render job is removed.
+        if (rendered || order.status === "cancelled") throw conflict("This order can no longer be cancelled.");
+        const paidForReal = !order.free && order.payments.some(p => p.status === "confirmed" && !p.test);
         patch.status = "cancelled";
+        patch.stage = null;
+        patch.statusNote = paidForReal ? "Cancelled after payment. Michael will arrange your refund." : `Cancelled by ${staff(actor) && order.owner !== actor.email.toLowerCase() ? "staff" : "you"}.`;
+        await tx.execute(sql`delete from jobs where kind = ${REEL_RENDER} and status = 'queued' and payload->>'id' = ${id}`);
         break;
+      }
     }
     await tx.update(reelOrders).set(patch).where(eq(reelOrders.id, id));
     return { ok: true, needsPayment: patch.status === "revision_payment" };
   });
+}
+
+// ---------- My voice (cloned agent voice) ----------
+
+export const myVoiceBody = z.object({
+  assetId: z.string().regex(/^(hub:)?[\w-]{1,64}$/),
+  name: z.string().trim().min(2).max(60),
+  consent: z.literal(true, { error: "Confirm that this is your own voice and you agree to it being cloned." }),
+  as: z.email().optional(),
+});
+
+/** What Settings → My voice shows. */
+export async function myVoice(actor: AuthUser, as?: string) {
+  const { owner } = await account(actor, as);
+  const rec = await getVoice(owner);
+  const provider = config.reelStudio.cloneProvider;
+  return {
+    available: !!provider, provider,
+    voice: rec ? { status: rec.status, name: rec.name, error: rec.error, updatedAt: rec.updatedAt, ready: rec.status === "ready", provider: rec.provider ?? "elevenlabs" } : null,
+  };
+}
+
+/** Starts cloning from an uploaded recording (audio or video). The reel worker does the work and deletes the recording. */
+export async function startVoiceClone(actor: AuthUser, input: z.infer<typeof myVoiceBody>) {
+  const provider = config.reelStudio.cloneProvider;
+  if (!provider) throw serviceUnavailable("Voice cloning is not configured.");
+  const { owner } = await account(actor, input.as);
+  const assetId = input.assetId.replace(/^hub:/, "");
+  const [asset] = await getOrm().select().from(reelAssets).where(and(eq(reelAssets.id, assetId), eq(reelAssets.owner, owner), eq(reelAssets.ready, 1)));
+  if (!asset) throw badRequest("Upload your recording first.");
+  const prev = await getVoice(owner);
+  if (prev?.status === "cloning") throw conflict("Your voice is already being created. Give it a minute.");
+  await saveVoice(owner, {
+    status: "cloning", name: input.name, provider, consentAt: Date.now(), consentBy: actor.email.toLowerCase(), sampleAssetId: assetId,
+    replacing: prev?.voiceId, replacingProvider: prev?.provider, updatedAt: Date.now(),
+  }, actor.email);
+  await enqueue(REEL_CLONE, { owner, assetId });
+  return myVoice(actor, input.as);
+}
+
+/** Removes the agent's cloned voice (from ElevenLabs too). Reels already made keep their audio. */
+export async function removeVoice(actor: AuthUser, as?: string) {
+  const { owner } = await account(actor, as);
+  const rec = await getVoice(owner);
+  if (rec?.voiceId) await deleteVoiceAt(rec.provider, rec.voiceId);
+  if (rec?.replacing) await deleteVoiceAt(rec.replacingProvider, rec.replacing);
+  await saveVoice(owner, null, actor.email);
+  return { ok: true };
 }

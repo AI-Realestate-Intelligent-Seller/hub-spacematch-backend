@@ -1,6 +1,6 @@
 // All database queries for listings and their events, metrics, suggestions and the
 // ShowingTime inbox. Only the listings services call this file.
-import { and, asc, desc, eq, inArray } from "drizzle-orm";
+import { and, asc, desc, eq, gte, inArray } from "drizzle-orm";
 import { getOrm } from "../../db/client.js";
 import { newId } from "../../utils/id.js";
 import {
@@ -15,6 +15,8 @@ import {
   type NewListingRow,
   type ShowingInboxRow,
   showingInbox,
+  type ZillowReportRow,
+  zillowReports,
 } from "./listing.model.js";
 
 const LIST_LIMIT = 300;
@@ -214,4 +216,57 @@ export async function findInboxById(id: string): Promise<ShowingInboxRow | undef
 
 export async function deleteInbox(id: string): Promise<void> {
   await getOrm().delete(showingInbox).where(eq(showingInbox.id, id));
+}
+
+// ---------- Zillow daily report emails ----------
+
+export async function listingsByAddressKey(key: string): Promise<ListingRow[]> {
+  return getOrm().select().from(listings).where(eq(listings.addressKey, key));
+}
+
+/** Which of these email ids are already saved (so a scan skips them). */
+export async function knownZillowExternalIds(ids: string[]): Promise<Set<string>> {
+  if (!ids.length) return new Set();
+  const rows = await getOrm().select({ externalId: zillowReports.externalId }).from(zillowReports).where(inArray(zillowReports.externalId, ids));
+  return new Set(rows.map(r => r.externalId));
+}
+
+/** One row per address per day; a later email for the same day replaces the numbers. Returns false when unchanged. */
+export async function upsertZillowReport(values: { addressKey: string; address: string; day: string; views: number; saves: number; externalId: string }): Promise<boolean> {
+  const [cur] = await getOrm().select().from(zillowReports).where(and(eq(zillowReports.addressKey, values.addressKey), eq(zillowReports.day, values.day))).limit(1);
+  if (cur && cur.views === values.views && cur.saves === values.saves) return false;
+  await getOrm()
+    .insert(zillowReports)
+    .values({ id: newId(), ...values, address: values.address.slice(0, 200) })
+    .onConflictDoUpdate({ target: [zillowReports.addressKey, zillowReports.day], set: { views: values.views, saves: values.saves, externalId: values.externalId, updatedAt: new Date() } });
+  return true;
+}
+
+export async function zillowReportsSince(addressKey: string, day: string): Promise<ZillowReportRow[]> {
+  return getOrm().select().from(zillowReports).where(and(eq(zillowReports.addressKey, addressKey), gte(zillowReports.day, day))).orderBy(asc(zillowReports.day));
+}
+
+export async function recentZillowReports(addressKey: string, limit = 14): Promise<ZillowReportRow[]> {
+  return getOrm().select().from(zillowReports).where(eq(zillowReports.addressKey, addressKey)).orderBy(desc(zillowReports.day)).limit(limit);
+}
+
+// ---------- ShowingTime emails ----------
+
+export async function findListingByMls(mls: string): Promise<ListingRow | undefined> {
+  const [row] = await getOrm().select().from(listings).where(eq(listings.mlsNumber, mls)).limit(1);
+  return row;
+}
+
+/** Email ids already filed as a listing event or waiting in the showing inbox. */
+export async function knownShowingExternalIds(ids: string[]): Promise<Set<string>> {
+  if (!ids.length) return new Set();
+  const [events, inbox] = await Promise.all([
+    getOrm().select({ externalId: listingEvents.externalId }).from(listingEvents).where(inArray(listingEvents.externalId, ids)),
+    getOrm().select({ externalId: showingInbox.externalId }).from(showingInbox).where(inArray(showingInbox.externalId, ids)),
+  ]);
+  return new Set([...events, ...inbox].map(r => r.externalId).filter((x): x is string => !!x));
+}
+
+export async function insertInbox(values: { externalId: string; subject: string; address: string; mls: string | null; parsed: unknown }): Promise<void> {
+  await getOrm().insert(showingInbox).values({ id: newId(), ...values }).onConflictDoNothing({ target: showingInbox.externalId });
 }

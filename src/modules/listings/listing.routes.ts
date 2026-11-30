@@ -13,6 +13,7 @@ listingRoutes.get("/pick", c.pick); //                                     GET  
 listingRoutes.get("/agents", requireRole("admin", "ops"), c.agents); //    GET    /listings/agents
 listingRoutes.get("/showing-inbox", requireRole("admin", "ops"), c.inbox); //                     GET  /listings/showing-inbox
 listingRoutes.post("/showing-inbox/:inboxId/assign", requireRole("admin", "ops"), c.assignInbox); // POST /listings/showing-inbox/:inboxId/assign
+listingRoutes.post("/zillow/forwarding-code", c.zillowForwardingCode); //  POST   /listings/zillow/forwarding-code
 listingRoutes.patch("/events/:eventId", c.setEventStatus); //              PATCH  /listings/events/:eventId
 listingRoutes.delete("/events/:eventId", c.removeEvent); //                DELETE /listings/events/:eventId
 listingRoutes.patch("/suggestions/:suggestionId", c.updateSuggestion); //  PATCH  /listings/suggestions/:suggestionId
@@ -22,6 +23,9 @@ listingRoutes.patch("/:id", c.update); //                                  PATCH
 listingRoutes.delete("/:id", c.remove); //                                 DELETE /listings/:id
 listingRoutes.post("/:id/rotate-link", c.rotateLink); //                   POST   /listings/:id/rotate-link
 listingRoutes.post("/:id/link-lofty", c.linkLofty); //                     POST   /listings/:id/link-lofty
+listingRoutes.get("/:id/zillow-reports", c.zillowReports); //               GET    /listings/:id/zillow-reports
+listingRoutes.post("/:id/zillow-paste", c.zillowPaste); //                 POST   /listings/:id/zillow-paste
+listingRoutes.post("/:id/zillow-check", c.checkZillow); //                 POST   /listings/:id/zillow-check
 listingRoutes.patch("/:id/steps/:key", c.toggleStep); //                   PATCH  /listings/:id/steps/:key
 listingRoutes.put("/:id/metrics/:weekOf", c.saveMetrics); //               PUT    /listings/:id/metrics/:weekOf
 listingRoutes.post("/:id/events", c.addEvent); //                          POST   /listings/:id/events

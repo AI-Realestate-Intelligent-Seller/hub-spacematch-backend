@@ -22,7 +22,9 @@
     "test:connectors": "tsx --test tests/connectors/*.test.ts",
     "reel-worker": "node dist/reel-worker.js",
     "reel-import": "node dist/cli/import-reel-studio.js",
-    "test:reels": "node --import tsx --test tests/reels/*.test.ts"
+    "test:reels": "node --import tsx --test tests/reels/*.test.ts",
+    "test:zillow": "tsx --test tests/listings/zillow.test.ts",
+    "test:showingtime": "tsx --test tests/listings/showingtime.test.ts"
   },
   "license": "UNLICENSED",
   "type": "module",
@@ -37,6 +39,8 @@
     "drizzle-orm": "^0.45.4",
     "express": "^5.3.0",
     "helmet": "^8.3.0",
+    "imapflow": "^2.12.2",
+    "mailparser": "^3.15.1",
     "nodemailer": "^10.6.1",
     "pdf-lib": "^1.17.1",
     "pdfjs-dist": "^4.10.38",
@@ -49,6 +53,7 @@
   "devDependencies": {
     "@types/cors": "^2.8.19",
     "@types/express": "^5.0.6",
+    "@types/mailparser": "^3.9.0",
     "@types/node": "^22.20.5",
     "@types/nodemailer": "^8.0.2",
     "@types/web-push": "^3.6.4",

@@ -55,11 +55,28 @@ const EnvSchema = z.object({
   ANTHROPICS_API_KEY: optionalString,
   ANTHROPIC_API_KEY: optionalString,
   REEL_ANTHROPIC_MODEL: z.string().trim().min(1).default("claude-haiku-4-5"),
+  // Fish Audio: free voice cloning + text-to-speech for "My voice" (reels are dubbed sentence by sentence).
+  FISH_API_KEY: optionalString,
+  FISH_MODEL: z.string().trim().min(1).default("s2.1-pro-free"),
+  // Which service clones "My voice": fish (free) or elevenlabs (re-voices the recording; needs Starter). Default: fish if its key is set.
+  VOICE_CLONE_PROVIDER: z.enum(["fish", "elevenlabs"]).optional(),
+  // OpenAI edit planner. REEL_PLANNER_KEY, OPENAI_API_KEY or OPENAI_KEY all work.
   REEL_PLANNER_KEY: optionalString,
-  REEL_PLANNER_MODEL: optionalString,
+  OPENAI_API_KEY: optionalString,
+  OPENAI_KEY: optionalString,
+  REEL_PLANNER_MODEL: z.string().trim().min(1).default("gpt-5.4-mini"),
+  // Which planner edits reels when both keys are set: "openai" or "anthropic" (default: anthropic if its key is set).
+  REEL_PLANNER: z.enum(["openai", "anthropic"]).optional(),
 
   GOOGLE_OAUTH_CLIENT_ID: optionalString,
   GOOGLE_OAUTH_CLIENT_SECRET: optionalString,
+
+  // Mailbox the Hub reads for forwarded Zillow "Daily Listing Report" emails (IMAP; for Gmail use an app password).
+  REPORTS_IMAP_HOST: z.string().trim().min(1).default("imap.gmail.com"),
+  REPORTS_IMAP_PORT: z.coerce.number().int().positive().default(993),
+  REPORTS_IMAP_USER: optionalString,
+  REPORTS_IMAP_PASSWORD: optionalString,
+  REPORTS_IMAP_MAILBOX: z.string().trim().min(1).default("INBOX"),
   GOOGLE_OAUTH_REDIRECT_URI: optionalString.pipe(z.url().optional()),
 
   // Email (any SMTP provider; Hostinger defaults)

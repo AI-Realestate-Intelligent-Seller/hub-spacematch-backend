@@ -22,6 +22,7 @@ test("renders a branded reel, reuses vertical output, and applies caption edits 
       transcribe: async () => [{ text: "Welcome home", start: 0.15, end: 1 }],
       plan: async (...args) => { plans++; return testRenderIo.plan(...args); },
       changeVoice: async () => { throw new Error("Unexpected voice change."); },
+      speak: async () => { throw new Error("Unexpected speech."); },
       putObject: async (key, body) => { outputs.set(key, body); },
     };
     const order: ReelOrder = {
@@ -78,6 +79,7 @@ test("re-voices the cut once and keeps its length and captions", async () => {
       transcribe: async () => [{ text: "Welcome home", start: 0.15, end: 1 }],
       plan: testRenderIo.plan,
       changeVoice: async (_audio, voiceId) => { calls.push(voiceId); return readFile(voiced); },
+      speak: async () => { throw new Error("Unexpected speech."); },
       putObject: async (key, body) => { outputs.set(key, body); },
     };
     const order: ReelOrder = {

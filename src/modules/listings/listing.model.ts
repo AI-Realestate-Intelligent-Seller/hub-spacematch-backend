@@ -21,8 +21,17 @@ export type ListingLinks = {
   tiktok?: string;
   facebook?: string;
 };
-/** Totals read off the listing's public Zillow page (filled by the Zillow integration later). */
-export type ZillowPage = { url: string; views: number; saves: number; checkedAt: string; price?: number; homeStatus?: string };
+/** How the last Zillow page check went. "blocked" = Zillow showed a bot check; we never get around it. */
+export type ZillowCheck = { at: string; result: "ok" | "blocked" | "not_found" | "no_stats" | "error"; message: string };
+/**
+ * Totals read off the listing's public Zillow page (listing.zillow.ts). url/views/saves/checkedAt are set once a
+ * check succeeds; lastCheck is set on every check. history keeps recent totals so weekly numbers = growth.
+ */
+export type ZillowPage = {
+  url?: string; views?: number; saves?: number; checkedAt?: string; price?: number; homeStatus?: string; daysOnZillow?: number;
+  history?: { at: string; views: number; saves: number }[];
+  lastCheck?: ZillowCheck;
+};
 export type ReelAuto = { mediaId: string; permalink: string; views: number; matchedBy: string; checkedAt: string };
 export type YoutubeAuto = { videoId: string; url: string; title: string; views: number; matchedBy: string; checkedAt: string };
 
@@ -154,9 +163,29 @@ export const showingInbox = pgTable(
   t => [uniqueIndex("showing_inbox_external_idx").on(t.externalId)],
 ).enableRLS();
 
+/** One row per address per day from Zillow "Daily Listing Report" emails (listing.zillow-mail.ts). */
+export const zillowReports = pgTable(
+  "zillow_reports",
+  {
+    id: text().primaryKey(),
+    addressKey: text().notNull(),
+    address: text().notNull(),
+    day: date({ mode: "string" }).notNull(), // the day the numbers are for (YYYY-MM-DD)
+    views: integer().notNull(),
+    saves: integer().notNull(),
+    externalId: text().notNull(), // "imap:<Message-ID>" of the email it came from
+    ...timestamps,
+  },
+  t => [
+    uniqueIndex("zillow_reports_address_day_idx").on(t.addressKey, t.day),
+    index("zillow_reports_external_idx").on(t.externalId),
+  ],
+).enableRLS();
+
 export type ListingRow = typeof listings.$inferSelect;
 export type NewListingRow = typeof listings.$inferInsert;
 export type ListingEventRow = typeof listingEvents.$inferSelect;
 export type ListingMetricRow = typeof listingMetrics.$inferSelect;
 export type ListingSuggestionRow = typeof listingSuggestions.$inferSelect;
 export type ShowingInboxRow = typeof showingInbox.$inferSelect;
+export type ZillowReportRow = typeof zillowReports.$inferSelect;

@@ -5,6 +5,9 @@ import { dailySync } from "../modules/listing-social/listing-social.service.js";
 import { runMondayReminders, runSellerWeekly, runTuesdayNudge } from "../modules/listings/listing.service.js";
 import { syncUnlinkedListings } from "../modules/listings/listing.lofty.js";
 import { refreshYoutube } from "../modules/listings/listing.youtube.js";
+import { queueZillowChecks } from "../modules/listings/listing.zillow.js";
+import { scanZillowReports } from "../modules/listings/listing.zillow-mail.js";
+import { scanShowingTime } from "../modules/listings/listing.showingtime-mail.js";
 import { jobHandlers } from "./handlers.js";
 
 export const TASKS: Record<string, () => Promise<unknown>> = {
@@ -29,4 +32,10 @@ export const TASKS: Record<string, () => Promise<unknown>> = {
   "lofty-sync-unlinked": () => syncUnlinkedListings(),
   /** Hourly: CMA collections stuck by a crashed worker go back to the queue (or fail after 3 tries). */
   "cma-recover": () => recoverStale(),
+  /** Twice daily (~8:30am + 1:30pm Chicago): read forwarded Zillow "Daily Listing Report" emails into listings' numbers. */
+  "zillow-reports": () => scanZillowReports(),
+  /** Every 2 hours: file forwarded ShowingTime emails (showings, cancellations, feedback) on their listings. */
+  "showingtime-scan": () => scanShowingTime(),
+  /** Manual only (Zillow blocks the plain browser): queue a Zillow page check per live listing. */
+  "zillow-pages": () => queueZillowChecks(),
 };

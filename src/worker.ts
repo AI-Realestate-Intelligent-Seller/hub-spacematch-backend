@@ -22,12 +22,15 @@ import { JOB_COLLECT, JOB_COLLECT_BROWSER, JOB_RENDER_PDF } from "./modules/cma-
 import { closeBrowser } from "./modules/cma-builder/providers/browser/browser-pool.js";
 import { sleep } from "./modules/cma-builder/providers/provider.types.js";
 import { claimOne, failJob, finishJob, type JobHandler } from "./modules/jobs/job.service.js";
+import { checkZillowPage, JOB_ZILLOW_CHECK } from "./modules/listings/listing.zillow.js";
 import { logger } from "./utils/logger.js";
 
 const HANDLERS: Record<string, JobHandler> = {
   [JOB_COLLECT]: runCollect,
   [JOB_COLLECT_BROWSER]: runCollect,
   [JOB_RENDER_PDF]: runRenderPdf,
+  // Zillow page views/saves (plain browser; records "blocked" and stops if Zillow shows a bot check).
+  [JOB_ZILLOW_CHECK]: async p => void (await checkZillowPage(String(p.listingId ?? ""))),
 };
 const KINDS = Object.keys(HANDLERS);
 const MAX_ATTEMPTS = 3;

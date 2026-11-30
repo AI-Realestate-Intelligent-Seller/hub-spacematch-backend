@@ -109,6 +109,14 @@ const optionalText = (max: number, label: string) =>
 // ---------- Params / query ----------
 
 export const idParams = z.object({ id: z.string().min(1).max(64) });
+/** "Paste from Zillow": the whole listing page text (Ctrl+A, Ctrl+C), and optionally its URL. */
+export const zillowPasteBody = z.object({
+  text: z.string().trim().min(20, "Paste the whole Zillow page").max(300_000, "That's more than a Zillow page. Paste just the listing page."),
+  url: z.url().regex(/^https:\/\/(www\.)?zillow\.com\//, "Use a zillow.com link").max(600).optional(),
+});
+
+/** Zillow forwarding setup: the Gmail address the agent forwards from. */
+export const forwardingCodeBody = z.object({ email: z.email("Type the Gmail address you are forwarding from").max(254) });
 export const eventParams = z.object({ eventId: z.string().min(1).max(64) });
 export const suggestionParams = z.object({ suggestionId: z.string().min(1).max(64) });
 export const inboxParams = z.object({ inboxId: z.string().min(1).max(64) });

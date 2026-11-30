@@ -54,6 +54,27 @@ export async function linkLofty(req: Request, res: Response) {
   res.json(await service.linkLofty(actor(req), id));
 }
 
+export async function zillowReports(req: Request, res: Response) {
+  const { id } = v.idParams.parse(req.params);
+  res.json(await service.zillowReports(actor(req), id));
+}
+
+export async function zillowForwardingCode(req: Request, res: Response) {
+  const { email } = v.forwardingCodeBody.parse(req.body);
+  res.json(await service.zillowForwardingCode(actor(req), email));
+}
+
+export async function zillowPaste(req: Request, res: Response) {
+  const { id } = v.idParams.parse(req.params);
+  const { text, url } = v.zillowPasteBody.parse(req.body);
+  res.json(await service.zillowPaste(actor(req), id, text, url));
+}
+
+export async function checkZillow(req: Request, res: Response) {
+  const { id } = v.idParams.parse(req.params);
+  res.status(202).json(await service.checkZillow(actor(req), id));
+}
+
 export async function toggleStep(req: Request, res: Response) {
   const { id, key } = v.stepParams.parse(req.params);
   const { done, note } = v.toggleStepBody.parse(req.body);

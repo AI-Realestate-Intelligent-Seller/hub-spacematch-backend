@@ -28,6 +28,18 @@
     {
       "path": "/api/v1/cron/cma-recover",
       "schedule": "15 * * * *"
+    },
+    {
+      "path": "/api/v1/cron/zillow-reports",
+      "schedule": "30 13 * * *"
+    },
+    {
+      "path": "/api/v1/cron/zillow-reports",
+      "schedule": "30 18 * * *"
+    },
+    {
+      "path": "/api/v1/cron/showingtime-scan",
+      "schedule": "5 */2 * * *"
     }
   ]
 }

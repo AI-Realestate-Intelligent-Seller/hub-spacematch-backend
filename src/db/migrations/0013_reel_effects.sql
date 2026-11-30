@@ -1,0 +1,1 @@
+ALTER TABLE "reel_orders" ADD COLUMN "effects" jsonb;

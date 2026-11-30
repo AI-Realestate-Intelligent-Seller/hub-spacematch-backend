@@ -10,6 +10,7 @@ import { retryReelsAction, syncListingJob } from "../modules/listing-social/list
 import { notifyFeedbackToReview, sendPlanApprovedMail } from "../modules/listings/listing.service.js";
 import { syncListingSeller } from "../modules/listings/listing.lofty.js";
 import { refreshYoutube } from "../modules/listings/listing.youtube.js";
+import { JOB_ZILLOW_ROLLUP, rollupListing } from "../modules/listings/listing.zillow-mail.js";
 
 const str = (v: unknown) => (typeof v === "string" ? v : "");
 
@@ -39,4 +40,7 @@ export const jobHandlers: Record<string, JobHandler> = {
 
   // The listing's YouTube Short: auto-match by street name and read views (skipped without a key).
   "youtube.refresh": async p => void (await refreshYoutube(str(p.listingId) || undefined)),
+
+  // A listing was created or its address/live date changed: add up any Zillow report emails already saved for it.
+  [JOB_ZILLOW_ROLLUP]: async p => void (await rollupListing(str(p.listingId))),
 };

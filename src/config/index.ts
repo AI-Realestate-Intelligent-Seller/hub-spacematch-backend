@@ -11,6 +11,12 @@ function splitList(value: string): string[] {
 }
 
 const anthropicKey = env.ANTHROPICS_API_KEY ?? env.ANTHROPIC_API_KEY;
+const openaiKey = env.REEL_PLANNER_KEY ?? env.OPENAI_API_KEY ?? env.OPENAI_KEY;
+/** The reel edit planner in use: REEL_PLANNER when its key is set, else Anthropic, else OpenAI. */
+const planner: "anthropic" | "openai" | null =
+  env.REEL_PLANNER === "openai" && openaiKey ? "openai"
+  : env.REEL_PLANNER === "anthropic" && anthropicKey ? "anthropic"
+  : anthropicKey ? "anthropic" : openaiKey ? "openai" : null;
 
 export const config = {
   env: env.NODE_ENV,
@@ -56,9 +62,16 @@ export const config = {
     scribeKey: env.REEL_SCRIBE_KEY,
     anthropicKey,
     anthropicModel: env.REEL_ANTHROPIC_MODEL,
-    plannerKey: env.REEL_PLANNER_KEY,
+    plannerKey: openaiKey,
     plannerModel: env.REEL_PLANNER_MODEL,
-    editingConfigured: !!(env.REEL_SCRIBE_KEY && (anthropicKey || (env.REEL_PLANNER_KEY && env.REEL_PLANNER_MODEL))),
+    planner,
+    editingConfigured: !!(env.REEL_SCRIBE_KEY && planner),
+    fishKey: env.FISH_API_KEY,
+    fishModel: env.FISH_MODEL,
+    /** Service that clones "My voice". Fish is free (dubbed audio); ElevenLabs re-voices the original recording (Starter plan). */
+    cloneProvider: (env.VOICE_CLONE_PROVIDER === "elevenlabs" && env.REEL_SCRIBE_KEY ? "elevenlabs"
+      : env.VOICE_CLONE_PROVIDER === "fish" && env.FISH_API_KEY ? "fish"
+      : env.FISH_API_KEY ? "fish" : env.REEL_SCRIBE_KEY ? "elevenlabs" : null) as "fish" | "elevenlabs" | null,
   },
 
   reels: {
@@ -142,6 +155,18 @@ export const config = {
     clientId: env.GOOGLE_OAUTH_CLIENT_ID,
     clientSecret: env.GOOGLE_OAUTH_CLIENT_SECRET,
     redirectUri: env.GOOGLE_OAUTH_REDIRECT_URI,
+  },
+
+  /** Inbox agents forward Zillow report emails to (team@ in production; any Gmail while testing). */
+  reportsMailbox: {
+    host: env.REPORTS_IMAP_HOST,
+    port: env.REPORTS_IMAP_PORT,
+    user: env.REPORTS_IMAP_USER,
+    password: env.REPORTS_IMAP_PASSWORD?.replace(/\s+/g, ""), // Google shows app passwords as "abcd efgh ijkl mnop"
+    mailbox: env.REPORTS_IMAP_MAILBOX,
+    get isConfigured() {
+      return Boolean(env.REPORTS_IMAP_USER && env.REPORTS_IMAP_PASSWORD);
+    },
   },
 
   mail: {
