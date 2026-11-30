@@ -43,8 +43,33 @@ async function transcribe(audio: string, signal: AbortSignal) {
   form.append("timestamps_granularity", "word");
   form.append("file", new Blob([new Uint8Array(await readFile(audio))], { type: "audio/mpeg" }), "clip.mp3");
   const response = await fetch("https://api.elevenlabs.io/v1/speech-to-text", { method: "POST", headers: { "xi-api-key": key }, body: form, signal });
-  if (!response.ok) throw new Error(`Transcription failed (${response.status}).`);
+  if (!response.ok) throw new Error(`Transcription failed (${response.status}): ${await elevenLabsReason(response)}`);
   return z.object({ words: z.array(wordSchema) }).parse(await response.json()).words.filter(w => w.type === "word" || !w.type);
+}
+
+/** ElevenLabs puts the cause (e.g. detected_unusual_activity on the free plan) in the error body. */
+async function elevenLabsReason(response: Response) {
+  const body = await response.text().catch(() => "");
+  try {
+    const detail = (JSON.parse(body) as { detail?: { status?: string; message?: string } | string }).detail;
+    if (typeof detail === "string") return detail.slice(0, 200);
+    if (detail) return [detail.status, detail.message].filter(Boolean).join(": ").slice(0, 200);
+  } catch { /* not JSON */ }
+  return body.slice(0, 200) || "no details";
+}
+
+/** ElevenLabs Voice Changer: same words and timing, spoken in a library voice. */
+async function changeVoice(audio: string, voiceId: string, signal: AbortSignal) {
+  const key = config.reelStudio.scribeKey;
+  if (!key) throw new Error("Voice changing is not configured.");
+  const form = new FormData();
+  form.append("model_id", "eleven_multilingual_sts_v2");
+  form.append("audio", new Blob([new Uint8Array(await readFile(audio))], { type: "audio/mpeg" }), "speech.mp3");
+  const response = await fetch(`https://api.elevenlabs.io/v1/speech-to-speech/${encodeURIComponent(voiceId)}?output_format=mp3_44100_128`, {
+    method: "POST", headers: { "xi-api-key": key }, body: form, signal,
+  });
+  if (!response.ok) throw new Error(`Voice change failed (${response.status}): ${await elevenLabsReason(response)}`);
+  return Buffer.from(await response.arrayBuffer());
 }
 
 const callsToAction: Record<string, string> = {
@@ -166,6 +191,7 @@ export const renderIo = {
   downloadDriveClip,
   transcribe,
   plan,
+  changeVoice,
   putObject,
 };
 
@@ -303,7 +329,19 @@ export async function render(order: ReelOrder, signal: AbortSignal, stage: (name
       await ff(["-ss", String(s.start), "-i", `source-${s.clip}.video`, ...silent, "-t", String(s.end - s.start),
         "-map", "0:v:0", "-map", silent.length ? "1:a:0" : "0:a:0", "-vf", `${color}${framing},${frameFormat}`, ...videoCodec, "-c:a", "aac", "-ar", "48000", "-ac", "2", `segment-${i}.mp4`]);
     }
-    const concat = timeline.map((_, i) => `file segment-${i}.mp4`);
+    let cutFiles = timeline.map((_, i) => `segment-${i}.mp4`);
+    const voice = typeof order.options.voice === "string" ? order.options.voice : "";
+    if (voice) {
+      // Re-voice the whole cut in one call so the voice stays consistent across cuts; timing is kept, so captions still line up.
+      await writeFile(join(dir, "cut.txt"), cutFiles.map(f => `file ${f}`).join("\n"));
+      await ff(["-f", "concat", "-safe", "0", "-i", "cut.txt", "-c", "copy", "cut.mp4"]);
+      await ff(["-i", "cut.mp4", "-vn", "-ac", "1", "-ar", "44100", "-b:a", "128k", "cut-audio.mp3"]);
+      await writeFile(join(dir, "voiced.mp3"), await io.changeVoice(join(dir, "cut-audio.mp3"), voice, signal));
+      await ff(["-i", "cut.mp4", "-i", "voiced.mp3", "-map", "0:v:0", "-map", "1:a:0", "-c:v", "copy",
+        "-af", "apad", "-shortest", "-c:a", "aac", "-ar", "48000", "-ac", "2", "cut-voiced.mp4"]);
+      cutFiles = ["cut-voiced.mp4"];
+    }
+    const concat = cutFiles.map(f => `file ${f}`);
     if (withEndCard) {
       await ff(["-f", "lavfi", "-i", `color=c=0x${profile.bg.slice(1)}:s=1080x1920:r=30`, "-f", "lavfi", "-i", "anullsrc=r=48000:cl=stereo",
         "-t", "2", ...videoCodec, "-pix_fmt", "yuv420p", "-c:a", "aac", "-ar", "48000", "-ac", "2", "end-card.mp4"]);

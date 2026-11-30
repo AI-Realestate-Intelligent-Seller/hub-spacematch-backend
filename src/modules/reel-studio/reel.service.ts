@@ -129,6 +129,8 @@ export const placeBody = z.object({
     captionSpot: z.enum(["high", "mid", "low"]).optional(),
     pace: z.enum(["calm", "normal", "fast"]),
     music: z.enum(["none", "none_trending"]),
+    /** ElevenLabs voice ID: the speech is re-voiced in this voice after the cut. Omitted = original voice. */
+    voice: z.string().regex(/^[A-Za-z0-9]{16,32}$/).optional(),
     trendSound: z.string().max(120).optional(),
     cta: z.string().max(20),
     ctaText: z.string().max(80).optional(),
@@ -156,6 +158,7 @@ export async function place(actor: AuthUser, input: z.infer<typeof placeBody>) {
   if (!input.testPayment && !config.reelStudio.editingConfigured) {
     throw serviceUnavailable("AI reel editing is not configured. When test payments are enabled, use Profile → Add test request to test the queue and rendering.");
   }
+  if (input.options.voice && !config.reelStudio.scribeKey) throw serviceUnavailable("Voice changing is not configured. Choose the original voice.");
   const sample = input.options.sample;
   if (sample && !sample.storageId) throw badRequest("Upload a reference video to use it with this order.");
   const hubIds = input.clips.filter(c => c.id.startsWith("hub:")).map(c => c.id.slice(4));

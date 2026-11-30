@@ -21,6 +21,7 @@ test("renders a branded reel, reuses vertical output, and applies caption edits 
       downloadDriveClip: async () => { throw new Error("Unexpected Drive access."); },
       transcribe: async () => [{ text: "Welcome home", start: 0.15, end: 1 }],
       plan: async (...args) => { plans++; return testRenderIo.plan(...args); },
+      changeVoice: async () => { throw new Error("Unexpected voice change."); },
       putObject: async (key, body) => { outputs.set(key, body); },
     };
     const order: ReelOrder = {
@@ -55,6 +56,50 @@ test("renders a branded reel, reuses vertical output, and applies caption edits 
     assert.deepEqual(second.timeline, first.timeline);
     assert.equal(second.captionLines[0]?.text, "Welcome to the listing");
     assert.equal(second.version, 2);
+  } finally {
+    await rm(dir, { recursive: true, force: true });
+  }
+});
+
+test("re-voices the cut once and keeps its length and captions", async () => {
+  const dir = await mkdtemp(join(tmpdir(), "hub-reel-voice-"));
+  try {
+    const source = join(dir, "source.mp4");
+    execFileSync("ffmpeg", ["-hide_banner", "-loglevel", "error", "-f", "lavfi", "-i", "testsrc2=size=360x640:rate=30",
+      "-f", "lavfi", "-i", "sine=frequency=500:sample_rate=48000", "-t", "3", "-c:v", "libx264", "-pix_fmt", "yuv420p", "-c:a", "aac", source]);
+    const voiced = join(dir, "voiced.mp3");
+    execFileSync("ffmpeg", ["-hide_banner", "-loglevel", "error", "-f", "lavfi", "-i", "sine=frequency=1200:sample_rate=44100", "-t", "2.5", voiced]);
+    const footage = await readFile(source);
+    const outputs = new Map<string, Buffer>();
+    const calls: string[] = [];
+    const io: NonNullable<Parameters<typeof render>[4]> = {
+      readObject: async () => new Response(new Uint8Array(footage)),
+      downloadDriveClip: async () => { throw new Error("Unexpected Drive access."); },
+      transcribe: async () => [{ text: "Welcome home", start: 0.15, end: 1 }],
+      plan: testRenderIo.plan,
+      changeVoice: async (_audio, voiceId) => { calls.push(voiceId); return readFile(voiced); },
+      putObject: async (key, body) => { outputs.set(key, body); },
+    };
+    const order: ReelOrder = {
+      id: "voice", owner: "agent@example.com", agentName: "Test Agent", tier: "quick", price: 0, free: 1,
+      status: "editing", clips: [{ id: "hub:fixture", name: "Fixture", keys: ["fixture"] }],
+      options: { voice: "EXAVITQu4vr4xnSDxMaL", endCard: true, captions: true, lengthSec: 15, formats: ["instagram"] },
+      payments: [], revisions: [], outputs: [], captionLines: [], legacyCostCredits: 0, deliveryNote: null,
+      timeline: null, version: 0, generation: 1, notes: null, stage: null, statusNote: null, question: null,
+      answer: null, queuedAt: null, pickedUpAt: null, createdAt: new Date(), updatedAt: new Date(),
+    };
+    const result = await render(order, AbortSignal.timeout(120_000), async () => {}, "voice", io);
+    assert.deepEqual(calls, ["EXAVITQu4vr4xnSDxMaL"]);
+    assert.equal(result.captionLines[0]?.text, "Welcome home");
+    const out = join(dir, "out.mp4");
+    await writeFile(out, outputs.get(result.outputs[0]!.key)!);
+    const duration = Number(execFileSync("ffprobe", ["-v", "error", "-show_entries", "format=duration", "-of", "csv=p=0", out], { encoding: "utf8" }));
+    assert.ok(Math.abs(duration - 5) < 0.3, `3s cut + 2s end card, got ${duration}`);
+    // The 1200 Hz "new voice" replaced the 500 Hz original in the first second.
+    const pcm = execFileSync("ffmpeg", ["-v", "error", "-ss", "0.5", "-t", "0.5", "-i", out, "-ac", "1", "-ar", "8000", "-f", "s16le", "-"]);
+    let crossings = 0;
+    for (let i = 2; i < pcm.length; i += 2) if ((pcm.readInt16LE(i - 2) < 0) !== (pcm.readInt16LE(i) < 0)) crossings++;
+    assert.ok(crossings > 900, `expected ~1200 Hz audio, got ${crossings} zero crossings in 0.5s`);
   } finally {
     await rm(dir, { recursive: true, force: true });
   }
