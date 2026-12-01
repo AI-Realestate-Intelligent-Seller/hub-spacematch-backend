@@ -23,6 +23,7 @@ import { openHouseRoutes } from "./open-houses/open-house.routes.js";
 import { reelStudioRoutes } from "./reel-studio/reel.routes.js";
 import { sellerListRoutes } from "./seller-lists/seller-list.routes.js";
 import { mailerPublicRoutes } from "./mailers/mailer.public.js";
+import { driveRoutes } from "./drive/drive.routes.js";
 import { pastClientRoutes } from "./past-clients/past-client.routes.js";
 import { toolSetupRoutes } from "./tool-setup/tool-setup.routes.js";
 import { publicRosterRoutes, userRoutes } from "./users/user.routes.js";
@@ -60,6 +61,7 @@ export function moduleRoutes(): Router {
   router.use("/ad-orders", adOrderRoutes);
   router.use("/reel-studio", reelStudioRoutes);
   router.use("/seller-lists", sellerListRoutes);
+  router.use("/drive", driveRoutes); // Agent Videos on Google Drive
   router.use("/cma", cmaRoutes);
   router.use("/cma-worker", cmaWorkerRoutes);
   router.use("/cma-reports", cmaReportRoutes);

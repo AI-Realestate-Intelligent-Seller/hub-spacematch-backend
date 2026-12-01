@@ -26,6 +26,7 @@ import { JOB_PLAN_BUILD, runBuild as runPlanBuild } from "./modules/listing-plan
 import { runBuild as runSellerList } from "./modules/seller-lists/seller-list.build.js";
 import { JOB_BUILD as JOB_SELLER_LIST } from "./modules/seller-lists/seller-list.service.js";
 import { JOB_BUILD_DROP, JOB_PROOF, JOB_SEND, runBuildDrop, runProof, runSend } from "./modules/mailers/mail-order.service.js";
+import { JOB_IMPORT as JOB_DRIVE_IMPORT, runImport as runDriveImport } from "./modules/drive/drive.service.js";
 import { checkZillowPage, connectZillowPage, JOB_ZILLOW_CHECK, JOB_ZILLOW_CONNECT } from "./modules/listings/listing.zillow.js";
 import { logger } from "./utils/logger.js";
 
@@ -45,6 +46,8 @@ const HANDLERS: Record<string, JobHandler> = {
   [JOB_BUILD_DROP]: p => runBuildDrop(String(p.orderId ?? ""), Number(p.n ?? 1)),
   [JOB_PROOF]: p => runProof(String(p.campaignId ?? "")),
   [JOB_SEND]: p => runSend(String(p.campaignId ?? ""), Number(p.run ?? 0)),
+  // Agent Videos: copy a video the agent picked in their own Google Drive into their folder.
+  [JOB_DRIVE_IMPORT]: p => runDriveImport(String(p.email ?? ""), String(p.fileId ?? "")),
 };
 const KINDS = Object.keys(HANDLERS);
 const MAX_ATTEMPTS = 3;

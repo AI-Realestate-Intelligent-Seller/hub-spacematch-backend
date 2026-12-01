@@ -151,6 +151,15 @@ export const config = {
     otpAllowedAttempts: 5,
   },
 
+  /** Google Drive "Agent Videos" (modules/drive). OAuth client shared with Google Mail. */
+  drive: {
+    clientId: env.GOOGLE_OAUTH_CLIENT_ID,
+    clientSecret: env.GOOGLE_OAUTH_CLIENT_SECRET,
+    pickerApiKey: env.GOOGLE_PICKER_API_KEY,
+    pickerAppId: env.GOOGLE_PICKER_APP_ID,
+    rootFolderName: env.DRIVE_ROOT_FOLDER_NAME,
+  },
+
   googleMail: {
     clientId: env.GOOGLE_OAUTH_CLIENT_ID,
     clientSecret: env.GOOGLE_OAUTH_CLIENT_SECRET,

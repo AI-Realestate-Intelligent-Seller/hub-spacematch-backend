@@ -73,3 +73,14 @@ services:
         value: gpt-5.5
       - key: LISTING_PLAN_RESEARCH_MODEL
         value: gpt-5.4-mini
+      # "Mail it for me" (jobs mail.*): builds the cards and sends them to Lob.
+      - key: LOB_SECRET_KEY
+        sync: false
+      # Agent Videos (job drive.import): copies videos agents pick in their own Google Drive.
+      # AUTH_SECRET must be the SAME value as on Vercel (it unlocks the stored Google tokens).
+      - key: AUTH_SECRET
+        sync: false
+      - key: GOOGLE_OAUTH_CLIENT_ID
+        sync: false
+      - key: GOOGLE_OAUTH_CLIENT_SECRET
+        sync: false

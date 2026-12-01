@@ -1,0 +1,211 @@
+// Agent Videos on Google Drive (Michael's personal Drive):
+//   SpaceMatch Drive (owner, connected once by an admin) › "Agent Videos" › <Agent Name>
+// The Hub creates the folders with the owner's connection and shares each agent's folder with that agent (editor),
+// so they can also open it in Drive. Agents upload in the Hub (straight from the browser to Google), or connect
+// their own Google Drive (optional) and pick videos there; the worker copies those in. Reel Studio reads the
+// folders (reel-drive.ts). The read-only service account, when set up, is given access to "Agent Videos" so it
+// also sees files agents add in Drive by hand.
+import { config } from "../../config/index.js";
+import * as google from "../../integrations/google/drive.client.js";
+import type { AuthUser } from "../../types/auth.js";
+import { badRequest, forbidden, serviceUnavailable } from "../../utils/http-error.js";
+import { logger } from "../../utils/logger.js";
+import { open, seal } from "../../utils/secret-box.js";
+import { wakeWorker } from "../cma-builder/worker-wake.js";
+import { enqueue } from "../jobs/job.service.js";
+import { getSetting, setSetting } from "../settings/setting.service.js";
+import { findActiveUserByEmail } from "../users/user.service.js";
+import * as users from "../users/user.repository.js";
+import * as repo from "./drive.repository.js";
+
+export const JOB_IMPORT = "drive.import";
+const PURPOSE = "drive-refresh-token";
+const ROOT_KEY = "drive.root";
+const MAX_UPLOAD = 10 * 1024 ** 3; // 10 GB per video
+type Root = { folderId: string; name: string; ownerEmail: string; sharedWithServiceAccount?: string };
+
+const isAdmin = (u: AuthUser) => u.role === "admin";
+const isStaff = (u: AuthUser) => u.role === "admin" || u.role === "ops";
+const folderUrl = (id: string) => `https://drive.google.com/drive/folders/${id}`;
+
+function needConfigured() {
+  if (!google.driveConfigured()) throw serviceUnavailable("Google Drive isn't set up yet (Google sign-in settings).");
+}
+
+// ---------- Tokens ----------
+
+/** Access token for the SpaceMatch Drive (owner) connection, or an error saying it isn't connected. */
+export async function ownerAccessToken(): Promise<string> {
+  const c = await repo.findOwner();
+  if (!c) throw serviceUnavailable("The SpaceMatch Google Drive isn't connected yet. An admin connects it in Settings.");
+  return google.accessToken(open(c.refreshToken, PURPOSE));
+}
+
+async function agentAccessToken(email: string): Promise<string | null> {
+  const c = await repo.findAgent(email);
+  return c ? google.accessToken(open(c.refreshToken, PURPOSE)) : null;
+}
+
+/** Token that can see every clip in an agent's folder: the service account if set up, else the owner. */
+async function readToken(): Promise<string> {
+  const { serviceAccountConfigured, serviceAccountToken } = await import("../reel-studio/reel-drive.js");
+  return serviceAccountConfigured() ? serviceAccountToken() : ownerAccessToken();
+}
+
+// ---------- Folders ----------
+
+/** "Agent Videos" in the owner's Drive (created the first time; recreated if it was deleted). */
+export async function ensureRoot(): Promise<Root> {
+  const token = await ownerAccessToken();
+  const owner = (await repo.findOwner())!;
+  let root = await getSetting<Root | null>(ROOT_KEY, null);
+  if (root && root.ownerEmail === owner.googleEmail) {
+    const f = await google.getFile(token, root.folderId).catch(() => null);
+    if (!f || f.trashed) root = null;
+  } else root = null;
+  if (!root) {
+    const f = await google.createFolder(token, config.drive.rootFolderName);
+    root = { folderId: f.id, name: f.name, ownerEmail: owner.googleEmail };
+    logger.info("drive: created root folder", { folderId: f.id });
+  }
+  // The read-only service account (Reel Studio) can then see every agent's clips, even ones added in Drive directly.
+  const sa = config.reelStudio.driveAccount;
+  if (sa && root.sharedWithServiceAccount !== sa) {
+    await google.share(token, root.folderId, sa, "reader").catch(e => logger.warn("drive: couldn't share root with service account", { error: String(e) }));
+    root = { ...root, sharedWithServiceAccount: sa };
+  }
+  await setSetting(ROOT_KEY, root, owner.userEmail);
+  return root;
+}
+
+/** The agent's own folder inside "Agent Videos", created and shared with them the first time. */
+export async function ensureAgentFolder(email: string): Promise<{ id: string; url: string }> {
+  const user = await findActiveUserByEmail(email);
+  if (!user) throw badRequest("That agent isn't in the Hub.");
+  const token = await ownerAccessToken();
+  const root = await ensureRoot();
+  const row = await users.findUserByEmail(user.email);
+  if (row?.driveFolderId) {
+    const f = await google.getFile(token, row.driveFolderId).catch(() => null);
+    if (f && !f.trashed && f.parents?.includes(root.folderId)) return { id: f.id, url: folderUrl(f.id) };
+  }
+  const f = await google.createFolder(token, user.name || user.email, root.folderId);
+  await users.updateUser(user.id, { driveFolderId: f.id });
+  // Editor access: they can open their folder in Drive and add videos there too (Michael's choice, 2026-12-01).
+  for (const to of new Set([user.email.toLowerCase(), (await repo.findAgent(user.email))?.googleEmail].filter((x): x is string => !!x))) {
+    await google.share(token, f.id, to, "writer").catch(e => logger.warn("drive: couldn't share agent folder", { to, error: String(e) }));
+  }
+  logger.info("drive: created agent folder", { email: user.email, folderId: f.id });
+  return { id: f.id, url: folderUrl(f.id) };
+}
+
+/** Staff may act for an agent; everyone else for themselves. */
+async function subject(actor: AuthUser, as?: string) {
+  if (!as || !isStaff(actor) || as.toLowerCase() === actor.email.toLowerCase()) return actor.email.toLowerCase();
+  const u = await findActiveUserByEmail(as.toLowerCase());
+  if (!u) throw badRequest("That agent isn't in the Hub.");
+  return u.email.toLowerCase();
+}
+
+// ---------- What the pages read ----------
+
+/** GET /drive/status */
+export async function status(actor: AuthUser, as?: string) {
+  const email = await subject(actor, as);
+  const [owner, mine, row] = await Promise.all([repo.findOwner(), repo.findAgent(email), users.findUserByEmail(email)]);
+  const root = owner ? await getSetting<Root | null>(ROOT_KEY, null) : null;
+  return {
+    configured: google.driveConfigured(),
+    canManage: isAdmin(actor),
+    owner: owner ? { connected: true, ...(isStaff(actor) ? { googleEmail: owner.googleEmail } : {}), rootFolderUrl: root ? folderUrl(root.folderId) : null } : { connected: false },
+    me: { connected: !!mine, googleEmail: mine?.googleEmail ?? null, folderUrl: row?.driveFolderId ? folderUrl(row.driveFolderId) : null },
+    picker: { enabled: !!(config.drive.pickerApiKey && config.drive.pickerAppId) },
+    serviceAccount: !!config.reelStudio.driveAccount,
+  };
+}
+
+/** GET /drive/videos: the clips in the agent's folder. */
+export async function videos(actor: AuthUser, as?: string) {
+  needConfigured();
+  const email = await subject(actor, as);
+  const folder = await ensureAgentFolder(email);
+  const files = await google.listVideos(await readToken(), folder.id);
+  return { folderUrl: folder.url, files: files.map(f => ({ id: f.id, name: f.name, mimeType: f.mimeType, size: f.size ?? null, createdAt: f.createdTime ?? null, webViewLink: f.webViewLink ?? null, thumbnailLink: f.thumbnailLink ?? null })) };
+}
+
+/** POST /drive/upload: a resumable upload session into the agent's folder (the browser sends the file to Google). */
+export async function uploadSession(actor: AuthUser, input: { name: string; size: number; mimeType: string; note?: string; as?: string }) {
+  needConfigured();
+  if (!input.mimeType.startsWith("video/")) throw badRequest("Only videos can be uploaded here.");
+  if (input.size <= 0 || input.size > MAX_UPLOAD) throw badRequest("Videos can be up to 10 GB.");
+  const email = await subject(actor, input.as);
+  const folder = await ensureAgentFolder(email);
+  const uploadUrl = await google.startUpload(await ownerAccessToken(), {
+    folderId: folder.id,
+    name: input.name.replace(/[\\/]/g, "-").slice(0, 200),
+    mimeType: input.mimeType,
+    size: input.size,
+    origin: config.appUrl,
+    description: input.note ? input.note.slice(0, 500) : undefined,
+  });
+  return { uploadUrl, folderUrl: folder.url };
+}
+
+/** GET /drive/picker: what the browser needs to open Google's file picker on the agent's own Drive. */
+export async function pickerConfig(actor: AuthUser) {
+  needConfigured();
+  if (!config.drive.pickerApiKey || !config.drive.pickerAppId) throw serviceUnavailable("The Google Drive picker isn't set up yet (Picker API key).");
+  const token = await agentAccessToken(actor.email);
+  if (!token) throw badRequest("Connect your Google Drive first.");
+  return { accessToken: token, apiKey: config.drive.pickerApiKey, appId: config.drive.pickerAppId, clientId: config.drive.clientId };
+}
+
+/** POST /drive/import { fileIds }: copy videos the agent picked in their own Drive into their folder (worker). */
+export async function importPicked(actor: AuthUser, fileIds: string[]) {
+  needConfigured();
+  if (!(await repo.findAgent(actor.email))) throw badRequest("Connect your Google Drive first.");
+  await ensureAgentFolder(actor.email);
+  for (const fileId of fileIds) await enqueue(JOB_IMPORT, { email: actor.email.toLowerCase(), fileId });
+  await wakeWorker("drive import");
+  return { queued: fileIds.length };
+}
+
+/** Job "drive.import" (worker): stream one picked video from the agent's Drive into their folder. */
+export async function runImport(email: string, fileId: string) {
+  const source = await agentAccessToken(email);
+  if (!source) return; // disconnected meanwhile
+  const folder = await ensureAgentFolder(email);
+  const f = await google.copyAcross(source, fileId, await ownerAccessToken(), folder.id, config.appUrl, AbortSignal.timeout(14 * 60_000));
+  logger.info("drive: imported video", { email, fileId, newId: f.id, name: f.name });
+}
+
+// ---------- Connect / disconnect ----------
+
+/** After Google's consent screen: save the connection; set up folders. */
+export async function saveConnection(actor: AuthUser, kind: "owner" | "agent", code: string, verifier: string) {
+  if (kind === "owner" && !isAdmin(actor)) throw forbidden("Only an admin can connect the SpaceMatch Drive.");
+  const t = await google.exchangeCode(code, verifier);
+  const old = kind === "owner" ? await repo.findOwner() : await repo.findAgent(actor.email);
+  await repo.upsert({ kind, userEmail: kind === "owner" ? "owner" : actor.email.toLowerCase(), googleEmail: t.email, refreshToken: seal(t.refreshToken, PURPOSE), scope: t.scope });
+  if (old && old.refreshToken) await google.revoke(open(old.refreshToken, PURPOSE)).catch(() => null);
+  if (kind === "owner") await ensureRoot();
+  else {
+    // Their own Google account also gets editor access to their folder (it may differ from their Hub email).
+    const owner = await repo.findOwner();
+    if (owner) {
+      const folder = await ensureAgentFolder(actor.email);
+      if (t.email !== actor.email.toLowerCase()) await google.share(await ownerAccessToken(), folder.id, t.email, "writer").catch(() => null);
+    }
+  }
+  return t.email;
+}
+
+/** POST /drive/disconnect { kind } */
+export async function disconnect(actor: AuthUser, kind: "owner" | "agent") {
+  if (kind === "owner" && !isAdmin(actor)) throw forbidden("Only an admin can disconnect the SpaceMatch Drive.");
+  const c = kind === "owner" ? await repo.findOwner() : await repo.findAgent(actor.email);
+  if (!c) return { ok: true };
+  await google.revoke(open(c.refreshToken, PURPOSE)).catch(() => null);
+  await repo.remove(c.id);
+  return { ok: true };
+}

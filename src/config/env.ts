@@ -108,6 +108,11 @@ const EnvSchema = z.object({
   // basic = cheapest; stealth = more credits, gets past most bot walls; auto = basic, then stealth only if blocked.
   FIRECRAWL_PROXY: z.enum(["basic", "stealth", "auto"]).default("auto"),
   GOOGLE_OAUTH_REDIRECT_URI: optionalString.pipe(z.url().optional()),
+  // Google Drive "Agent Videos" (modules/drive): same Google OAuth client as above. The Picker (agents choose a
+  // video from their own Drive) needs a browser API key and the Cloud project number.
+  GOOGLE_PICKER_API_KEY: optionalString,
+  GOOGLE_PICKER_APP_ID: optionalString,
+  DRIVE_ROOT_FOLDER_NAME: z.string().trim().min(1).default("Agent Videos"),
 
   // Email (any SMTP provider; Hostinger defaults)
   // Accepts "smtp.gmail.com" and also tolerates "http://smtp.gmail.com/" (scheme and slashes are stripped).

@@ -6,7 +6,25 @@ import { serviceUnavailable } from "../../utils/http-error.js";
 const folders = z.record(z.string(), z.string().regex(/^[\w-]+$/)).parse(JSON.parse(config.reelStudio.driveFolders));
 let cached: { token: string; expires: number } | undefined;
 
+/** True when the read-only service account is set up (it can see every file in "Agent Videos"). */
+export const serviceAccountConfigured = () => !!(config.reelStudio.driveAccount && config.reelStudio.driveKey);
+
+/**
+ * Token for reading agents' clip folders: the service account when it's set up (it sees everything, including
+ * files agents add in Drive by hand), else the connected SpaceMatch Drive account (modules/drive), which sees the
+ * clips uploaded through the Hub.
+ */
 async function accessToken() {
+  if (!serviceAccountConfigured()) {
+    const { ownerAccessToken } = await import("../drive/drive.service.js");
+    const token = await ownerAccessToken().catch(() => null);
+    if (!token) throw serviceUnavailable("SpaceMatch Drive is not configured.");
+    return token;
+  }
+  return serviceAccountToken();
+}
+
+export async function serviceAccountToken() {
   if (cached && cached.expires > Date.now()) return cached.token;
   const { driveAccount, driveKey } = config.reelStudio;
   if (!driveAccount || !driveKey) throw serviceUnavailable("SpaceMatch Drive is not configured.");
@@ -38,7 +56,7 @@ async function drive(path: string, params: Record<string, string>, timeout = 800
 
 export async function driveClips(email: string, assignedFolder: string | null, ids?: string[]) {
   const folder = assignedFolder || folders[email];
-  if (!folder || !/^[\w-]+$/.test(folder) || !config.reelStudio.driveAccount || !config.reelStudio.driveKey) return [];
+  if (!folder || !/^[\w-]+$/.test(folder)) return [];
   const query = [`'${folder}' in parents`, "trashed = false", "mimeType contains 'video/'"];
   if (ids?.length) {
     const files = await Promise.all(ids.map(async id => {
