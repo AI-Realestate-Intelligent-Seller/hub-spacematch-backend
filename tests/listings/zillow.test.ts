@@ -95,3 +95,58 @@ test("proxy URL → Playwright proxy, {session} replaced, credentials decoded", 
   assert.notEqual(a, b); // a new session (IP) every attempt
   assert.deepEqual(proxyFor("socks5://gate.example.com:1080"), { server: "socks5://gate.example.com:1080" });
 });
+
+// ---------- Firecrawl ("Connect to Zillow" when FIRECRAWL_API_KEY is set) ----------
+// Fixture: trimmed Firecrawl markdown of a real listing page (scraper/output, 2026-12-01).
+import { readFileSync } from "node:fs";
+import { markdownToText, parseZillowFacts } from "../../src/modules/listings/listing.zillow.js";
+const firecrawlMd = readFileSync(new URL("./fixtures/zillow-firecrawl.md", import.meta.url), "utf8");
+
+test("firecrawl: raw markdown hides views/saves behind ** markers; cleaned text reads them", () => {
+  assert.equal(parseZillowPage(firecrawlMd, ""), null);
+  const s = parseZillowPage(markdownToText(firecrawlMd), "");
+  assert.equal(s?.views, 3654);
+  assert.equal(s?.saves, 266);
+});
+
+test("firecrawl: reads property details and price history", () => {
+  const f = parseZillowFacts(firecrawlMd);
+  assert.equal(f.beds, 3);
+  assert.equal(f.baths, 2);
+  assert.equal(f.sqft, 1700);
+  assert.equal(f.yearBuilt, 2006);
+  assert.equal(f.homeType, "Condo");
+  assert.equal(f.hoaMonthly, 425);
+  assert.equal(f.pricePerSqft, 209);
+  assert.equal(f.annualTax, 5924);
+  assert.equal(f.taxAssessed, 285300);
+  assert.equal(f.mlsNumber, "12815481");
+  assert.equal(f.zestimate, undefined); // "Not available" on this page
+  assert.deepEqual(f.priceHistory?.[0], { date: "11/25/2026", event: "Price change", price: 355000 });
+  assert.deepEqual(f.priceHistory?.at(-1), { date: "10/9/2026", event: "Contingent", price: 379000 });
+  assert.equal(f.priceHistory?.length, 5);
+});
+
+test("firecrawl: annual HOA becomes monthly, a Zestimate is read but not the Rent Zestimate", () => {
+  const f = parseZillowFacts("- HOA fee: $1,200 annually\n\nZestimate®\n\n$412,300\n\nRent Zestimate®\n\n$2,450/mo");
+  assert.equal(f.hoaMonthly, 100);
+  assert.equal(f.zestimate, 412300);
+  assert.equal(f.rentZestimate, 2450);
+});
+
+// ---------- Weekly numbers from one fetch ----------
+import { daysSinceListed, estimateWeek } from "../../src/modules/listings/listing.zillow.js";
+
+test("week estimate: share of lifetime totals at an even pace; a listing newer than the week gets it all", () => {
+  assert.equal(estimateWeek(3654, 29, 2), 252); // 3654 × 2/29
+  assert.equal(estimateWeek(266, 29, 2), 18);
+  assert.equal(estimateWeek(500, 3, 5), 500);
+  assert.equal(estimateWeek(0, 40, 7), 0);
+});
+
+test("days on Zillow from the latest 'Listed for sale' in the price history", () => {
+  const history = parseZillowFacts(firecrawlMd).priceHistory;
+  assert.equal(daysSinceListed(history, Date.UTC(2026, 11, 1, 15)), 29); // listed 11/2/2026, checked 12/1/2026
+  assert.equal(daysSinceListed([{ date: "11/25/2026", event: "Price change", price: 1 }], Date.now()), undefined);
+  assert.equal(daysSinceListed(undefined, Date.now()), undefined);
+});

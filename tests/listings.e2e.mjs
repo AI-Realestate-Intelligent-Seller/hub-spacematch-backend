@@ -75,8 +75,9 @@ try {
   check("price stored in cents and formatted", L.priceCents === 54900000 && L.price === "$549,000", `${L.priceCents} ${L.price}`);
   check("email lower-cased, phone formatted", L.sellerEmail === "jane@example.com" && L.sellerPhone === "(312) 555-0100", `${L.sellerEmail} ${L.sellerPhone}`);
   check("11 launch steps, status Preparing, 24-char token", L.steps.length === 11 && L.status === "Preparing" && L.token.length === 24);
-  const [jobs] = await sql`select count(*)::int as n from jobs where payload->>'listingId' = ${L.id}`;
-  check("follow-up jobs queued (Zillow, Reels, ads, YouTube, Lofty, plan)", jobs.n === 6, `${jobs.n} jobs`);
+  const kinds = (await sql`select kind from jobs where payload->>'listingId' = ${L.id} order by kind`).map(r => r.kind).join(",");
+  // No paidAds.refresh: nothing can run it until the Meta/Google Ads connector exists.
+  check("follow-up jobs queued (Lofty, plan, Reels, YouTube, Zillow; no ads)", kinds === "listingPlans.autoQueue,lofty.syncListingSeller,reels.refresh,youtube.refresh,zillow.rollupListing", kinds);
 
   // ---------- Read ----------
   r = await call("GET", "/api/v1/listings?scope=mine", null, agent);

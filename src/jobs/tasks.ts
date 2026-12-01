@@ -28,7 +28,7 @@ export const TASKS: Record<string, () => Promise<unknown>> = {
   "seller-weekly": () => runSellerWeekly(),
   /** Sunday ~9pm Chicago: new draft CMA versions for live listings (agents review; never auto-published). */
   "cma-weekly-refresh": () => runWeeklyRefresh(),
-  /** Manual only (not in vercel.json): look up every listing's seller in Lofty (read-only), e.g. after adding the key. */
+  /** Daily (vercel.json, ~5:30am Chicago): look up sellers of listings not yet linked to a Lofty lead (read-only). */
   "lofty-sync-unlinked": () => syncUnlinkedListings(),
   /** Hourly: CMA collections stuck by a crashed worker go back to the queue (or fail after 3 tries). */
   "cma-recover": () => recoverStale(),
@@ -36,6 +36,7 @@ export const TASKS: Record<string, () => Promise<unknown>> = {
   "zillow-reports": () => scanZillowReports(),
   /** Every 2 hours: file forwarded ShowingTime emails (showings, cancellations, feedback) on their listings. */
   "showingtime-scan": () => scanShowingTime(),
-  /** Manual only (Zillow blocks the plain browser): queue a Zillow page check per live listing. */
+  /** Manual only, kept out of vercel.json on purpose: Zillow blocks the plain browser, so a schedule would only
+   *  mark every live listing "blocked". Schedule it once a remote browser + proxy is set up. */
   "zillow-pages": () => queueZillowChecks(),
 };

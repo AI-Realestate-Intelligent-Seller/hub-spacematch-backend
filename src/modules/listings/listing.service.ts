@@ -8,6 +8,7 @@ import { badRequest, forbidden, notFound } from "../../utils/http-error.js";
 import { randomString } from "../../utils/id.js";
 import { publishedSummary } from "../cma-builder/cma-builder.public.js";
 import { countSignins, listSignins } from "../forms/form.repository.js";
+import { wakeWorker } from "../cma-builder/worker-wake.js";
 import { enqueue, enqueueMany, enqueueUnique } from "../jobs/job.service.js";
 import * as users from "../users/user.service.js";
 import { publicAds, runningCounts } from "../listing-ads/listing-ad.service.js";
@@ -100,12 +101,14 @@ const metricNumbers = (m: ListingMetricRow) => ({
 const showingCount = (ev: Pick<ListingEventRow, "kind">[]) =>
   ev.filter(e => e.kind === "showing").length - ev.filter(e => e.kind === "cancelled").length;
 
-/** Background work Convex scheduled with ctx.scheduler (handlers arrive with each integration). */
+/**
+ * Background work Convex scheduled with ctx.scheduler. "paidAds.refresh" (on create, address or status
+ * change) and "listingAds.refreshWeb" (on website/MLS/address change) are left out: Not queued until the Meta/Google Ads and Google Analytics connectors exist (nothing could run them; restore with the connector).
+ */
 const followUps = {
   created: (l: ListingRow, byEmail: string) => [
     { kind: "zillow.rollupListing", payload: { listingId: l.id } },
     { kind: "reels.refresh", payload: { listingId: l.id } },
-    { kind: "paidAds.refresh", payload: { listingId: l.id } },
     { kind: "youtube.refresh", payload: { listingId: l.id } },
     ...(l.sellerEmail || l.sellerPhone ? [{ kind: "lofty.syncListingSeller", payload: { listingId: l.id } }] : []),
     { kind: "listingPlans.autoQueue", payload: { listingId: l.id, email: byEmail } },
@@ -246,11 +249,9 @@ export async function updateListing(actor: AuthUser, id: string, a: UpdateListin
   const jobs: { kind: string; payload: Record<string, unknown> }[] = [];
   const addressMoved = p.addressKey !== undefined && p.addressKey !== l.addressKey;
   const changed = (k: keyof ListingLinks) => p.links !== undefined && p.links[k] !== l.links[k];
-  if (changed("website") || (p.mlsNumber !== undefined && p.mlsNumber !== l.mlsNumber) || addressMoved) jobs.push({ kind: "listingAds.refreshWeb", payload: { listingId: id } });
   if (addressMoved || (p.liveDate !== undefined && p.liveDate !== l.liveDate)) jobs.push({ kind: "zillow.rollupListing", payload: { listingId: id } });
   if (changed("reel") || addressMoved) jobs.push({ kind: "reels.refresh", payload: { listingId: id } });
   if (changed("youtube") || addressMoved) jobs.push({ kind: "youtube.refresh", payload: { listingId: id } });
-  if (addressMoved || (p.status !== undefined && p.status !== l.status)) jobs.push({ kind: "paidAds.refresh", payload: { listingId: id } });
   if (contactChanged && (updated.sellerEmail || updated.sellerPhone)) jobs.push({ kind: "lofty.syncListingSeller", payload: { listingId: id } });
   await enqueueMany(jobs);
 
@@ -286,7 +287,8 @@ export async function connectZillow(actor: AuthUser, id: string) {
   await mine(actor, id);
   const queued = await enqueueUnique(JOB_ZILLOW_CONNECT, { listingId: id }, "listingId");
   if (!queued) return { queued, message: "Already connecting to Zillow for this listing." };
-  await setZillowConnect(id, { at: new Date().toISOString(), state: "queued", message: "Waiting for the browser worker…" });
+  await setZillowConnect(id, { at: new Date().toISOString(), state: "queued", message: "Waiting for the worker…" });
+  await wakeWorker("zillow connect"); // the worker claims it now instead of at its next poll
   return { queued, message: "Connecting to Zillow. This can take a few minutes." };
 }
 

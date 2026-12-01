@@ -12,6 +12,9 @@ import { getSetting, setSetting } from "../settings/setting.service.js";
 import type { ListingRow } from "./listing.model.js";
 import * as repo from "./listing.repository.js";
 
+/** Same as ZILLOW_ESTIMATE in listing.zillow.ts (not imported: that module pulls in the browser code). */
+const ESTIMATE = "zillow-estimate";
+
 export const JOB_ZILLOW_ROLLUP = "zillow.rollupListing";
 const SCAN_KEY = "zillow:lastScan";
 type ScanStatus = { at: number; tally: Record<string, number>; errors: string[] };
@@ -77,12 +80,12 @@ export async function rollupZillow(l: ListingRow) {
   }
   for (const [wk, w] of weeks) {
     const cur = await repo.findMetric(l.id, wk);
-    if (cur && cur.zillowViews === w.views && cur.zillowSaves === w.saves && cur.zillowDays === w.days && cur.auto.includes("zillow")) continue;
+    if (cur && cur.zillowViews === w.views && cur.zillowSaves === w.saves && cur.zillowDays === w.days && cur.auto.includes("zillow") && !cur.auto.includes(ESTIMATE)) continue;
     const { id: _id, listingId: _l, weekOf: _w, createdAt: _c, updatedAt: _u, ...rest } = cur ?? ({} as Partial<NonNullable<typeof cur>>);
     await repo.upsertMetric(l.id, wk, {
       ...rest,
       zillowViews: w.views, zillowSaves: w.saves, zillowDays: w.days,
-      auto: [...new Set([...(cur?.auto ?? []), "zillow"])],
+      auto: [...new Set([...(cur?.auto ?? []), "zillow"])].filter(x => x !== ESTIMATE), // report numbers are exact
       enteredByEmail: cur?.enteredByEmail ?? "auto",
     });
   }

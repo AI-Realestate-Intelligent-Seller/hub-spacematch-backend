@@ -32,7 +32,7 @@ const HANDLERS: Record<string, JobHandler> = {
   [JOB_RENDER_PDF]: runRenderPdf,
   // Zillow page views/saves (plain browser; records "blocked" and stops if Zillow shows a bot check).
   [JOB_ZILLOW_CHECK]: async p => void (await checkZillowPage(String(p.listingId ?? ""))),
-  // Listing Neighborhood & marketing plan (web research + Claude write-up, 1–3 minutes).
+  // Listing Neighborhood & marketing plan (OpenAI web research + write-up, a few minutes).
   [JOB_PLAN_BUILD]: p => runPlanBuild(String(p.listingId ?? "")),
   // "Connect to Zillow": proxy + disguised browser, retries with a new connection on a bot check.
   [JOB_ZILLOW_CONNECT]: async p => void (await connectZillowPage(String(p.listingId ?? ""))),

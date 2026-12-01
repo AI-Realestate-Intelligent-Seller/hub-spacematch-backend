@@ -31,8 +31,17 @@ export type ZillowPage = {
   url?: string; views?: number; saves?: number; checkedAt?: string; price?: number; homeStatus?: string; daysOnZillow?: number;
   history?: { at: string; views: number; saves: number }[];
   lastCheck?: ZillowCheck;
-  /** "Connect to Zillow" (proxy + disguised browser + retries): queued → running (attempt n of N) → result. */
+  /** "Connect to Zillow" (Firecrawl, or proxy + disguised browser + retries): queued → running (attempt n of N) → result. */
   connect?: ZillowConnect;
+  /** Property details from the last Firecrawl read (Zillow's facts section and price history). */
+  facts?: ZillowFacts;
+};
+/** Shown for reference only (Zillow's numbers, not ours); never used in a CMA value. */
+export type ZillowFacts = {
+  beds?: number; baths?: number; sqft?: number; yearBuilt?: number; homeType?: string;
+  hoaMonthly?: number; pricePerSqft?: number; annualTax?: number; taxAssessed?: number; mlsNumber?: string;
+  zestimate?: number; rentZestimate?: number;
+  priceHistory?: { date: string; event: string; price?: number }[];
 };
 export type ZillowConnect = { at: string; state: "queued" | "running" | ZillowCheck["result"]; message: string; attempt?: number; attempts?: number };
 export type ReelAuto = { mediaId: string; permalink: string; views: number; matchedBy: string; checkedAt: string };

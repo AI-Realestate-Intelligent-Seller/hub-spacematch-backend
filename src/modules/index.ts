@@ -25,6 +25,7 @@ import { pastClientRoutes } from "./past-clients/past-client.routes.js";
 import { toolSetupRoutes } from "./tool-setup/tool-setup.routes.js";
 import { publicRosterRoutes, userRoutes } from "./users/user.routes.js";
 import { publicVendorRoutes, vendorRoutes } from "./vendors/vendor.routes.js";
+import { voiceFillRoutes } from "./voice-fill/voice-fill.routes.js";
 
 export function moduleRoutes(): Router {
   const router = Router();
@@ -59,6 +60,7 @@ export function moduleRoutes(): Router {
   router.use("/cma-worker", cmaWorkerRoutes);
   router.use("/cma-reports", cmaReportRoutes);
   router.use("/tool-setup", toolSetupRoutes);
+  router.use("/voice-fill", voiceFillRoutes);
 
   return router;
 }

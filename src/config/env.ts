@@ -55,9 +55,17 @@ const EnvSchema = z.object({
   ANTHROPICS_API_KEY: optionalString,
   ANTHROPIC_API_KEY: optionalString,
   REEL_ANTHROPIC_MODEL: z.string().trim().min(1).default("claude-haiku-4-5"),
-  // Listing "Neighborhood & marketing plan": Claude model for the web research and the write-up
-  // (uses the same Anthropic key as Reel Studio).
-  LISTING_PLAN_MODEL: z.string().trim().min(1).default("claude-opus-5-5"),
+  // Listing "Neighborhood & marketing plan": OpenAI models (OPENAI_KEY). The write-up model, and a cheaper one
+  // for the web-research searches.
+  LISTING_PLAN_MODEL: z.string().trim().min(1).default("gpt-5.5"),
+  LISTING_PLAN_RESEARCH_MODEL: z.string().trim().min(1).default("gpt-5.4-mini"),
+  // "Talk it in" on the CMA and lease forms: Gemini model that turns the transcript into form fields.
+  // Live transcription uses the ElevenLabs key (ELEVEN_LABS_API_KEY, shared with Reel Studio).
+  VOICE_FILL_MODEL: z.string().trim().min(1).default("gemini-flash-lite-latest"),
+  // Tried in order when that model is busy (Gemini answers 503 "high demand" at peak times). Comma-separated.
+  VOICE_FILL_FALLBACK_MODELS: z.string().trim().default("gemini-3.5-flash-lite,gemini-flash-latest"),
+  // Google AI Studio key for Gemini (https://aistudio.google.com/apikey).
+  GEMINI_API_KEY: optionalString,
   // Fish Audio: free voice cloning + text-to-speech for "My voice" (reels are dubbed sentence by sentence).
   FISH_API_KEY: optionalString,
   FISH_MODEL: z.string().trim().min(1).default("s2.1-pro-free"),
@@ -86,6 +94,12 @@ const EnvSchema = z.object({
   ZILLOW_PROXY_URL: optionalString,
   // "Connect to Zillow" attempts when Zillow shows a bot check (each attempt: fresh browser context + new proxy session).
   ZILLOW_MAX_ATTEMPTS: z.coerce.number().int().min(1).max(6).default(3),
+  // Firecrawl (integrations/firecrawl): fetches public pages through Firecrawl's proxies. When the key is set,
+  // "Connect to Zillow" uses it instead of the proxy + disguised browser. Each read uses Firecrawl credits.
+  FIRECRAWL_API_KEY: optionalString,
+  FIRECRAWL_API_URL: z.url().default("https://api.firecrawl.dev"),
+  // basic = cheapest; stealth = more credits, gets past most bot walls; auto = basic, then stealth only if blocked.
+  FIRECRAWL_PROXY: z.enum(["basic", "stealth", "auto"]).default("auto"),
   GOOGLE_OAUTH_REDIRECT_URI: optionalString.pipe(z.url().optional()),
 
   // Email (any SMTP provider; Hostinger defaults)

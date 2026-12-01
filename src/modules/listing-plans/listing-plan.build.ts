@@ -1,11 +1,10 @@
 // Builds a listing's Neighborhood & marketing plan (Michael 2026-11-08). Ported from convex/listingPlans.ts.
 // Pipeline: free public data in code (Census geocoder, ACS via Census Reporter, Chicago community area,
-// CPS attendance boundaries) → a few Claude web-search research calls → one Claude structured write-up.
+// CPS attendance boundaries) → a few OpenAI web-search research calls → one OpenAI structured write-up.
 // Runs in the worker (job "listingPlans.build"): it takes 1–3 minutes.
-import Anthropic from "@anthropic-ai/sdk";
-import { betaZodOutputFormat } from "@anthropic-ai/sdk/helpers/beta/zod";
 import { z } from "zod/v4";
 import { config } from "../../config/index.js";
+import { respond, strictJsonSchema } from "../../integrations/openai/responses.js";
 import { logger } from "../../utils/logger.js";
 import type { ListingRow } from "../listings/listing.model.js";
 
@@ -105,17 +104,9 @@ async function chicagoFacts(geo: Geo) {
   return { communityArea: ca[0]?.community ? titleCase(ca[0].community) : undefined, schools };
 }
 
-// ---------- Claude ----------
+// ---------- OpenAI ----------
 
-let client: Anthropic | undefined;
-function claude(): Anthropic {
-  const apiKey = config.listingPlans.anthropicKey;
-  if (!apiKey) throw new Error("The Anthropic key isn't set (ANTHROPIC_API_KEY), so plans can't be written yet.");
-  client ??= new Anthropic({ apiKey });
-  return client;
-}
-// Server-side fallback: if Claude declines (safety classifier), the API retries on another model in the same call.
-const FALLBACK = { betas: ["server-side-fallback-2026-07-01" as const], fallbacks: "default" as const };
+const USER_LOCATION = { type: "approximate", country: "US", region: "Illinois", city: "Chicago", timezone: "America/Chicago" };
 
 const RESEARCH_SYSTEM = `You research one question for a real estate listing in the Chicago area using web search.
 Report only facts you found, as short bullet points, each ending with the source name and URL in parentheses.
@@ -125,25 +116,16 @@ If you cannot find something, say so in one line. No intro, no conclusion. At mo
 
 /** One web-research question → a short sourced digest. */
 async function research(question: string): Promise<string> {
-  const messages: Anthropic.Beta.BetaMessageParam[] = [{ role: "user", content: question }];
-  let text = "";
-  // Server-side search loops can pause; resume up to 3 times by sending the turn back unchanged.
-  for (let turn = 0; turn < 4; turn++) {
-    const r = await claude().beta.messages.create({
-      ...FALLBACK,
-      model: config.listingPlans.model,
-      max_tokens: 8000,
-      system: RESEARCH_SYSTEM,
-      output_config: { effort: "low" },
-      tools: [{ type: "web_search_20260209", name: "web_search", max_uses: 3, user_location: { type: "approximate", city: "Chicago", region: "Illinois", country: "US", timezone: "America/Chicago" } }],
-      messages,
-    });
-    text += r.content.map(b => (b.type === "text" ? b.text : "")).join("");
-    if (r.stop_reason === "refusal") throw new Error("Claude declined this research question.");
-    if (r.stop_reason !== "pause_turn") break;
-    messages.push({ role: "assistant", content: r.content });
-  }
-  return text.trim().slice(0, 14_000);
+  const r = await respond({
+    model: config.listingPlans.researchModel,
+    instructions: RESEARCH_SYSTEM,
+    input: question,
+    tools: [{ type: "web_search", user_location: USER_LOCATION }],
+    reasoning: "low",
+    maxOutputTokens: 8000,
+  });
+  if (r.refusal) throw new Error("OpenAI declined this research question.");
+  return r.text.trim().slice(0, 14_000);
 }
 
 const RULES = `You are SpaceMatch Inc.'s top listing agent and top marketer (Chicago; a team of Real Broker, LLC). Write the plan an agent can act on today.
@@ -201,22 +183,31 @@ function trimPlan(p: Plan): Plan {
   };
 }
 
+const PLAN_JSON_SCHEMA = strictJsonSchema(PlanSchema);
+
 async function writePlan(data: unknown): Promise<Plan> {
-  // Streamed: the SDK refuses a non-streaming request this large (it could pass its 10-minute limit).
-  // finalMessage() waits for the whole answer and parses it like messages.parse().
-  const stream = claude().beta.messages.stream({
-    ...FALLBACK,
+  // Background mode: the write-up can take a few minutes, so the request returns at once and is polled.
+  const r = await respond({
     model: config.listingPlans.model,
-    max_tokens: 32000,
-    system: RULES,
-    output_config: { effort: "high", format: betaZodOutputFormat(PlanSchema) },
-    messages: [{ role: "user", content: `AGENT REQUEST (answer every part):\n${MICHAEL_PROMPT}\n\nDATA:\n${JSON.stringify(data)}` }],
+    instructions: RULES,
+    input: `AGENT REQUEST (answer every part):\n${MICHAEL_PROMPT}\n\nDATA:\n${JSON.stringify(data)}`,
+    reasoning: "high",
+    maxOutputTokens: 64_000,
+    jsonSchema: { name: "listing_plan", schema: PLAN_JSON_SCHEMA },
+    background: true,
   });
-  const r = await stream.finalMessage();
-  if (r.stop_reason === "refusal") throw new Error("Claude declined to write this plan.");
-  if (r.stop_reason === "max_tokens") throw new Error("The write-up ran too long and was cut off.");
-  if (!r.parsed_output) throw new Error("The write-up came back empty.");
-  return trimPlan(r.parsed_output);
+  if (r.refusal) throw new Error("OpenAI declined to write this plan.");
+  if (r.incompleteReason === "max_output_tokens") throw new Error("The write-up ran too long and was cut off.");
+  if (!r.text) throw new Error("The write-up came back empty.");
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(r.text);
+  } catch {
+    throw new Error("The write-up wasn't valid JSON.");
+  }
+  const plan = PlanSchema.safeParse(parsed);
+  if (!plan.success) throw new Error(`The write-up didn't match the plan format: ${plan.error.message.slice(0, 200)}`);
+  return trimPlan(plan.data);
 }
 
 // ---------- The pipeline ----------

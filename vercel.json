@@ -40,6 +40,14 @@
     {
       "path": "/api/v1/cron/showingtime-scan",
       "schedule": "5 */2 * * *"
+    },
+    {
+      "path": "/api/v1/cron/social-daily",
+      "schedule": "45 23 * * *"
+    },
+    {
+      "path": "/api/v1/cron/lofty-sync-unlinked",
+      "schedule": "30 11 * * *"
     }
   ]
 }

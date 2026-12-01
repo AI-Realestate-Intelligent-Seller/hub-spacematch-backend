@@ -157,10 +157,30 @@ export const config = {
     redirectUri: env.GOOGLE_OAUTH_REDIRECT_URI,
   },
 
-  /** Listing "Neighborhood & marketing plan" (listing-plans module). */
+  /** "Talk it in" voice fill: ElevenLabs live transcription + Claude parsing (voice-fill module). */
+  voiceFill: {
+    elevenLabsKey: env.REEL_SCRIBE_KEY, // ELEVEN_LABS_API_KEY / ELEVENLABS_API_KEY / REEL_SCRIBE_KEY
+    model: env.VOICE_FILL_MODEL, // Gemini
+    fallbackModels: env.VOICE_FILL_FALLBACK_MODELS.split(",").map(m => m.trim()).filter(Boolean),
+  },
+
+  /** Listing "Neighborhood & marketing plan" (listing-plans module): OpenAI. */
   listingPlans: {
-    anthropicKey,
     model: env.LISTING_PLAN_MODEL,
+    researchModel: env.LISTING_PLAN_RESEARCH_MODEL,
+  },
+
+  /** OpenAI (integrations/openai). REEL_PLANNER_KEY, OPENAI_API_KEY or OPENAI_KEY. */
+  openai: { apiKey: openaiKey },
+
+  /** Google Gemini (integrations/gemini). */
+  gemini: { apiKey: env.GEMINI_API_KEY },
+
+  /** Firecrawl page fetches (integrations/firecrawl). "Connect to Zillow" uses it when the key is set. */
+  firecrawl: {
+    apiKey: env.FIRECRAWL_API_KEY,
+    apiUrl: env.FIRECRAWL_API_URL.replace(/\/+$/, ""),
+    proxy: env.FIRECRAWL_PROXY,
   },
 
   /** "Connect to Zillow" (stealth Zillow read): proxy and retries (listing.zillow.ts). */

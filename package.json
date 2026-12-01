@@ -16,6 +16,7 @@
     "test:auth": "node tests/auth.e2e.mjs",
     "test:tool-setup": "node tests/tool-setup.e2e.mjs",
     "test:listing-plans": "node tests/listing-plans.e2e.mjs",
+    "test:voice-fill": "node --experimental-websocket tests/voice-fill.e2e.mjs",
     "user:create": "tsx src/cli/create-user.ts",
     "zillow:check": "tsx src/cli/zillow-check.ts",
     "worker": "tsx watch --include .env src/worker.ts",

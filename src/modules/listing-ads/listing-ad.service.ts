@@ -3,7 +3,6 @@
 // Google Ads feeds are later integrations; until then the website card says it isn't connected.
 import { addressKey } from "../../shared/launch-steps.js";
 import type { AuthUser } from "../../types/auth.js";
-import { enqueue } from "../jobs/job.service.js";
 import { manageableListing } from "../listings/listing.service.js";
 import type { ListingAdRow } from "./listing-ad.model.js";
 import * as repo from "./listing-ad.repository.js";
@@ -94,8 +93,8 @@ export async function saveAd(actor: AuthUser, listingId: string, channel: "meta"
     error: null,
     updatedByEmail: email,
   });
-  // A typed campaign name may match a Meta/Google campaign once those feeds are connected.
-  if (channel !== "lofty" && row.campaignRef) await enqueue("paidAds.refresh", { listingId });
+  // A typed campaign name may match a Meta/Google campaign once those feeds are connected: queue
+  // "paidAds.refresh" { listingId } here when the Meta/Google Ads connector exists.
   return agentRow(row);
 }
 

@@ -53,7 +53,7 @@ export async function forListing(actor: AuthUser, listingId: string) {
 async function queue(listingId: string, email: string, staff: boolean, neighborhood?: string, notes?: string) {
   const p = await repo.findByListing(listingId);
   if (p && (p.status === "queued" || p.status === "building") && Date.now() - p.updatedAt.getTime() < STALE_MS) {
-    throw badRequest("Your plan is already being built. It takes about 2 minutes.");
+    throw badRequest("Your plan is already being built. It takes a few minutes.");
   }
   if (p && !staff && p.builds >= MAX_BUILDS_PER_LISTING) {
     throw badRequest(`This listing has used its ${MAX_BUILDS_PER_LISTING} plan builds. Ask Michael or ops if you need another.`);

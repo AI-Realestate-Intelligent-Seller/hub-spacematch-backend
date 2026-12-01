@@ -61,3 +61,15 @@ services:
         sync: false
       - key: CMA_BROWSER_AUTHORIZED_SOURCES
         sync: false
+      # "Connect to Zillow" (job zillow.connect): Firecrawl fetches the page; no local browser needed.
+      - key: FIRECRAWL_API_KEY
+        sync: false
+      - key: FIRECRAWL_PROXY
+        value: auto
+      # Listing "Neighborhood & marketing plan" (job listingPlans.build): OpenAI web research + write-up.
+      - key: OPENAI_KEY
+        sync: false
+      - key: LISTING_PLAN_MODEL
+        value: gpt-5.5
+      - key: LISTING_PLAN_RESEARCH_MODEL
+        value: gpt-5.4-mini
