@@ -1,5 +1,5 @@
-// What each queued job kind does. Kinds not listed here (Zillow, Meta/Google Ads, Google Analytics,
-// listing plans) wait in the jobs table until their connector is built;
+// What each queued job kind does. Kinds not listed here (Zillow, Meta/Google Ads, Google Analytics;
+// the listing plan build runs in the worker) wait in the jobs table until their connector is built;
 // nothing is lost.
 import { runCollect, runRenderPdf } from "../modules/cma-builder/cma-builder.jobs.js";
 import { JOB_COLLECT, JOB_RENDER_PDF } from "../modules/cma-builder/cma-builder.service.js";
@@ -8,6 +8,7 @@ import { notifyFormReceived } from "../modules/forms/form.mail.js";
 import type { JobHandler } from "../modules/jobs/job.service.js";
 import { retryReelsAction, syncListingJob } from "../modules/listing-social/listing-social.service.js";
 import { notifyFeedbackToReview, sendPlanApprovedMail } from "../modules/listings/listing.service.js";
+import { autoQueue as autoQueuePlan, JOB_PLAN_AUTO } from "../modules/listing-plans/listing-plan.service.js";
 import { syncListingSeller } from "../modules/listings/listing.lofty.js";
 import { refreshYoutube } from "../modules/listings/listing.youtube.js";
 import { JOB_ZILLOW_ROLLUP, rollupListing } from "../modules/listings/listing.zillow-mail.js";
@@ -36,6 +37,8 @@ export const jobHandlers: Record<string, JobHandler> = {
   "push.toEmail": async p => void (await pushToEmail(str(p.email), { title: str(p.title), body: str(p.body), url: str(p.url) || "/" })),
 
   // Find the listing's seller among the Lofty leads (read-only; never writes to Lofty).
+  // New listing: queue its Neighborhood & marketing plan (the build itself runs in the worker).
+  [JOB_PLAN_AUTO]: p => autoQueuePlan(str(p.listingId), str(p.email)),
   "lofty.syncListingSeller": async p => void (await syncListingSeller(str(p.listingId), p.force === true)),
 
   // The listing's YouTube Short: auto-match by street name and read views (skipped without a key).

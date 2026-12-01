@@ -18,3 +18,4 @@ cookie-jar*
 
 # Local Python report renderer
 .venv/
+zillow-shots/

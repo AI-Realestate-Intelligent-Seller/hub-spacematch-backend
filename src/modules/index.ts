@@ -15,12 +15,14 @@ import { googleMailRoutes } from "./google-mail/google-mail.routes.js";
 import { healthRoutes } from "./health/health.routes.js";
 import { helpRoutes } from "./help/help.routes.js";
 import { listingAdRoutes } from "./listing-ads/listing-ad.routes.js";
+import { listingPlanRoutes } from "./listing-plans/listing-plan.routes.js";
 import { listingSocialRoutes } from "./listing-social/listing-social.routes.js";
 import { listingRoutes, portalRoutes } from "./listings/listing.routes.js";
 import { marketMeRoutes, publicReviewRoutes } from "./market-me/market-me.routes.js";
 import { openHouseRoutes } from "./open-houses/open-house.routes.js";
 import { reelStudioRoutes } from "./reel-studio/reel.routes.js";
 import { pastClientRoutes } from "./past-clients/past-client.routes.js";
+import { toolSetupRoutes } from "./tool-setup/tool-setup.routes.js";
 import { publicRosterRoutes, userRoutes } from "./users/user.routes.js";
 import { publicVendorRoutes, vendorRoutes } from "./vendors/vendor.routes.js";
 
@@ -34,6 +36,7 @@ export function moduleRoutes(): Router {
   router.use("/users", userRoutes);
   router.use("/listings", cmaListingRoutes); // /listings/:id/cma/* (before the other /listings routers)
   router.use("/listings", listingAdRoutes);
+  router.use("/listings", listingPlanRoutes);
   router.use("/listings", listingSocialRoutes);
   router.use("/listings", listingRoutes);
   router.use("/portal", cmaSellerRoutes); // /portal/:token/cma*
@@ -55,6 +58,7 @@ export function moduleRoutes(): Router {
   router.use("/cma", cmaRoutes);
   router.use("/cma-worker", cmaWorkerRoutes);
   router.use("/cma-reports", cmaReportRoutes);
+  router.use("/tool-setup", toolSetupRoutes);
 
   return router;
 }

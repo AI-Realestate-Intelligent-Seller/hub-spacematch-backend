@@ -22,7 +22,8 @@ import { JOB_COLLECT, JOB_COLLECT_BROWSER, JOB_RENDER_PDF } from "./modules/cma-
 import { closeBrowser } from "./modules/cma-builder/providers/browser/browser-pool.js";
 import { sleep } from "./modules/cma-builder/providers/provider.types.js";
 import { claimOne, failJob, finishJob, type JobHandler } from "./modules/jobs/job.service.js";
-import { checkZillowPage, JOB_ZILLOW_CHECK } from "./modules/listings/listing.zillow.js";
+import { JOB_PLAN_BUILD, runBuild as runPlanBuild } from "./modules/listing-plans/listing-plan.service.js";
+import { checkZillowPage, connectZillowPage, JOB_ZILLOW_CHECK, JOB_ZILLOW_CONNECT } from "./modules/listings/listing.zillow.js";
 import { logger } from "./utils/logger.js";
 
 const HANDLERS: Record<string, JobHandler> = {
@@ -31,6 +32,10 @@ const HANDLERS: Record<string, JobHandler> = {
   [JOB_RENDER_PDF]: runRenderPdf,
   // Zillow page views/saves (plain browser; records "blocked" and stops if Zillow shows a bot check).
   [JOB_ZILLOW_CHECK]: async p => void (await checkZillowPage(String(p.listingId ?? ""))),
+  // Listing Neighborhood & marketing plan (web research + Claude write-up, 1–3 minutes).
+  [JOB_PLAN_BUILD]: p => runPlanBuild(String(p.listingId ?? "")),
+  // "Connect to Zillow": proxy + disguised browser, retries with a new connection on a bot check.
+  [JOB_ZILLOW_CONNECT]: async p => void (await connectZillowPage(String(p.listingId ?? ""))),
 };
 const KINDS = Object.keys(HANDLERS);
 const MAX_ATTEMPTS = 3;

@@ -26,6 +26,7 @@ listingRoutes.post("/:id/link-lofty", c.linkLofty); //                     POST 
 listingRoutes.get("/:id/zillow-reports", c.zillowReports); //               GET    /listings/:id/zillow-reports
 listingRoutes.post("/:id/zillow-paste", c.zillowPaste); //                 POST   /listings/:id/zillow-paste
 listingRoutes.post("/:id/zillow-check", c.checkZillow); //                 POST   /listings/:id/zillow-check
+listingRoutes.post("/:id/zillow-connect", c.connectZillow); //             POST   /listings/:id/zillow-connect
 listingRoutes.patch("/:id/steps/:key", c.toggleStep); //                   PATCH  /listings/:id/steps/:key
 listingRoutes.put("/:id/metrics/:weekOf", c.saveMetrics); //               PUT    /listings/:id/metrics/:weekOf
 listingRoutes.post("/:id/events", c.addEvent); //                          POST   /listings/:id/events

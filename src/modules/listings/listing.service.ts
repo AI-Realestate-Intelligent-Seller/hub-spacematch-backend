@@ -15,7 +15,7 @@ import { onListingDeleted, onListingStatus } from "../listing-social/listing-soc
 import { type DigestRow, mailFeedbackToReview, mailMondayReminders, mailPlanApproved, mailSellerWeekly, mailTuesdayNudge } from "./listing.mail.js";
 import type { LaunchStepState, ListingEventRow, ListingLinks, ListingMetricRow, ListingRow, ListingSuggestionRow } from "./listing.model.js";
 import { syncListingSeller } from "./listing.lofty.js";
-import { JOB_ZILLOW_CHECK, pasteZillow } from "./listing.zillow.js";
+import { JOB_ZILLOW_CHECK, JOB_ZILLOW_CONNECT, pasteZillow, setZillowConnect } from "./listing.zillow.js";
 import { forwardingCode, zillowReportsFor } from "./listing.zillow-mail.js";
 import * as repo from "./listing.repository.js";
 import { computeRules, daysOn, type RuleInput } from "./listing.rules.js";
@@ -39,6 +39,11 @@ export const formatCents = (cents: number | null | undefined) =>
   cents == null ? undefined : `$${Math.round(cents / 100).toLocaleString("en-US")}`;
 
 /** Loads a listing the user may manage: their own, or any listing for admins/ops. */
+/** The listing, if this user may see it (their own, or any for staff); otherwise "not found". */
+export async function ownedListing(actor: AuthUser, id: string): Promise<ListingRow> {
+  return mine(actor, id);
+}
+
 async function mine(actor: AuthUser, id: string): Promise<ListingRow> {
   const l = await repo.findListingById(id);
   if (!l || !(isStaff(actor) || l.agentEmail === actor.email.toLowerCase())) throw notFound("Listing not found.");
@@ -274,6 +279,15 @@ export async function checkZillow(actor: AuthUser, id: string) {
   await mine(actor, id);
   const queued = await enqueueUnique(JOB_ZILLOW_CHECK, { listingId: id }, "listingId");
   return { queued, message: queued ? "Zillow check queued. Refresh in a minute." : "A Zillow check is already waiting for this listing." };
+}
+
+/** "Connect to Zillow" on the listing page: queues one stealth read (proxy + disguise + retries) for the browser worker. */
+export async function connectZillow(actor: AuthUser, id: string) {
+  await mine(actor, id);
+  const queued = await enqueueUnique(JOB_ZILLOW_CONNECT, { listingId: id }, "listingId");
+  if (!queued) return { queued, message: "Already connecting to Zillow for this listing." };
+  await setZillowConnect(id, { at: new Date().toISOString(), state: "queued", message: "Waiting for the browser worker…" });
+  return { queued, message: "Connecting to Zillow. This can take a few minutes." };
 }
 
 /** "Link to Lofty" / "Try again" on the listing page. */

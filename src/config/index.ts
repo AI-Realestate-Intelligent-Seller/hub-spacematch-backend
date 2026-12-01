@@ -157,6 +157,18 @@ export const config = {
     redirectUri: env.GOOGLE_OAUTH_REDIRECT_URI,
   },
 
+  /** Listing "Neighborhood & marketing plan" (listing-plans module). */
+  listingPlans: {
+    anthropicKey,
+    model: env.LISTING_PLAN_MODEL,
+  },
+
+  /** "Connect to Zillow" (stealth Zillow read): proxy and retries (listing.zillow.ts). */
+  zillowCheck: {
+    proxyUrl: env.ZILLOW_PROXY_URL,
+    maxAttempts: env.ZILLOW_MAX_ATTEMPTS,
+  },
+
   /** Inbox agents forward Zillow report emails to (team@ in production; any Gmail while testing). */
   reportsMailbox: {
     host: env.REPORTS_IMAP_HOST,

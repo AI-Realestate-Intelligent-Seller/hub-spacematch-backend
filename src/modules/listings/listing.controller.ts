@@ -70,6 +70,11 @@ export async function zillowPaste(req: Request, res: Response) {
   res.json(await service.zillowPaste(actor(req), id, text, url));
 }
 
+export async function connectZillow(req: Request, res: Response) {
+  const { id } = v.idParams.parse(req.params);
+  res.status(202).json(await service.connectZillow(actor(req), id));
+}
+
 export async function checkZillow(req: Request, res: Response) {
   const { id } = v.idParams.parse(req.params);
   res.status(202).json(await service.checkZillow(actor(req), id));

@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { hubStatusFromZillow, parsePastedZillow, parseZillowPage } from "../../src/modules/listings/listing.zillow.js";
+import { hubStatusFromZillow, parsePastedZillow, parseZillowPage, proxyFor } from "../../src/modules/listings/listing.zillow.js";
 import { htmlToText, parseForwardingConfirmation, parseZillowDaily } from "../../src/shared/zillow-report-parse.js";
 
 const html = (o: Record<string, unknown>) => `<script>{"gdpClientCache":"{\\"homeStatus\\":\\"${o.status}\\",\\"price\\":${o.price},\\"contingentListingType\\":${o.contingent ?? "null"}}"}</script>`;
@@ -83,4 +83,15 @@ test("paste: refuses another home's page", () => {
 test("paste: explains what to copy when there are no views/saves", () => {
   const r = parsePastedZillow("6454 N Sacramento Ave $329,000 2 bd", "6454 N Sacramento Ave #1, Chicago, IL 60645");
   assert.ok("error" in r && /Ctrl\+A/.test(r.error));
+});
+
+// ---------- Proxy ----------
+
+test("proxy URL → Playwright proxy, {session} replaced, credentials decoded", () => {
+  assert.equal(proxyFor(undefined), undefined);
+  assert.deepEqual(proxyFor("http://cust-session-{session}:p%40ss@gate.example.com:7000", "abc123"), { server: "http://gate.example.com:7000", username: "cust-session-abc123", password: "p@ss" });
+  const a = proxyFor("http://u-{session}:p@gate.example.com:7000")!.username;
+  const b = proxyFor("http://u-{session}:p@gate.example.com:7000")!.username;
+  assert.notEqual(a, b); // a new session (IP) every attempt
+  assert.deepEqual(proxyFor("socks5://gate.example.com:1080"), { server: "socks5://gate.example.com:1080" });
 });

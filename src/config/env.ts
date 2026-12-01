@@ -55,6 +55,9 @@ const EnvSchema = z.object({
   ANTHROPICS_API_KEY: optionalString,
   ANTHROPIC_API_KEY: optionalString,
   REEL_ANTHROPIC_MODEL: z.string().trim().min(1).default("claude-haiku-4-5"),
+  // Listing "Neighborhood & marketing plan": Claude model for the web research and the write-up
+  // (uses the same Anthropic key as Reel Studio).
+  LISTING_PLAN_MODEL: z.string().trim().min(1).default("claude-opus-5-5"),
   // Fish Audio: free voice cloning + text-to-speech for "My voice" (reels are dubbed sentence by sentence).
   FISH_API_KEY: optionalString,
   FISH_MODEL: z.string().trim().min(1).default("s2.1-pro-free"),
@@ -77,6 +80,12 @@ const EnvSchema = z.object({
   REPORTS_IMAP_USER: optionalString,
   REPORTS_IMAP_PASSWORD: optionalString,
   REPORTS_IMAP_MAILBOX: z.string().trim().min(1).default("INBOX"),
+  // "Connect to Zillow" (listing.zillow.ts, stealth mode only). Proxy URL, e.g. a residential gateway:
+  // http://USER:PASS@gate.provider.com:7000 . "{session}" anywhere in it is replaced by a new random id each
+  // attempt (sticky-session providers give a new IP per session id). Empty = direct connection.
+  ZILLOW_PROXY_URL: optionalString,
+  // "Connect to Zillow" attempts when Zillow shows a bot check (each attempt: fresh browser context + new proxy session).
+  ZILLOW_MAX_ATTEMPTS: z.coerce.number().int().min(1).max(6).default(3),
   GOOGLE_OAUTH_REDIRECT_URI: optionalString.pipe(z.url().optional()),
 
   // Email (any SMTP provider; Hostinger defaults)

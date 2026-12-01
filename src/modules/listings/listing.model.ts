@@ -31,7 +31,10 @@ export type ZillowPage = {
   url?: string; views?: number; saves?: number; checkedAt?: string; price?: number; homeStatus?: string; daysOnZillow?: number;
   history?: { at: string; views: number; saves: number }[];
   lastCheck?: ZillowCheck;
+  /** "Connect to Zillow" (proxy + disguised browser + retries): queued → running (attempt n of N) → result. */
+  connect?: ZillowConnect;
 };
+export type ZillowConnect = { at: string; state: "queued" | "running" | ZillowCheck["result"]; message: string; attempt?: number; attempts?: number };
 export type ReelAuto = { mediaId: string; permalink: string; views: number; matchedBy: string; checkedAt: string };
 export type YoutubeAuto = { videoId: string; url: string; title: string; views: number; matchedBy: string; checkedAt: string };
 
