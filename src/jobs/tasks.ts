@@ -36,7 +36,7 @@ export const TASKS: Record<string, () => Promise<unknown>> = {
   "zillow-reports": () => scanZillowReports(),
   /** Every 2 hours: file forwarded ShowingTime emails (showings, cancellations, feedback) on their listings. */
   "showingtime-scan": () => scanShowingTime(),
-  /** Manual only, kept out of vercel.json on purpose: Zillow blocks the plain browser, so a schedule would only
-   *  mark every live listing "blocked". Schedule it once a remote browser + proxy is set up. */
+  /** Mon + Thu ~8am Chicago (vercel.json): read each live listing's Zillow page through Firecrawl (views, saves,
+   *  status, price, details) in the worker. Skipped while FIRECRAWL_API_KEY is unset (Zillow blocks the plain browser). */
   "zillow-pages": () => queueZillowChecks(),
 };

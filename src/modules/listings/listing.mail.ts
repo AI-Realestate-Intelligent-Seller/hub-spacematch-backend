@@ -46,7 +46,7 @@ export type DigestRow = {
   feedback7: number;
   stepsDone: number;
   stepsTotal: number;
-  last: { zillowViews: number | null; zillowSaves: number | null; mlsSaved: number | null; mlsMaybe: number | null; mlsNotInterested: number | null; adViews: number | null } | null;
+  last: { zillowViews: number | null; zillowSaves: number | null; zillowEstimated?: boolean; mlsSaved: number | null; mlsMaybe: number | null; mlsNotInterested: number | null; adViews: number | null } | null;
   /** Latest agent-published CMA (never drafts). */
   cma?: {
     estimatedValue: number | null;
@@ -117,7 +117,7 @@ export async function mailSellerWeekly(rows: DigestRow[]) {
       ["Launch steps complete", `${r.stepsDone} of ${r.stepsTotal}`],
       ["Showings (last 7 days)", String(r.showings7)],
       ["New buyer feedback", String(r.feedback7)],
-      ...(n && (n.zillowViews != null || n.zillowSaves != null) ? [["Zillow views / saves", `${n.zillowViews ?? "–"} / ${n.zillowSaves ?? "–"}`] as [string, string]] : []),
+      ...(n && (n.zillowViews != null || n.zillowSaves != null) ? [[`Zillow views / saves${n.zillowEstimated ? " (estimated)" : ""}`, `${n.zillowEstimated ? "≈" : ""}${n.zillowViews ?? "–"} / ${n.zillowEstimated ? "≈" : ""}${n.zillowSaves ?? "–"}`] as [string, string]] : []),
       ...(n && (n.mlsSaved != null || n.mlsMaybe != null) ? [["MLS buyers: saved / maybe / not", `${n.mlsSaved ?? 0} / ${n.mlsMaybe ?? 0} / ${n.mlsNotInterested ?? 0}`] as [string, string]] : []),
       ...(n?.adViews != null ? [["Ad views", String(n.adViews)] as [string, string]] : []),
     ];

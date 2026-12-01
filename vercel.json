@@ -38,6 +38,10 @@
       "schedule": "30 18 * * *"
     },
     {
+      "path": "/api/v1/cron/zillow-pages",
+      "schedule": "0 14 * * 1,4"
+    },
+    {
       "path": "/api/v1/cron/showingtime-scan",
       "schedule": "5 */2 * * *"
     },

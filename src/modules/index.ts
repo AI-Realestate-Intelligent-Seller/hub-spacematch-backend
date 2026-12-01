@@ -21,6 +21,8 @@ import { listingRoutes, portalRoutes } from "./listings/listing.routes.js";
 import { marketMeRoutes, publicReviewRoutes } from "./market-me/market-me.routes.js";
 import { openHouseRoutes } from "./open-houses/open-house.routes.js";
 import { reelStudioRoutes } from "./reel-studio/reel.routes.js";
+import { sellerListRoutes } from "./seller-lists/seller-list.routes.js";
+import { mailerPublicRoutes } from "./mailers/mailer.public.js";
 import { pastClientRoutes } from "./past-clients/past-client.routes.js";
 import { toolSetupRoutes } from "./tool-setup/tool-setup.routes.js";
 import { publicRosterRoutes, userRoutes } from "./users/user.routes.js";
@@ -43,6 +45,7 @@ export function moduleRoutes(): Router {
   router.use("/portal", cmaSellerRoutes); // /portal/:token/cma*
   router.use("/portal", portalRoutes);
   router.use("/vendors", vendorRoutes);
+  router.use("/public/mailers", mailerPublicRoutes); // QR landing /v/<code>: scan + reply (no sign-in)
   router.use("/public", publicVendorRoutes);
   router.use("/help-requests", helpRoutes);
   router.use("/email-templates", emailTemplateRoutes);
@@ -56,6 +59,7 @@ export function moduleRoutes(): Router {
   router.use("/announcements", announcementRoutes);
   router.use("/ad-orders", adOrderRoutes);
   router.use("/reel-studio", reelStudioRoutes);
+  router.use("/seller-lists", sellerListRoutes);
   router.use("/cma", cmaRoutes);
   router.use("/cma-worker", cmaWorkerRoutes);
   router.use("/cma-reports", cmaReportRoutes);

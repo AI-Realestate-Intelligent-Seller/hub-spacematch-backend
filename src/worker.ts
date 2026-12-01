@@ -23,6 +23,9 @@ import { closeBrowser } from "./modules/cma-builder/providers/browser/browser-po
 import { sleep } from "./modules/cma-builder/providers/provider.types.js";
 import { claimOne, failJob, finishJob, type JobHandler } from "./modules/jobs/job.service.js";
 import { JOB_PLAN_BUILD, runBuild as runPlanBuild } from "./modules/listing-plans/listing-plan.service.js";
+import { runBuild as runSellerList } from "./modules/seller-lists/seller-list.build.js";
+import { JOB_BUILD as JOB_SELLER_LIST } from "./modules/seller-lists/seller-list.service.js";
+import { JOB_BUILD_DROP, JOB_PROOF, JOB_SEND, runBuildDrop, runProof, runSend } from "./modules/mailers/mail-order.service.js";
 import { checkZillowPage, connectZillowPage, JOB_ZILLOW_CHECK, JOB_ZILLOW_CONNECT } from "./modules/listings/listing.zillow.js";
 import { logger } from "./utils/logger.js";
 
@@ -36,6 +39,12 @@ const HANDLERS: Record<string, JobHandler> = {
   [JOB_PLAN_BUILD]: p => runPlanBuild(String(p.listingId ?? "")),
   // "Connect to Zillow": proxy + disguised browser, retries with a new connection on a bot check.
   [JOB_ZILLOW_CONNECT]: async p => void (await connectZillowPage(String(p.listingId ?? ""))),
+  // "Mail the neighbors": build an owner list from county public records (1–5 minutes).
+  [JOB_SELLER_LIST]: p => runSellerList(String(p.orderId ?? "")),
+  // "Mail it for me": build a drop's cards, make the Lob proofs, send the cards (batches of 24).
+  [JOB_BUILD_DROP]: p => runBuildDrop(String(p.orderId ?? ""), Number(p.n ?? 1)),
+  [JOB_PROOF]: p => runProof(String(p.campaignId ?? "")),
+  [JOB_SEND]: p => runSend(String(p.campaignId ?? ""), Number(p.run ?? 0)),
 };
 const KINDS = Object.keys(HANDLERS);
 const MAX_ATTEMPTS = 3;

@@ -22,3 +22,5 @@ export * from "../modules/cma-builder/cma-builder.model.js";
 export * from "../modules/forms/form.model.js";
 export * from "../modules/reel-studio/reel.model.js";
 export * from "../modules/listing-plans/listing-plan.model.js";
+export * from "../modules/seller-lists/seller-list.model.js";
+export * from "../modules/mailers/mailer.model.js";

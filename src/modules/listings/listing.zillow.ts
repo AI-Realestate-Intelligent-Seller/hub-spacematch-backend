@@ -1,8 +1,9 @@
 // Zillow page check: open a listing's public Zillow page in a headless browser and read
 // "N views · M saves · D days on Zillow", plus status/price/contingency from the page's embedded data.
-// Two modes, both run only in the browser worker (npm run worker):
-//  - plain (job "zillow.checkPage": Mon/Thu task, "Check Zillow now"): the real headless browser, one try;
-//    a bot check is recorded as "blocked".
+// Three modes, all run in the worker (npm run worker):
+//  - plain (job "zillow.checkPage": "Check Zillow now" without a Firecrawl key): the real headless browser, one
+//    try; a bot check is recorded as "blocked". With FIRECRAWL_API_KEY set, zillow.checkPage uses firecrawl and
+//    the Mon/Thu task (cron zillow-pages) queues it for every live listing.
 //  - stealth (job "zillow.connect": "Connect to Zillow" on the listing page): Viktor's zillow_pages.py approach:
 //    residential proxy (ZILLOW_PROXY_URL), a browser disguised as desktop Chrome, human-paced browsing, and on
 //    a bot check a retry with a fresh context and new proxy session (ZILLOW_MAX_ATTEMPTS). No CAPTCHA solving.
@@ -18,6 +19,7 @@ import type { Page } from "playwright-core";
 import { config } from "../../config/index.js";
 import { FirecrawlError, firecrawlConfigured, scrape as firecrawlScrape } from "../../integrations/firecrawl/firecrawl.client.js";
 import { logger } from "../../utils/logger.js";
+import { wakeWorker } from "../cma-builder/worker-wake.js";
 import { enqueueUnique } from "../jobs/job.service.js";
 import { detectBlock, type Stealth, withBrowserPage } from "../cma-builder/providers/browser/browser-pool.js";
 import { CancelledError } from "../cma-builder/providers/provider.types.js";
@@ -286,13 +288,14 @@ export async function readZillowPage(
 }
 
 /** Job handler: check one listing's Zillow page and save what was found. */
-export async function checkZillowPage(listingId: string, signal = AbortSignal.timeout(150_000)) {
+// Firecrawl when its key is set (2 tries of up to ~2 minutes each), else one plain-browser try.
+export async function checkZillowPage(listingId: string, signal = AbortSignal.timeout(firecrawlConfigured() ? 300_000 : 150_000)) {
   const l = await repo.findListingById(listingId);
   if (!l) return;
   const at = new Date().toISOString();
   let r: ReadResult;
   try {
-    r = await readZillowPage(l.address, l.links.zillow, signal);
+    r = await readZillowPage(l.address, l.links.zillow, signal, { mode: firecrawlConfigured() ? "firecrawl" : "plain" });
   } catch (e) {
     r = { result: "error", message: (e instanceof Error ? e.message : String(e)).slice(0, 200) };
   }
@@ -482,10 +485,16 @@ export function daysSinceListed(history: ZillowFacts["priceHistory"], now: numbe
   return days >= 0 ? days : undefined;
 }
 
-/** Mon/Thu task: queue a check for each live listing (one job each, so one block doesn't stop the rest). */
+/**
+ * Mon/Thu task: queue a check for each live listing (one job each, so one block doesn't stop the rest).
+ * Only with Firecrawl: the plain browser is blocked by Zillow, so without the key it would just mark every
+ * listing "blocked". Each check uses Firecrawl credits (about 2 checks per live listing per week).
+ */
 export async function queueZillowChecks() {
+  if (!firecrawlConfigured()) return { skipped: "FIRECRAWL_API_KEY isn't set" };
   const rows = (await repo.listByStatus([...LIVE, "Preparing"])).filter(l => LIVE.includes(l.status) || !!l.links.zillow);
   let queued = 0;
   for (const l of rows) if (await enqueueUnique(JOB_ZILLOW_CHECK, { listingId: l.id }, "listingId")) queued++;
+  if (queued) await wakeWorker("zillow checks");
   return { listings: rows.length, queued };
 }

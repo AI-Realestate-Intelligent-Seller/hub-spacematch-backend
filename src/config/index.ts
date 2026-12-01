@@ -173,6 +173,16 @@ export const config = {
   /** OpenAI (integrations/openai). REEL_PLANNER_KEY, OPENAI_API_KEY or OPENAI_KEY. */
   openai: { apiKey: openaiKey },
 
+  /** Lob postcards (integrations/lob). mode "live" only with a live_ secret key. */
+  lob: (() => {
+    const secret = env.LOB_SECRET_KEY;
+    const live = !!secret?.startsWith("live_");
+    return { secretKey: secret, testKey: env.LOB_TEST_SECRET_KEY ?? (secret && !live ? secret : undefined), mode: (live ? "live" : "test") as "live" | "test" };
+  })(),
+
+  /** Seller lists ("Mail the neighbors"): owner records from county open data. */
+  sellerLists: { cookAppToken: env.COOK_COUNTY_APP_TOKEN },
+
   /** Google Gemini (integrations/gemini). */
   gemini: { apiKey: env.GEMINI_API_KEY },
 

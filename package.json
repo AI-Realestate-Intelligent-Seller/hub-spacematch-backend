@@ -28,7 +28,8 @@
     "reel-import": "node dist/cli/import-reel-studio.js",
     "test:reels": "node --import tsx --test tests/reels/*.test.ts",
     "test:zillow": "tsx --test tests/listings/zillow.test.ts",
-    "test:showingtime": "tsx --test tests/listings/showingtime.test.ts"
+    "test:showingtime": "tsx --test tests/listings/showingtime.test.ts",
+    "test:seller-lists": "tsx --test tests/seller-lists/*.test.ts"
   },
   "license": "UNLICENSED",
   "type": "module",
@@ -52,6 +53,7 @@
     "playwright-core": "1.57.0",
     "postgres": "^4.1.1",
     "pptxgenjs": "^4.0.1",
+    "qrcode": "^1.5.4",
     "web-push": "^3.6.7",
     "zod": "^4.6.7"
   },
@@ -61,6 +63,7 @@
     "@types/mailparser": "^3.9.0",
     "@types/node": "^22.20.5",
     "@types/nodemailer": "^8.0.2",
+    "@types/qrcode": "^1.5.6",
     "@types/web-push": "^3.6.4",
     "drizzle-kit": "^0.31.11",
     "tsx": "^4.23.15",

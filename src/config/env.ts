@@ -64,6 +64,13 @@ const EnvSchema = z.object({
   VOICE_FILL_MODEL: z.string().trim().min(1).default("gemini-flash-lite-latest"),
   // Tried in order when that model is busy (Gemini answers 503 "high demand" at peak times). Comma-separated.
   VOICE_FILL_FALLBACK_MODELS: z.string().trim().default("gemini-3.5-flash-lite,gemini-flash-latest"),
+  // Lob (print + mail postcards, "Mail it for me"). Secret key: test_… renders proofs and pretends to mail
+  // (free, nothing printed); live_… prints and mails for real. Proofs always use a test key: set
+  // LOB_TEST_SECRET_KEY too once LOB_SECRET_KEY is the live one.
+  LOB_SECRET_KEY: optionalString,
+  LOB_TEST_SECRET_KEY: optionalString,
+  // Seller lists from Cook County public records: optional free app token (raises the data portal's rate limit).
+  COOK_COUNTY_APP_TOKEN: optionalString,
   // Google AI Studio key for Gemini (https://aistudio.google.com/apikey).
   GEMINI_API_KEY: optionalString,
   // Fish Audio: free voice cloning + text-to-speech for "My voice" (reels are dubbed sentence by sentence).

@@ -797,7 +797,7 @@ async function digest(): Promise<DigestRow[]> {
         feedback7: ev.filter(e => e.kind === "feedback" && e.status === "published" && e.createdAt.getTime() > weekAgo).length,
         stepsDone: l.steps.filter(s => s.done).length,
         stepsTotal: l.steps.length,
-        last: last ? { zillowViews: last.zillowViews, zillowSaves: last.zillowSaves, mlsSaved: last.mlsSaved, mlsMaybe: last.mlsMaybe, mlsNotInterested: last.mlsNotInterested, adViews: last.adViews } : null,
+        last: last ? { zillowViews: last.zillowViews, zillowSaves: last.zillowSaves, zillowEstimated: last.auto.includes("zillow-estimate"), mlsSaved: last.mlsSaved, mlsMaybe: last.mlsMaybe, mlsNotInterested: last.mlsNotInterested, adViews: last.adViews } : null,
       };
     }),
   );

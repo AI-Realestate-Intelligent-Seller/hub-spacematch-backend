@@ -106,6 +106,20 @@
       "when": 1796105745633,
       "tag": "0014_listing_plans",
       "breakpoints": true
+    },
+    {
+      "idx": 15,
+      "version": "7",
+      "when": 1796126223831,
+      "tag": "0015_seller_lists",
+      "breakpoints": true
+    },
+    {
+      "idx": 16,
+      "version": "7",
+      "when": 1796128528733,
+      "tag": "0016_mail_it_for_me",
+      "breakpoints": true
     }
   ]
 }
