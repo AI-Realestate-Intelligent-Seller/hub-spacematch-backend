@@ -190,6 +190,16 @@ export function analyze(
         });
       }
     }
+    // Bathroom and garage allowances (broker-judgment amounts, shown as suggestions like the sample's grid):
+    // $10,000 per full bath, $5,000 per half bath, $5,000 per garage space.
+    if (c.status === "sold" && !c.adjustments.some(a => a.category === "bathrooms") && isNum(subject.baths) && isNum(c.baths) && subject.baths !== c.baths) {
+      const diff = subject.baths - c.baths;
+      suggestions.push({ category: "bathrooms", amount: round(diff * 10_000, 100), reason: `Bathrooms: subject has ${Math.abs(diff)} ${diff > 0 ? "more" : "fewer"} bath${Math.abs(diff) === 1 ? "" : "s"} × $10,000 per full bath ($5,000 per half)` });
+    }
+    if (c.status === "sold" && !c.adjustments.some(a => a.category === "garage") && isNum(subject.garageSpaces) && isNum(c.garageSpaces) && subject.garageSpaces !== c.garageSpaces) {
+      const diff = subject.garageSpaces - c.garageSpaces;
+      suggestions.push({ category: "garage", amount: diff * 5_000, reason: `Garage: subject has ${Math.abs(diff)} ${diff > 0 ? "more" : "fewer"} space${Math.abs(diff) === 1 ? "" : "s"} × $5,000` });
+    }
     return {
       id: c.id,
       similarity: sim.score,
