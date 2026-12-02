@@ -6,7 +6,7 @@ import { createRequire } from "node:module";
 import type PptxGenJSModule from "pptxgenjs";
 import { approvedResearch, PUBLIC_RECORDS } from "../property-intelligence/review.js";
 import type { CmaComparableRow, CmaReportRow } from "./cma-builder.model.js";
-import { finalValue, type ListingInfo } from "./cma-builder.view.js";
+import { finalValue, hasFixtureAnalysis, type ListingInfo } from "./cma-builder.view.js";
 import { withBrowserPage } from "./providers/browser/browser-pool.js";
 import { providerById } from "./providers/index.js";
 import { renderReportHtml } from "./report-html.js";
@@ -34,7 +34,8 @@ const acreage = (sqft: number | null | undefined) => sqft == null ? "" : `${(sqf
 
 export function reportExportKey(report: CmaReportRow) {
   const revision = report.publishedAt ? "published" : report.updatedAt.getTime();
-  return `cma-reports/${report.listingId}/${report.id}-v${report.version}-${revision}-${REPORT_EXPORT_LAYOUT}`;
+  const clean = hasFixtureAnalysis(report) ? "-real-comparables" : "";
+  return `cma-reports/${report.listingId}/${report.id}-v${report.version}-${revision}-${REPORT_EXPORT_LAYOUT}${clean}`;
 }
 
 export function templateData(report: CmaReportRow, comps: CmaComparableRow[]) {

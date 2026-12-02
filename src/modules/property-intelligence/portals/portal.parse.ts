@@ -198,12 +198,16 @@ export function parseRedfin(markdown: string, html: string, url: string): Portal
     strongOffer: money(md.match(/\$([\d.]+K) and above/)?.[1]),
     strongOfferChance: text(md.match(/\$[\d.]+K and above\s+([^\n]{0,40}chance[^\n]{0,20})/)?.[1], 60),
   });
-  // Comparable sales behind the Redfin Estimate.
-  const compBlock = md.slice(md.indexOf("Nearby comparable homes"), md.indexOf("View comparables") > 0 ? md.indexOf("View comparables") : undefined);
+  // Comparable sales behind the Redfin Estimate. Two layouts: a "Nearby comparable homes" list, or (in some
+  // areas) cards right after "This home's estimate is …% … of N comparable homes."
+  let cStart = md.indexOf("Nearby comparable homes");
+  if (cStart < 0) cStart = md.search(/of \d+ comparable homes/);
+  const cEnd = cStart < 0 ? -1 : md.indexOf("View comparables", cStart);
+  const compBlock = cStart < 0 ? "" : md.slice(cStart, cEnd > 0 ? cEnd : cStart + 15000);
   for (const blk of compBlock.split(/\n- SOLD /).slice(1)) {
     const date = isoDate(blk.match(/^([A-Z]{3} \d{1,2}, \d{4})/)?.[1]);
     const link = blk.match(/\[([^\]]+\d{5})\]\((https:\/\/www\.redfin\.com\/[^)]+)\)/);
-    const price = money(blk.match(/\$([\d,]+)Last sold price/)?.[1]);
+    const price = money(blk.match(/\$([\d,]+)Last sold price/)?.[1] ?? blk.match(/\n\$([\d,]{5,})\s*\n/)?.[1]);
     if (!link || !price) continue;
     const spec = blk.match(/(\d+) beds?([\d.]+) baths?([\d,—]+)\s*sq ft/);
     p.comps.push(clean({
@@ -302,6 +306,29 @@ export function parseRealtor(markdown: string, html: string, url: string): Porta
   p.photos = [...new Set([...gallery, ...plain].filter(u => /^https:\/\/ap\.rdcpix\.com\//.test(u)).map(u => u.replace(/s\.jpg$/, "rd-w960_h720.jpg")))];
   p.description = text(desc.text, 2000);
   p.ok = !!(p.facts.listPrice || p.facts.sqft || p.estimates.length);
+  // "Recently Sold Homes Near …" cards (no sale dates on Realtor.com; Cook County dates them when it can).
+  const rs = markdown.indexOf("## Recently Sold Homes Near");
+  if (rs >= 0) {
+    const end = markdown.indexOf("\n## ", rs + 10);
+    const block = markdown.slice(rs, end > 0 ? end : rs + 20000);
+    for (const card of block.split(/\n\[Property detail for /).slice(1)) {
+      const link = card.match(/^[^\]]+\]\((https:\/\/www\.realtor\.com\/realestateandhomes-detail\/[^)]+)\)/);
+      const price = money(card.match(/\nSold\s*\n\$([\d,]+)/)?.[1]);
+      const street = card.match(/\n(\d+[^\n]+)\n+([^\n,]+),\s*([A-Z]{2})\s*(\d{5})/);
+      if (!link || !price || !street) continue;
+      p.comps.push(clean({
+        address: street[1]!.trim(), city: street[2]!.trim(), state: street[3], zip: street[4],
+        status: "sold" as const,
+        price,
+        beds: numOf(card.match(/- ([\d.]+)\s*bed/)?.[1]),
+        baths: numOf(card.match(/- ([\d.]+)\s*bath/)?.[1]),
+        sqft: numOf(card.match(/- ([\d,]+)\s*sqft(?! lot)/)?.[1]),
+        url: link[1],
+        photoUrl: block.match(new RegExp(`!\\[${street[1]!.trim().replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}[^\\]]*\\]\\((https://ap\\.rdcpix\\.com/[^)\\s]+)\\)`))?.[1],
+      }));
+      if (p.comps.length >= 10) break;
+    }
+  }
   const lu = dig(pd, "source", "last_update_date") ?? pd.last_update_date;
   p.listingUpdated = updatedText(typeof lu === "string" ? lu : undefined) ?? listingUpdatedFrom(markdown);
   return p;

@@ -103,3 +103,23 @@ test("search discovery: picks each portal's home page for this address, keeps ot
   assert.equal(d?.creditsUsed, 2);
   assert.equal(Object.keys(d!.links).length, 3);
 });
+
+// Second home (Naperville, 2026-12-02): Redfin's other comparables layout and Realtor.com's recently sold cards.
+const E = new URL("../../../output/cma-test/851-N-Eagle-St-Naperville-IL-60563/", import.meta.url).pathname;
+const savedE = (site: string) => existsSync(`${E}${site}.basic.md`) && existsSync(`${E}${site}.basic.raw.html`);
+const parseE = (site: "redfin" | "realtor") => PARSERS[site](readFileSync(`${E}${site}.basic.md`, "utf8"), readFileSync(`${E}${site}.basic.raw.html`, "utf8"), "https://example.test");
+
+test("redfin, card layout after 'of N comparable homes': dated sales", { skip: !savedE("redfin") }, () => {
+  const p = parseE("redfin");
+  assert.equal(p.comps.length, 6);
+  assert.deepEqual([p.comps[0]?.address, p.comps[0]?.price, p.comps[0]?.soldDate, p.comps[0]?.sqft], ["826 N Main St", 675000, "2026-09-10", 1431]);
+  assert.ok(p.comps.every(c => c.soldDate && c.url && c.photoUrl));
+});
+
+test("realtor.com recently sold cards: address, price, specs, photo; 'Contact for price' skipped", { skip: !savedE("realtor") }, () => {
+  const p = parseE("realtor");
+  assert.equal(p.comps.length, 10);
+  assert.deepEqual([p.comps[0]?.address, p.comps[0]?.zip, p.comps[0]?.price, p.comps[0]?.beds, p.comps[0]?.sqft], ["817 N Eagle St", "60563", 625000, 3, 1405]);
+  assert.ok(!p.comps.some(c => c.address === "856 N Webster St"));
+  assert.match(p.comps[0]?.photoUrl ?? "", /^https:\/\/ap\.rdcpix\.com\//);
+});

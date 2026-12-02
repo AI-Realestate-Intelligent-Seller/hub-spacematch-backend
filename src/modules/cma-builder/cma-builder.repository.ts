@@ -1,5 +1,6 @@
 // All database queries for the CMA Builder. Only cma-builder services call this file.
 import { and, desc, eq, inArray, lt, ne, notInArray, sql } from "drizzle-orm";
+import { config } from "../../config/index.js";
 import { getOrm } from "../../db/client.js";
 import { newId } from "../../utils/id.js";
 import { jobs } from "../jobs/job.model.js";
@@ -19,6 +20,10 @@ import {
 import { OPEN_STATUSES, type ReportStatus } from "./cma-builder.types.js";
 
 type ReportPatch = Partial<Omit<NewCmaReportRow, "id" | "listingId" | "createdAt">>;
+const visibleComparables = (reportId: string) => and(
+  eq(cmaComparables.reportId, reportId),
+  config.cmaBuilder.devFixtures ? undefined : eq(cmaComparables.isFixture, false),
+);
 
 // ---------- Reports ----------
 
@@ -33,7 +38,7 @@ export async function insertReport(values: Omit<NewCmaReportRow, "id">): Promise
 export function copyReport(values: Omit<NewCmaReportRow, "id">, sourceId: string) {
   return getOrm().transaction(async tx => {
     const [report] = await tx.insert(cmaReports).values({ id: newId(), ...values }).returning();
-    const source = await tx.select().from(cmaComparables).where(eq(cmaComparables.reportId, sourceId));
+    const source = await tx.select().from(cmaComparables).where(visibleComparables(sourceId));
     if (source.length) {
       await tx.insert(cmaComparables).values(source.map(({ id: _id, reportId: _reportId, createdAt: _created, updatedAt: _updated, ...comp }) => ({
         ...comp, id: newId(), reportId: report!.id,
@@ -151,14 +156,14 @@ export async function failOrphanedQueuedReports(minutes: number, kinds: string[]
 // ---------- Comparables ----------
 
 export async function listComps(reportId: string): Promise<CmaComparableRow[]> {
-  return getOrm().select().from(cmaComparables).where(eq(cmaComparables.reportId, reportId)).orderBy(cmaComparables.createdAt);
+  return getOrm().select().from(cmaComparables).where(visibleComparables(reportId)).orderBy(cmaComparables.createdAt);
 }
 
 export async function findComp(reportId: string, compId: string): Promise<CmaComparableRow | undefined> {
   const [row] = await getOrm()
     .select()
     .from(cmaComparables)
-    .where(and(eq(cmaComparables.reportId, reportId), eq(cmaComparables.id, compId)))
+    .where(and(visibleComparables(reportId), eq(cmaComparables.id, compId)))
     .limit(1);
   return row;
 }
@@ -166,11 +171,24 @@ export async function findComp(reportId: string, compId: string): Promise<CmaCom
 /** Inserts comparables; a property already on the report (same dedupe key) is skipped. Returns the inserted rows. */
 export async function insertComps(values: Omit<NewCmaComparableRow, "id">[]): Promise<CmaComparableRow[]> {
   if (!values.length) return [];
-  return getOrm()
-    .insert(cmaComparables)
-    .values(values.map(v => ({ id: newId(), ...v })))
-    .onConflictDoNothing({ target: [cmaComparables.reportId, cmaComparables.dedupeKey] })
-    .returning();
+  return getOrm().transaction(async tx => {
+    const realRows = values.filter(v => !v.isFixture);
+    if (realRows.length) {
+      const reportIds = [...new Set(realRows.map(v => v.reportId))];
+      for (const reportId of reportIds) {
+        const keys = realRows.filter(v => v.reportId === reportId).map(v => v.dedupeKey);
+        await tx.delete(cmaComparables).where(and(
+          eq(cmaComparables.reportId, reportId),
+          eq(cmaComparables.isFixture, true),
+          inArray(cmaComparables.dedupeKey, keys),
+        ));
+      }
+    }
+    return tx.insert(cmaComparables)
+      .values(values.map(v => ({ id: newId(), ...v })))
+      .onConflictDoNothing({ target: [cmaComparables.reportId, cmaComparables.dedupeKey] })
+      .returning();
+  });
 }
 
 export async function updateComp(compId: string, patch: Partial<Omit<NewCmaComparableRow, "id" | "reportId" | "createdAt">>): Promise<CmaComparableRow | undefined> {

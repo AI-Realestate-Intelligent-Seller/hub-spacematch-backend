@@ -20,7 +20,7 @@ import type { CmaComparableRow, CmaReportRow } from "./cma-builder.model.js";
 import * as repo from "./cma-builder.repository.js";
 import { type Adjustment, type Analysis, OPEN_STATUSES, type PropertyType, type ReportStatus, type SearchParams, type SubjectProperty } from "./cma-builder.types.js";
 import type { AddCompInput, PatchCompInput, PatchReportInput, RequestInput } from "./cma-builder.validation.js";
-import { compView, finalValue, type ListingInfo, listingStatus, recommendedRange, reportSummary, sellerReport, sellerState, toEngineComp } from "./cma-builder.view.js";
+import { compView, finalValue, hasFixtureAnalysis, type ListingInfo, listingStatus, realComparableReport, recommendedRange, reportSummary, sellerReport, sellerState, toEngineComp } from "./cma-builder.view.js";
 import { csvToRaw } from "./engine/csv.js";
 import { type NormalizedComparable, normalizeBatch, normalizeOne, type RawComparable } from "./engine/normalize.js";
 import { analyze, autoSelect } from "./engine/valuation.js";
@@ -81,8 +81,9 @@ export async function recalc(report: CmaReportRow, comps?: CmaComparableRow[]): 
 async function compareToPublished(report: CmaReportRow, comps: CmaComparableRow[], analysis: Analysis): Promise<Analysis["comparedToPublished"]> {
   const pub = (await repo.listReports(report.listingId)).find(r => r.id !== report.id && (r.status === "published" || r.status === "superseded") && r.version < report.version);
   if (!pub) return null;
-  const prevKeys = new Set((await repo.listComps(pub.id)).filter(c => c.status === "sold").map(c => c.dedupeKey));
-  const previousValue = finalValue(pub);
+  const previousComps = await repo.listComps(pub.id);
+  const prevKeys = new Set(previousComps.filter(c => c.status === "sold").map(c => c.dedupeKey));
+  const previousValue = finalValue(consistent(pub, previousComps));
   const next = report.override?.value ?? analysis.estimatedValue;
   return {
     reportId: pub.id,
@@ -91,6 +92,10 @@ async function compareToPublished(report: CmaReportRow, comps: CmaComparableRow[
     changePct: previousValue && next ? Math.round(((next - previousValue) / previousValue) * 1000) / 10 : null,
     newSales: comps.filter(c => c.status === "sold" && (c.source !== PUBLIC_RECORDS || c.selected) && !prevKeys.has(c.dedupeKey)).length,
   };
+}
+
+async function withoutFixtureAnalysis(report: CmaReportRow): Promise<CmaReportRow> {
+  return hasFixtureAnalysis(report) ? realComparableReport(report, await repo.listComps(report.id)) : report;
 }
 
 // ---------- Providers, defaults and status ----------
@@ -175,14 +180,13 @@ export async function defaults(actor: AuthUser, listingId: string) {
 export async function status(actor: AuthUser, listingId: string) {
   await listingFor(actor, listingId);
   const reports = await repo.listReports(listingId);
-  const open = reports.find(r => OPEN_STATUSES.includes(r.status as ReportStatus));
+  const current = reports.find(r => OPEN_STATUSES.includes(r.status as ReportStatus)) ?? reports[0];
   const published = reports.find(r => r.status === "published");
-  const latest = reports[0];
   return {
     listingId,
     status: listingStatus(reports),
-    current: open ? reportSummary(open) : latest ? reportSummary(latest) : null,
-    published: published ? reportSummary(published) : null,
+    current: current ? reportSummary(await withoutFixtureAnalysis(current)) : null,
+    published: published ? reportSummary(await withoutFixtureAnalysis(published)) : null,
   };
 }
 
@@ -366,9 +370,11 @@ export async function update(actor: AuthUser, reportId: string, input: PatchRepo
  * new comparables with the old analysis. When any comparable is newer than the analysis, the view
  * is recomputed in memory (same engine, nothing saved), so a response is always self-consistent.
  */
-function consistent(report: CmaReportRow, comps: CmaComparableRow[]): CmaReportRow {
+export function consistent(report: CmaReportRow, comps: CmaComparableRow[]): CmaReportRow {
   const a = report.analysis;
-  if (!a || !EDITABLE.includes(report.status as ReportStatus)) return report;
+  if (!a) return report;
+  if (hasFixtureAnalysis(report)) return realComparableReport(report, comps);
+  if (!EDITABLE.includes(report.status as ReportStatus)) return report;
   const computed = new Date(a.computedAt).getTime();
   const stale = comps.some(c => c.updatedAt.getTime() > computed) || a.scores.length !== comps.length;
   if (!stale) return report;
@@ -387,7 +393,9 @@ async function touchDraft(report: CmaReportRow, actor: AuthUser) {
 
 export async function comparables(actor: AuthUser, reportId: string) {
   const { report } = await reportFor(actor, reportId);
-  return { items: (await repo.listComps(report.id)).map(c => compView(c, report.analysis)) };
+  const comps = await repo.listComps(report.id);
+  const { analysis } = consistent(report, comps);
+  return { items: comps.map(c => compView(c, analysis)) };
 }
 
 function manualRow(reportId: string, n: NormalizedComparable, source: "manual" | "csv") {
@@ -496,7 +504,7 @@ export async function calculate(actor: AuthUser, reportId: string) {
 
 export async function publish(actor: AuthUser, reportId: string) {
   const { report, listing } = await reportFor(actor, reportId);
-  if (report.status === "published") return { ...reportSummary(report), alreadyPublished: true }; // idempotent
+  if (report.status === "published") return { ...reportSummary(await withoutFixtureAnalysis(report)), alreadyPublished: true }; // idempotent
   requireEditable(report);
   if (report.content.research && report.content.research.addressKey !== addressKey(listing.address)) throw conflict("The listing address changed. Start a new CMA before publishing.");
   const fresh = await recalc(report);
@@ -512,7 +520,7 @@ export async function publish(actor: AuthUser, reportId: string) {
   );
   if (!published) {
     const again = await repo.findReport(report.id);
-    if (again?.status === "published") return { ...reportSummary(again), alreadyPublished: true };
+    if (again?.status === "published") return { ...reportSummary(await withoutFixtureAnalysis(again)), alreadyPublished: true };
     throw conflict("This CMA changed while publishing. Reload and try again.");
   }
   await repo.supersedePublished(report.listingId, report.id);
@@ -652,11 +660,13 @@ export async function history(actor: AuthUser, listingId: string, limit: number,
   await listingFor(actor, listingId);
   const reports = await repo.listReports(listingId);
   const snaps = await repo.listSnapshots(listingId);
+  const items = await Promise.all(reports.slice(offset, offset + limit).map(withoutFixtureAnalysis));
+  const legacyIds = new Set(reports.filter(r => hasFixtureAnalysis(r) || (!config.cmaBuilder.devFixtures && providerById(r.provider)?.isFixture)).map(r => r.id));
   return {
     total: reports.length,
-    items: reports.slice(offset, offset + limit).map(r => ({ ...reportSummary(r), changePct: r.analysis?.comparedToPublished?.changePct ?? null, newSales: r.analysis?.comparedToPublished?.newSales ?? null })),
+    items: items.map(r => ({ ...reportSummary(r), changePct: r.analysis?.comparedToPublished?.changePct ?? null, newSales: r.analysis?.comparedToPublished?.newSales ?? null })),
     trend: snaps
-      .filter(s => s.estimatedValue != null)
+      .filter(s => s.estimatedValue != null && (s.reportId === null || !legacyIds.has(s.reportId)))
       .reverse()
       .map(s => ({ at: s.createdAt, estimatedValue: s.estimatedValue, medianSoldPrice: s.medianSoldPrice, medianPpsf: s.medianPpsf, soldCount: s.soldCount, activeCount: s.activeCount })),
   };
@@ -675,7 +685,7 @@ export async function previewHtml(actor: AuthUser, reportId: string, audience: "
   const comps = await repo.listComps(report.id);
   const showPhotos = audience === "agent" || report.content.showPortalPhotos !== false;
   const images = showPhotos ? await loadReportImages(report, comps, embedded ? 3000 : undefined) : {};
-  return renderReportHtml({ report, comps, listing, audience, preview: report.status !== "published" && report.status !== "superseded", images });
+  return renderReportHtml({ report: consistent(report, comps), comps, listing, audience, preview: report.status !== "published" && report.status !== "superseded", images });
 }
 
 export async function pdf(actor: AuthUser, reportId: string, format: ReportFormat = "pdf", download = false) {
@@ -753,13 +763,17 @@ export async function sellerCma(token: string) {
   const reports = await repo.listReports(listingId);
   const state = sellerState(reports);
   const pub = reports.find(r => r.status === "published");
-  const history = reports
+  const published = await Promise.all(reports
+    .filter(r => r.status === "published" || r.status === "superseded")
+    .map(withoutFixtureAnalysis));
+  const history = published
     .filter(r => (r.status === "published" || r.status === "superseded") && r.publishedAt && finalValue(r))
     .sort((a, b) => a.publishedAt!.getTime() - b.publishedAt!.getTime())
     .map(r => ({ version: r.version, publishedAt: r.publishedAt, estimatedValue: finalValue(r), range: recommendedRange(r), askingPrice: r.askingPriceCents == null ? null : Math.round(r.askingPriceCents / 100) }));
   if (!pub) return { state, report: null, history };
   const provider = providerById(pub.provider);
-  return { state, report: sellerReport(pub, await repo.listComps(pub.id), provider?.redistributable ?? false), history };
+  const comps = await repo.listComps(pub.id);
+  return { state, report: sellerReport(consistent(pub, comps), comps, provider?.redistributable ?? false), history };
 }
 
 async function publishedForToken(token: string) {
@@ -773,7 +787,7 @@ async function publishedForToken(token: string) {
 export async function sellerReportHtml(token: string): Promise<string> {
   const { pub, listing } = await publishedForToken(token);
   const comps = await repo.listComps(pub.id);
-  return renderReportHtml({ report: pub, comps, listing, audience: "seller", images: await loadReportImages(pub, comps) });
+  return renderReportHtml({ report: consistent(pub, comps), comps, listing, audience: "seller", images: await loadReportImages(pub, comps) });
 }
 
 export async function sellerPdf(token: string, format: ReportFormat = "pdf", download = false) {

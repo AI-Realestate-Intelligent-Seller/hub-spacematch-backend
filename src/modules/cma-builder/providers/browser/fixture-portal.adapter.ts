@@ -2,7 +2,7 @@
 // page.setContent (no network at all). It exists so the real browser pipeline (launch, isolated
 // context, host blocking, DOM extraction, cleanup, normalization, dedupe) can be tested end to end
 // without an authorized live data source. Every record is labelled FIXTURE and is not a real home.
-// Only offered when CMA_DEV_FIXTURES=true and NODE_ENV is not production.
+// Only offered when NODE_ENV=test and CMA_DEV_FIXTURES=true.
 import type { SubjectProperty } from "../../cma-builder.types.js";
 import type { RawComparable } from "../../engine/normalize.js";
 import { ProviderError, throwIfAborted } from "../provider.types.js";

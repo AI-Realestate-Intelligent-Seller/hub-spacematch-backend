@@ -26,7 +26,7 @@ export function browserProvider(adapter: BrowserAdapter): ComparableProvider {
     redistributable: adapter.redistributable,
     availability() {
       if (adapter.isFixture) {
-        return config.cmaBuilder.devFixtures ? { available: true } : { available: false, reason: "Development fixtures are off.", needs: ["CMA_DEV_FIXTURES=true (non-production only)"] };
+        return config.cmaBuilder.devFixtures ? { available: true } : { available: false, reason: "Fixtures are only available in automated test environments.", needs: ["NODE_ENV=test and CMA_DEV_FIXTURES=true"] };
       }
       if (!config.cmaBuilder.authorizedBrowserSources.includes(adapter.id)) {
         return {

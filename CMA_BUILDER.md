@@ -75,7 +75,7 @@ Marketing numbers (showings, feedback, views) are shown next to the value but ne
 | Source | State |
 |---|---|
 | Manual entry + CSV import | Works; tested |
-| `browser:fixture-portal` | **Development fixture**: a local fake portal rendered in Chromium (no network) that exercises the real browser pipeline. Only when `CMA_DEV_FIXTURES=true` and not in production; every record is flagged and badged |
+| `browser:fixture-portal` | **Development fixture**: a local fake portal rendered in Chromium (no network) that exercises the real browser pipeline. Only when `NODE_ENV=test` and `CMA_DEV_FIXTURES=true`; every record is flagged and badged |
 | `browser:mred` (connectMLS) | Paused. The adapter is retained in source for future work and is excluded from CMA collection. |
 | `rentcast` | API provider (recorded sales + active listings); needs `RENTCAST_API_KEY`. Not tested live |
 | `lofty` | Listed as unavailable: Lofty's API has no comparable-sales data and the Lofty connector isn't on this backend yet |
@@ -128,8 +128,8 @@ The export endpoints default to PDF. Pass `?format=pptx` for PowerPoint or
 End-to-end (throwaway accounts, cleaned up afterwards). Run against a **separate** API with mail off:
 
 ```bash
-MAIL_MODE=off CMA_DEV_FIXTURES=true PORT=4100 CORS_ORIGINS=http://localhost:5173,http://localhost:5174 npx tsx src/server.ts
-MAIL_MODE=off CMA_DEV_FIXTURES=true npx tsx src/worker.ts
+NODE_ENV=test MAIL_MODE=off CMA_DEV_FIXTURES=true PORT=4100 CORS_ORIGINS=http://localhost:5173,http://localhost:5174 npx tsx src/server.ts
+NODE_ENV=test MAIL_MODE=off CMA_DEV_FIXTURES=true npx tsx src/worker.ts
 node tests/cma.e2e.mjs http://localhost:4100
 # UI (from frontend/): API_PROXY_TARGET=http://localhost:4100 npx vite --port 5174
 #                      node scripts/cma.ui-test.mjs http://localhost:5174 /tmp/cma-shots

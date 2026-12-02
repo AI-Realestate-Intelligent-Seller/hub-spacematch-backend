@@ -2,6 +2,9 @@
 //   npm run test:cma
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
+import { config } from "../../src/config/index.js";
+import type { CmaComparableRow, CmaReportRow } from "../../src/modules/cma-builder/cma-builder.model.js";
+import { realComparableReport } from "../../src/modules/cma-builder/cma-builder.view.js";
 import type { Comparable, SubjectProperty } from "../../src/modules/cma-builder/cma-builder.types.js";
 import { csvToRaw, parseCsv } from "../../src/modules/cma-builder/engine/csv.js";
 import { applyFilters, dedupeKey, normalizeBatch, normalizeOne, parseBaths, parseDate, parseMoney, parseStatus } from "../../src/modules/cma-builder/engine/normalize.js";
@@ -135,6 +138,22 @@ describe("analysis", () => {
   it("warns when fixtures are included", () => {
     const a = analyze(subject, [comp({ isFixture: true }), comp({}), comp({})], params, {}, NOW);
     assert.ok(a.warnings.some(w => /fixture/i.test(w)));
+  });
+
+  it("rebuilds a legacy CMA value from selected real sales only", { skip: config.cmaBuilder.devFixtures }, () => {
+    const real = [comp({}), comp({}), comp({})];
+    const fixture = comp({ isFixture: true, soldPrice: 800_000 });
+    const original = analyze(subject, [...real, fixture], params, {}, NOW);
+    const report = { subject, params, content: {}, analysis: original } as CmaReportRow;
+    const rows = [...real, fixture] as CmaComparableRow[];
+    assert.notEqual(original.estimatedValue, 500_000);
+    const corrected = realComparableReport(report, rows).analysis!;
+    assert.equal(corrected.estimatedValue, 500_000);
+    assert.equal(corrected.sold.count, 3);
+    assert.ok(corrected.scores.every(score => score.id !== fixture.id));
+    const insufficient = realComparableReport(report, rows.slice(1)).analysis!;
+    assert.equal(insufficient.status, "insufficient_data");
+    assert.equal(insufficient.estimatedValue, null);
   });
 });
 

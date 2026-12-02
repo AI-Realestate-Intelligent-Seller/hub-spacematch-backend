@@ -43,7 +43,7 @@ export const config = {
     browserExecutable: env.CMA_BROWSER_EXECUTABLE,
     exportInline: env.CMA_EXPORT_MODE === "inline",
     // Fixtures are never offered in production, whatever the variable says.
-    devFixtures: env.CMA_DEV_FIXTURES && env.NODE_ENV !== "production",
+    devFixtures: env.CMA_DEV_FIXTURES && env.NODE_ENV === "test",
     rentcast: { key: env.RENTCAST_API_KEY, url: env.RENTCAST_API_URL.replace(/\/+$/, "") },
     refreshThresholdPct: env.CMA_REFRESH_THRESHOLD_PCT,
     workerPollMs: env.CMA_WORKER_POLL_MS,

@@ -1,6 +1,7 @@
 // Background work for the CMA Builder. Collection never runs inside an HTTP request: the API
 // enqueues a job and returns at once; the worker (or the API cron, for providers that don't need a
 // browser) runs it. Every status change is conditional, so a cancel always wins over a running job.
+import { hostname } from "node:os";
 import { config } from "../../config/index.js";
 import { putObject, reportObjectExists } from "../../integrations/storage/storage.client.js";
 import { logger } from "../../utils/logger.js";
@@ -8,9 +9,9 @@ import { listingInfoById } from "../listings/listing.service.js";
 import type { CmaReportRow } from "./cma-builder.model.js";
 import { mailCollectionFailed, mailMarketChanged, mailReadyForReview } from "./cma-builder.mail.js";
 import * as repo from "./cma-builder.repository.js";
-import { enqueueUnique, NotForThisWorker } from "../jobs/job.service.js";
+import { enqueueUnique } from "../jobs/job.service.js";
 import { wakeWorker } from "./worker-wake.js";
-import { audit, JOB_COLLECT, JOB_COLLECT_BROWSER, recalc, refresh, snapshot } from "./cma-builder.service.js";
+import { audit, consistent, JOB_COLLECT, JOB_COLLECT_BROWSER, recalc, refresh, snapshot } from "./cma-builder.service.js";
 import type { ReportStatus } from "./cma-builder.types.js";
 import { toEngineComp } from "./cma-builder.view.js";
 import { applyFilters, normalizeBatch } from "./engine/normalize.js";
@@ -52,9 +53,13 @@ export async function runCollect(payload: Record<string, unknown>): Promise<void
     return;
   }
 
-  // Test data (development fixtures) on a worker where it's off, e.g. a production worker sharing a development
-  // database: leave the job for a worker that has it on instead of failing the CMA.
-  if (provider.isFixture && !provider.availability().available) throw new NotForThisWorker(`${provider.label} is off on this worker.`);
+  if (provider.isFixture && !provider.availability().available) {
+    await repo.updateReport(reportId, {
+      status: "failed",
+      errorMessage: "Choose a real comparable source to continue collecting.",
+    }, [report.status as ReportStatus]);
+    return;
+  }
 
   // Cancellation: poll the status; an agent's cancel aborts the provider (and closes the browser).
   const controller = new AbortController();
@@ -161,7 +166,7 @@ export async function runCollect(payload: Record<string, unknown>): Promise<void
         if (!updated) throw new CancelledError();
         report = updated;
         portalCandidates = portals.candidates ?? [];
-        await log("info", `Portal data ${prior ? "reused (fetched " + prior.collectedAt.slice(0, 16).replace("T", " ") + ")" : "collected"}: ${ok.map(pg => pg.site).join(", ") || "none"} · ${prior ? 0 : portals.creditsUsed} Firecrawl credit(s) · ${portalCandidates.length} portal comparable(s)`, { notes: portals.notes });
+        await log("info", `Portal data ${prior ? "reused (fetched " + prior.collectedAt.slice(0, 16).replace("T", " ") + ")" : "collected"}: ${ok.map(pg => pg.site).join(", ") || "none"} · ${prior ? 0 : portals.creditsUsed} Firecrawl credit(s) · ${portalCandidates.length} portal comparable(s)`, { notes: portals.notes, perSite: Object.fromEntries(portals.pages.map(pg => [pg.site, pg.comps.length])), worker: `${hostname()} pid ${process.pid}` });
       }
     } catch (error) {
       if (controller.signal.aborted || error instanceof CancelledError) throw new CancelledError();
@@ -286,7 +291,8 @@ export async function runRenderPdf(payload: Record<string, unknown>): Promise<vo
   if (!published && (await reportObjectExists(`${key}.pdf`))) return;
   const listing = await listingInfoById(report.listingId);
   if (!listing) return;
-  const files = await renderReportFiles(report, await repo.listComps(report.id), listing);
+  const comps = await repo.listComps(report.id);
+  const files = await renderReportFiles(consistent(report, comps), comps, listing);
   await putObject(`${key}.pptx`, files.pptx, "application/vnd.openxmlformats-officedocument.presentationml.presentation");
   await putObject(`${key}.pdf`, files.pdf, "application/pdf");
   if (published) {

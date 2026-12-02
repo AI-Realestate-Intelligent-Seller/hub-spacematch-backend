@@ -2,11 +2,16 @@ import { approvedResearch } from "../property-intelligence/review.js";
 // Read-only CMA facts for other modules (weekly seller email, the AI marketing plan). Published,
 // agent-approved data only: drafts, overrides in progress and collection logs never leave here.
 import * as repo from "./cma-builder.repository.js";
-import { DISCLAIMER, finalValue, recommendedRange } from "./cma-builder.view.js";
+import { DISCLAIMER, finalValue, hasFixtureAnalysis, realComparableReport, recommendedRange } from "./cma-builder.view.js";
+
+async function latestRealComparableReport(listingId: string) {
+  const report = await repo.latestPublished(listingId);
+  return report && hasFixtureAnalysis(report) ? realComparableReport(report, await repo.listComps(report.id)) : report;
+}
 
 /** Latest published CMA for a listing, summarised for the weekly seller email (null if none). */
 export async function publishedSummary(listingId: string) {
-  const pub = await repo.latestPublished(listingId);
+  const pub = await latestRealComparableReport(listingId);
   if (!pub?.publishedAt) return null;
   const cmp = pub.analysis?.comparedToPublished;
   return {
@@ -28,7 +33,7 @@ export async function publishedSummary(listingId: string) {
  * send exactly this object and the rules with its prompt, and nothing else about pricing.
  */
 export async function approvedFacts(listingId: string) {
-  const pub = await repo.latestPublished(listingId);
+  const pub = await latestRealComparableReport(listingId);
   if (!pub?.analysis) return { available: false as const, rules: AI_RULES };
   const a = pub.analysis;
   return {

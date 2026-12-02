@@ -18,6 +18,8 @@
 import type { Analysis, Comparable, CompScore, DataQuality, PropertyType, SearchParams, Stats, SubjectProperty, ValuationSettings } from "../cma-builder.types.js";
 import { CONDITIONS, DEFAULT_VALUATION } from "../cma-builder.types.js";
 
+export const FIXTURE_ANALYSIS_WARNING = "Development fixture data is included. These are not real properties.";
+
 // ---------- Small numeric helpers ----------
 
 const isNum = (v: unknown): v is number => typeof v === "number" && Number.isFinite(v);
@@ -214,7 +216,7 @@ export function analyze(
     .filter((r): r is number => r !== null && r >= 0.5 && r <= 1.5);
 
   const warnings: string[] = [];
-  if (comps.some(c => c.isFixture)) warnings.push("Development fixture data is included. These are not real properties.");
+  if (comps.some(c => c.isFixture)) warnings.push(FIXTURE_ANALYSIS_WARNING);
   const selectedOutliers = selectedSold.filter(c => outliers.has(c.id));
   if (selectedOutliers.length) warnings.push(`${selectedOutliers.length} selected comparable${selectedOutliers.length > 1 ? "s are" : " is"} a $/sq ft outlier.`);
   if (!isNum(subject.sqft)) warnings.push("The subject's square footage is missing, so there are no size suggestions or $/sq ft check.");

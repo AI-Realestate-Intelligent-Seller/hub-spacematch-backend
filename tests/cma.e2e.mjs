@@ -3,8 +3,8 @@
 // page → PDF → refresh/cancel → history → isolation.
 //
 // From backend/, start a test API and worker with mail off and fixtures on (NOT the live dev API):
-//   MAIL_MODE=off CMA_DEV_FIXTURES=true PORT=4100 npx tsx src/server.ts
-//   MAIL_MODE=off CMA_DEV_FIXTURES=true CMA_BROWSER_EXECUTABLE=… npx tsx src/worker.ts
+//   NODE_ENV=test MAIL_MODE=off CMA_DEV_FIXTURES=true PORT=4100 npx tsx src/server.ts
+//   NODE_ENV=test MAIL_MODE=off CMA_DEV_FIXTURES=true CMA_BROWSER_EXECUTABLE=… npx tsx src/worker.ts
 //   node tests/cma.e2e.mjs http://localhost:4100
 // Creates throwaway zz-e2e-cma-* accounts and a listing, and deletes everything it creates.
 import { createRequire } from "node:module";

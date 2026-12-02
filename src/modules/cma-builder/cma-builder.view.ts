@@ -1,9 +1,11 @@
-import { approvedResearch, PUBLIC_RECORDS } from "../property-intelligence/review.js";
+import { config } from "../../config/index.js";
+import { approvedResearch, PUBLIC_RECORDS, subjectForAnalysis } from "../property-intelligence/review.js";
 // What the API returns. Agents get everything about their report; sellers get only the published
 // version, with no logs, errors, internal notes or unpublished numbers.
 import type { CmaComparableRow, CmaReportRow } from "./cma-builder.model.js";
 import type { Analysis, Comparable, CompScore, ListingCmaStatus, PropertyType } from "./cma-builder.types.js";
 import { ACTIVE_STATUSES } from "./cma-builder.types.js";
+import { analyze, FIXTURE_ANALYSIS_WARNING } from "./engine/valuation.js";
 
 export type ListingInfo = { id: string; address: string; priceCents: number | null; status: string; agentName: string; agentEmail: string; photoUrl: string | null };
 
@@ -35,6 +37,19 @@ export const toEngineComp = (c: CmaComparableRow): Comparable => ({
 });
 
 const emptyScore = (id: string): CompScore => ({ id, similarity: 0, coverage: 0, pricePerSqft: null, outlier: false, adjustedValue: null, adjustmentTotal: 0, suggestions: [] });
+
+export function hasFixtureAnalysis(report: CmaReportRow) {
+  return !config.cmaBuilder.devFixtures && !!report.analysis?.warnings?.includes(FIXTURE_ANALYSIS_WARNING);
+}
+
+/** Rebuild a legacy estimate from the real rows supplied by the repository. */
+export function realComparableReport(report: CmaReportRow, comps: CmaComparableRow[]): CmaReportRow {
+  const previous = report.analysis;
+  if (!previous || !hasFixtureAnalysis(report)) return report;
+  const real = comps.filter(c => !c.isFixture).map(toEngineComp);
+  const analysis = analyze(subjectForAnalysis(report.subject, report.content), real, report.params, previous.settings, new Date(previous.computedAt));
+  return { ...report, analysis };
+}
 
 export function compView(c: CmaComparableRow, analysis: Analysis | null) {
   const s = analysis?.scores.find(x => x.id === c.id) ?? emptyScore(c.id);
