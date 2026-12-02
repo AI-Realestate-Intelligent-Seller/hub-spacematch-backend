@@ -161,9 +161,10 @@ export async function collectPortals(i: CollectPortalsInput): Promise<PortalsRes
   const pin = i.pin ?? pages.map(p => p.facts.parcel).find(Boolean);
   if (i.cookCounty && pin) county = await cookBuilding(pin, i.signal).catch(() => undefined);
 
-  // Subject photos: the first portal that has them.
+  // Subject photos: the portal with the most of them (Zillow often keeps only a few for off-market homes, while
+  // Redfin/Realtor.com still carry the full last-listing gallery). Ties keep the portal order (Zillow first).
   const photos: PortalsResult["photos"] = [];
-  const src = pages.find(p => p.ok && p.photos.length);
+  const src = pages.filter(p => p.ok && p.photos.length).reduce<PortalPage | undefined>((best, p) => (!best || p.photos.length > best.photos.length ? p : best), undefined);
   if (src && config.cmaPortals.photos > 0) {
     await i.progress("Saving property photos");
     const picks = src.photos.slice(0, config.cmaPortals.photos);
