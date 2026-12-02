@@ -1,6 +1,7 @@
 // Business rules for users: who may sign up, profile edits, admin changes to role/status.
 import { config } from "../../config/index.js";
-import { signedDownloadUrl } from "../../integrations/storage/storage.client.js";
+import { putObject, reportObjectExists, signedDownloadUrl } from "../../integrations/storage/storage.client.js";
+import { invalidateAgentDraftExports } from "../cma-builder/cma-builder.repository.js";
 import type { AuthUser } from "../../types/auth.js";
 import { badRequest, forbidden, notFound } from "../../utils/http-error.js";
 import * as repo from "./user.repository.js";
@@ -82,6 +83,30 @@ export async function updateMe(
   return toPublicUser(user);
 }
 
+export const cmaHeadshotKey = (userId: string) => `cma-headshots/${userId}`;
+
+export async function getCmaHeadshot(actor: AuthUser) {
+  const key = cmaHeadshotKey(actor.id);
+  return { url: config.storage.isConfigured && await reportObjectExists(key) ? await signedDownloadUrl(key, 900) : null };
+}
+
+function headshotMime(body: Buffer) {
+  if (body.subarray(0, 8).equals(Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]))) return "image/png";
+  if (body.subarray(0, 3).equals(Buffer.from([255, 216, 255]))) return "image/jpeg";
+  if (body.toString("ascii", 0, 4) === "RIFF" && body.toString("ascii", 8, 12) === "WEBP") return "image/webp";
+  return null;
+}
+
+export async function putCmaHeadshot(actor: AuthUser, body: unknown) {
+  if (!Buffer.isBuffer(body) || body.length > 3 * 1024 * 1024) throw badRequest("Choose a JPEG, PNG or WebP image up to 3 MB.");
+  const type = headshotMime(body);
+  if (!type) throw badRequest("Choose a valid JPEG, PNG or WebP image.");
+  const key = cmaHeadshotKey(actor.id);
+  await putObject(key, body, type, AbortSignal.timeout(10_000));
+  await invalidateAgentDraftExports(actor.email);
+  return { url: await signedDownloadUrl(key, 900) };
+}
+
 // ---------- For other modules ----------
 
 /** An active user by id (e.g. the agent a listing is assigned to), or undefined. */
@@ -100,8 +125,8 @@ export async function findActiveUserByEmail(email: string): Promise<Pick<UserRow
 export async function findReportAgentProfile(email: string) {
   const user = await repo.findUserByEmail(email);
   if (!user || user.status !== "active") return null;
-  const { title, bio, licenseNo, phone, photoKey } = user;
-  return { title, bio, licenseNo, phone, photoKey };
+  const { id, name, title, bio, licenseNo, phone, photoKey } = user;
+  return { id, name, title, bio, licenseNo, phone, photoKey };
 }
 
 /** Emails of active users with any of these roles. */

@@ -100,7 +100,9 @@ Chromium: `npx playwright-core install chromium` (one-time download) or point
 ### Selected comparable listing details
 
 In an editable CMA, **Comparables → Fetch selected listing details** checks up to ten selected
-closed sales with supported portal property URLs, using the basic Firecrawl proxy. The collector
+closed sales with supported portal property URLs. The API queues the batch, and the worker or
+job cron fetches the pages using the basic Firecrawl proxy. The Comparables tab shows progress
+and reloads verified values when the batch completes. The collector
 verifies the exact closing date and price before importing available listing-period prices and
 listing-to-pending timing. Existing saved comparable values have priority. The Comparable detail
 panel shows sourced features and agent-only listing remarks when available. The report labels

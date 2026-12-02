@@ -2,7 +2,7 @@
 // by a browser with no network access, so every image is read from storage and embedded in the HTML.
 import { signedDownloadUrl } from "../../integrations/storage/storage.client.js";
 import { logger } from "../../utils/logger.js";
-import { findReportAgentProfile } from "../users/user.service.js";
+import { cmaHeadshotKey, findReportAgentProfile } from "../users/user.service.js";
 import type { CmaComparableRow, CmaReportRow } from "./cma-builder.model.js";
 import { dedupeKey } from "./engine/normalize.js";
 
@@ -35,6 +35,7 @@ export function comparablePhotoKey(report: CmaReportRow, comp: CmaComparableRow)
 }
 
 export type ReportAgent = {
+  name?: string;
   title: string | null;
   bio: string | null;
   licenseNo: string | null;
@@ -45,8 +46,9 @@ export type ReportAgent = {
 export async function loadReportAgent(email: string): Promise<ReportAgent | null> {
   const agent = await findReportAgentProfile(email);
   if (!agent) return null;
-  const { title, bio, licenseNo, phone, photoKey } = agent;
-  return { title, bio, licenseNo, phone, portrait: photoKey ? await dataUri(photoKey, 3000) : null };
+  const { id, name, title, bio, licenseNo, phone, photoKey } = agent;
+  const portrait = await dataUri(cmaHeadshotKey(id), 3000) ?? (photoKey ? await dataUri(photoKey, 3000) : null);
+  return { name, title, bio, licenseNo, phone, portrait };
 }
 
 async function dataUri(key: string, timeoutMs: number): Promise<string | null> {

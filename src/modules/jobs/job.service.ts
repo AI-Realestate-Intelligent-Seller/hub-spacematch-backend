@@ -1,5 +1,6 @@
 // Enqueue background work. Other modules call these; they never touch the jobs table.
 import * as repo from "./job.repository.js";
+export { latestReportJob, saveReportJobResult } from "./job.repository.js";
 
 export async function enqueue(kind: string, payload: Record<string, unknown> = {}, runAt = new Date(), db?: repo.JobInsertDb): Promise<void> {
   await repo.insertJobs([{ kind, payload, runAt }], db);

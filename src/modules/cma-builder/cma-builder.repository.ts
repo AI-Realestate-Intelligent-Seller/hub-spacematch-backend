@@ -53,6 +53,15 @@ export async function findReport(id: string): Promise<CmaReportRow | undefined> 
   return row;
 }
 
+/** A new report headshot changes the rendered content of the agent's editable versions. */
+export async function invalidateAgentDraftExports(email: string) {
+  const db = getOrm();
+  await db.update(cmaReports).set({ updatedAt: new Date() }).where(and(
+    inArray(cmaReports.status, ["draft", "ready_for_review"]),
+    inArray(cmaReports.listingId, db.select({ id: listings.id }).from(listings).where(eq(listings.agentEmail, email.toLowerCase()))),
+  ));
+}
+
 export async function lockReport(id: string, db: Pick<ReturnType<typeof getOrm>, "select">) {
   const [row] = await db.select().from(cmaReports).where(eq(cmaReports.id, id)).for("update");
   return row;
@@ -84,8 +93,8 @@ export function listRequestSummaries(agentEmail?: string) {
     .orderBy(desc(cmaReports.createdAt), desc(cmaReports.id));
 }
 
-export async function listReports(listingId: string): Promise<CmaReportRow[]> {
-  return getOrm().select().from(cmaReports).where(eq(cmaReports.listingId, listingId)).orderBy(desc(cmaReports.version));
+export async function listReports(listingId: string, db: Pick<ReturnType<typeof getOrm>, "select"> = getOrm()): Promise<CmaReportRow[]> {
+  return db.select().from(cmaReports).where(eq(cmaReports.listingId, listingId)).orderBy(desc(cmaReports.version));
 }
 
 export async function findOpenReport(listingId: string): Promise<CmaReportRow | undefined> {

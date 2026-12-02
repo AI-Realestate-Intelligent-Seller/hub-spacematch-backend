@@ -57,6 +57,7 @@ type Ctx = {
   images: Record<string, string>;
   audience: "agent" | "seller";
   showPhotos: boolean;
+  showSources?: boolean;
   value: number | null;
   chapter: (kicker: string, title: string, body: string) => string;
 };
@@ -73,7 +74,7 @@ export function photosChapter(c: Ctx): string {
   const imgs = c.portals.photos.map(ph => ({ src: c.images[ph.key], site: ph.source })).filter(x => x.src);
   if (imgs.length < 2) return "";
   return c.chapter("The home", "Photos", `<div class="gallery">${imgs.map(i => `<img src="${i.src}" alt="">`).join("")}</div>
-<p class="small muted">Listing photos as published on ${esc(SITE_LABEL[imgs[0]!.site])}.</p>`);
+${c.showSources ? `<p class="small muted">Listing photos as published on ${esc(SITE_LABEL[imgs[0]!.site])}.</p>` : ""}`);
 }
 
 export function factsChapter(c: Ctx): string {
@@ -141,8 +142,8 @@ export function historyChapter(c: Ctx): string {
     n => money(n),
   );
   if (!hist.length && !chart) return "";
-  return c.chapter("History", "Price and tax history", `${hist.length ? `<table><thead><tr><th>Date</th><th>Event</th><th class="n">Price</th><th>Source</th></tr></thead><tbody>${hist.map(h => `<tr><td>${esc(date(h.date))}</td><td>${esc(h.event)}</td><td class="n">${money(h.price)}</td><td>${esc(SITE_LABEL[h.site])}</td></tr>`).join("")}</tbody></table>` : ""}
-${chart ? `<h3>Property tax and assessment by year</h3>${chart}<p class="small muted">From ${esc(SITE_LABEL[taxSrc!.site])} (county tax records).</p>` : ""}`);
+  return c.chapter("History", "Price and tax history", `${hist.length ? `<table><thead><tr><th>Date</th><th>Event</th><th class="n">Price</th>${c.showSources ? "<th>Source</th>" : ""}</tr></thead><tbody>${hist.map(h => `<tr><td>${esc(date(h.date))}</td><td>${esc(h.event)}</td><td class="n">${money(h.price)}</td>${c.showSources ? `<td>${esc(SITE_LABEL[h.site])}</td>` : ""}</tr>`).join("")}</tbody></table>` : ""}
+${chart ? `<h3>Property tax and assessment by year</h3>${chart}${c.showSources ? `<p class="small muted">From ${esc(SITE_LABEL[taxSrc!.site])} (county tax records).</p>` : ""}` : ""}`);
 }
 
 export function locationChapter(c: Ctx): string {

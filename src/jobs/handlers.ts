@@ -2,7 +2,7 @@
 // the listing plan build runs in the worker) wait in the jobs table until their connector is built;
 // nothing is lost.
 import { runCollect, runRenderPdf } from "../modules/cma-builder/cma-builder.jobs.js";
-import { JOB_COLLECT, JOB_RENDER_PDF } from "../modules/cma-builder/cma-builder.service.js";
+import { JOB_COLLECT, JOB_RENDER_PDF, JOB_ENRICH_COMPARABLES, runComparableEnrichment } from "../modules/cma-builder/cma-builder.service.js";
 import { pushAnnouncement, pushToEmail } from "../modules/announcements/announcement.service.js";
 import { notifyFormReceived } from "../modules/forms/form.mail.js";
 import type { JobHandler } from "../modules/jobs/job.service.js";
@@ -29,6 +29,7 @@ export const jobHandlers: Record<string, JobHandler> = {
   // CMA Builder collection with providers that don't need a browser (RentCast). Browser collection
   // ("cmaBuilder.collectBrowser") runs only in the worker.
   [JOB_COLLECT]: runCollect,
+  [JOB_ENRICH_COMPARABLES]: runComparableEnrichment,
   // CMA PDF/PowerPoint: normally rendered in the request; this retries one that failed there.
   [JOB_RENDER_PDF]: runRenderPdf,
 

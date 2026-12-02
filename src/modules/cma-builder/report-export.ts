@@ -10,7 +10,7 @@ import { renderReportHtml } from "./report-html.js";
 import { canShareComparablePhotos, type ReportAgent, loadReportImages } from "./report-images.js";
 
 export type ReportFormat = "pdf" | "pptx";
-export const REPORT_EXPORT_LAYOUT = "sample-report-v6";
+export const REPORT_EXPORT_LAYOUT = "sample-report-v7";
 // Module-level code here runs at API start-up: keep it to plain values. Files and libraries are looked
 // up inside the export functions, so a missing one can only fail an export, never the whole API.
 const requireFrom = createRequire(import.meta.url);

@@ -195,6 +195,10 @@ export type Analysis = {
 };
 
 export type ReportContent = {
+  agentIntroduction?: string | null;
+  agentServiceNote?: string | null;
+  agentOfficeAddress?: string | null;
+  showSources?: boolean;
   comparableDetails?: Record<string, ComparableDetails>;
   research?: Research;
   researchApprovals?: string[];

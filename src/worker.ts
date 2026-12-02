@@ -18,7 +18,7 @@ import { sql } from "drizzle-orm";
 import { config } from "./config/index.js";
 import { closeDb, getOrm } from "./db/client.js";
 import { recoverStale, runCollect, runRenderPdf } from "./modules/cma-builder/cma-builder.jobs.js";
-import { JOB_COLLECT, JOB_COLLECT_BROWSER, JOB_RENDER_PDF } from "./modules/cma-builder/cma-builder.service.js";
+import { JOB_COLLECT, JOB_COLLECT_BROWSER, JOB_RENDER_PDF, JOB_ENRICH_COMPARABLES, runComparableEnrichment } from "./modules/cma-builder/cma-builder.service.js";
 import { closeBrowser } from "./modules/cma-builder/providers/browser/browser-pool.js";
 import { sleep } from "./modules/cma-builder/providers/provider.types.js";
 import { claimOne, deferJob, failJob, finishJob, type JobHandler, NotForThisWorker } from "./modules/jobs/job.service.js";
@@ -32,6 +32,7 @@ import { logger } from "./utils/logger.js";
 
 const HANDLERS: Record<string, JobHandler> = {
   [JOB_COLLECT]: runCollect,
+  [JOB_ENRICH_COMPARABLES]: runComparableEnrichment,
   [JOB_COLLECT_BROWSER]: runCollect,
   [JOB_RENDER_PDF]: runRenderPdf,
   // Zillow page views/saves (plain browser; records "blocked" and stops if Zillow shows a bot check).

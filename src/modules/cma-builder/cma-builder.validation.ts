@@ -78,6 +78,10 @@ export const patchReportBody = z
     content: z
       .object({
         executiveSummary: longText("Executive summary"),
+        agentIntroduction: optionalText(2000, "Agent introduction").optional(),
+        agentServiceNote: optionalText(1200, "Pricing, preparation and negotiation").optional(),
+        agentOfficeAddress: optionalText(240, "Agent office address").optional(),
+        showSources: z.boolean().optional(),
         propertyObservations: longText("Property observations"),
         pricingRecommendation: longText("Pricing recommendation"),
         marketingRecommendations: longText("Marketing recommendations"),

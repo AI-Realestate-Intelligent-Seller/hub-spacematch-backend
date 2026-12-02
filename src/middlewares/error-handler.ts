@@ -6,7 +6,11 @@ import { logger } from "../utils/logger.js";
 
 // One error shape for the whole API:
 // { "error": { "code": "bad_request", "message": "…", "details": …, "requestId": "…" } }
-export function errorHandler(err: unknown, req: Request, res: Response, _next: NextFunction) {
+export function errorHandler(err: unknown, req: Request, res: Response, next: NextFunction) {
+  if (res.headersSent) {
+    if (!res.writableEnded) next(err);
+    return;
+  }
   if (err instanceof ZodError) {
     res.status(400).json({
       error: {

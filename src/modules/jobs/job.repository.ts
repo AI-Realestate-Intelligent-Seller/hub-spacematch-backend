@@ -1,10 +1,22 @@
 // All database queries for the jobs table. Only job.service.ts calls this file.
-import { eq } from "drizzle-orm";
+import { and, desc, eq, sql } from "drizzle-orm";
 import { getDb, getOrm } from "../../db/client.js";
 import { newId } from "../../utils/id.js";
 import { type JobRow, jobs } from "./job.model.js";
 
 export type JobInsertDb = Pick<ReturnType<typeof getOrm>, "insert">;
+
+export async function latestReportJob(kind: string, reportId: string, db: Pick<ReturnType<typeof getOrm>, "select"> = getOrm()) {
+  const [row] = await db.select().from(jobs)
+    .where(and(eq(jobs.kind, kind), sql`${jobs.payload}->>'reportId' = ${reportId}`))
+    .orderBy(desc(jobs.createdAt), desc(jobs.id)).limit(1);
+  return row;
+}
+
+export async function saveReportJobResult(kind: string, requestKey: string, result: Record<string, unknown>, db: Pick<ReturnType<typeof getOrm>, "update"> = getOrm()) {
+  await db.update(jobs).set({ payload: sql`${jobs.payload} || jsonb_build_object('result', ${JSON.stringify(result)}::jsonb)` })
+    .where(and(eq(jobs.kind, kind), sql`${jobs.payload}->>'requestKey' = ${requestKey}`));
+}
 export async function insertJobs(items: { kind: string; payload: Record<string, unknown>; runAt: Date }[], db: JobInsertDb = getOrm()): Promise<void> {
   if (!items.length) return;
   await db

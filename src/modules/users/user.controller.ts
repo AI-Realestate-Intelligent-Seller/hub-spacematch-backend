@@ -25,6 +25,15 @@ export async function updateMe(req: Request, res: Response) {
   res.json(await service.updateMe(actor(req), updateMeBody.parse(req.body)));
 }
 
+export async function getCmaHeadshot(req: Request, res: Response) {
+  res.setHeader("Cache-Control", "no-store");
+  res.json(await service.getCmaHeadshot(actor(req)));
+}
+
+export async function putCmaHeadshot(req: Request, res: Response) {
+  res.json(await service.putCmaHeadshot(actor(req), req.body));
+}
+
 export async function listUsers(req: Request, res: Response) {
   res.json({ items: await service.listUsers(listUsersQuery.parse(req.query)) });
 }

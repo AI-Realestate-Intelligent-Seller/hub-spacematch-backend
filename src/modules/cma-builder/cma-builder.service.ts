@@ -9,7 +9,7 @@ import type { AuthUser } from "../../types/auth.js";
 import { badRequest, conflict, notFound, serviceUnavailable } from "../../utils/http-error.js";
 import { randomString } from "../../utils/id.js";
 import { factsForStreet } from "../cma/cma.service.js";
-import { enqueue, enqueueUnique, latestExportJob } from "../jobs/job.service.js";
+import { enqueue, enqueueUnique, latestExportJob, latestReportJob, saveReportJobResult } from "../jobs/job.service.js";
 import { listingIdForToken, listingInfoById, manageableListing, marketingActivity } from "../listings/listing.service.js";
 import { addressKey } from "../property-intelligence/research.js";
 import * as listingRepo from "../listings/listing.repository.js";
@@ -32,6 +32,7 @@ import { firecrawlConfigured } from "../../integrations/firecrawl/firecrawl.clie
 import { comparableListing, fetchComparableDetails, savedComparableDetails } from "./comparable-details.js";
 
 export const JOB_COLLECT = "cmaBuilder.collect"; // API-safe providers (run by the API cron or the worker)
+export const JOB_ENRICH_COMPARABLES = "cmaBuilder.enrichComparables";
 export const JOB_COLLECT_BROWSER = "cmaBuilder.collectBrowser"; // Chromium: worker only
 export const JOB_RENDER_PDF = "cmaBuilder.renderPdf"; // PDF and PowerPoint: worker only
 
@@ -80,10 +81,10 @@ export async function recalc(report: CmaReportRow, comps?: CmaComparableRow[]): 
   return (await repo.updateReport(report.id, { analysis }))!;
 }
 
-async function compareToPublished(report: CmaReportRow, comps: CmaComparableRow[], analysis: Analysis): Promise<Analysis["comparedToPublished"]> {
-  const pub = (await repo.listReports(report.listingId)).find(r => r.id !== report.id && (r.status === "published" || r.status === "superseded") && r.version < report.version);
+async function compareToPublished(report: CmaReportRow, comps: CmaComparableRow[], analysis: Analysis, db?: Pick<ReturnType<typeof getOrm>, "select">): Promise<Analysis["comparedToPublished"]> {
+  const pub = (await repo.listReports(report.listingId, db)).find(r => r.id !== report.id && (r.status === "published" || r.status === "superseded") && r.version < report.version);
   if (!pub) return null;
-  const previousComps = await repo.listComps(pub.id);
+  const previousComps = await repo.listComps(pub.id, db);
   const prevKeys = new Set(previousComps.filter(c => c.status === "sold").map(c => c.dedupeKey));
   const previousValue = finalValue(consistent(pub, previousComps));
   const next = report.override?.value ?? analysis.estimatedValue;
@@ -426,64 +427,119 @@ export async function addComparable(actor: AuthUser, reportId: string, input: Ad
   return compView(row, updated.analysis);
 }
 
-/** One agent-initiated batch of selected closed listings. Existing fields take precedence. */
-const enrichingReports = new Set<string>();
+type EnrichmentProperty = {
+  id: string;
+  address: string;
+  source: string;
+  status: "verified" | "unreadable" | "unverified" | "skipped";
+  changes: { listPrice?: number; originalListPrice?: number; listDate?: string; daysOnMarket?: number; features?: number; remarks?: boolean };
+};
+type EnrichmentResult = { attempted: number; updated: number; remaining: number; next: string | null; failed: number; properties?: EnrichmentProperty[] };
+
+export async function comparableEnrichmentStatus(actor: AuthUser, reportId: string) {
+  await reportFor(actor, reportId);
+  const job = await latestReportJob(JOB_ENRICH_COMPARABLES, reportId);
+  return job ? {
+    id: job.id,
+    status: job.status,
+    retrying: job.status === "queued" && Boolean(job.lastError),
+    result: job.status === "done" ? job.payload.result as EnrichmentResult | undefined : undefined,
+  } : null;
+}
+
 export async function enrichComparables(actor: AuthUser, reportId: string, after?: string) {
   const { report } = await reportFor(actor, reportId);
   requireEditable(report);
   if (!firecrawlConfigured()) throw serviceUnavailable("Firecrawl is unavailable for comparable details.");
-  if (enrichingReports.has(reportId)) throw conflict("Comparable details are already being fetched.");
-  enrichingReports.add(reportId);
-  try {
-    const eligible = (await repo.listComps(reportId)).filter(c => {
-      if (!c.selected || c.status !== "sold" || !c.soldDate || !c.soldPrice || !comparableListing(c)) return false;
-      const saved = savedComparableDetails(report, c);
-      return !saved || (c.listPrice == null && saved.listPrice != null) ||
-        (c.originalListPrice == null && saved.originalListPrice != null) ||
-        (c.listDate == null && saved.listDate != null) || (c.daysOnMarket == null && saved.daysOnMarket != null);
-    });
-    const candidates = eligible.filter(c => !after || c.id > after).sort((a, b) => a.id < b.id ? -1 : a.id > b.id ? 1 : 0);
-    const batch = candidates.slice(0, 10);
-    const signal = AbortSignal.timeout(25_000);
-    const results = await Promise.allSettled(batch.map(c => savedComparableDetails(report, c) ?? fetchComparableDetails(c, signal)));
+  const queued = await getOrm().transaction(async tx => {
+    const current = await repo.lockReport(reportId, tx);
+    if (!current) throw notFound("CMA not found.");
+    requireEditable(current);
+    const latest = await latestReportJob(JOB_ENRICH_COMPARABLES, reportId, tx);
+    if (latest?.status === "queued" || latest?.status === "running") return false;
+    await enqueue(JOB_ENRICH_COMPARABLES, { reportId, requestKey: randomString(24), after }, new Date(), tx);
+    return true;
+  });
+  // The worker already polls the queue and cron can process the same job.
+  if (queued) await wakeWorker("enrichComparables");
+  return { status: "queued" as const };
+}
+
+export async function runComparableEnrichment(payload: Record<string, unknown>) {
+  if (payload.result) return;
+  const reportId = String(payload.reportId ?? "");
+  const requestKey = String(payload.requestKey ?? "");
+  const after = typeof payload.after === "string" ? payload.after : undefined;
+  const report = await repo.findReport(reportId);
+  if (!report || !EDITABLE.includes(report.status as ReportStatus)) return;
+  const eligible = (await repo.listComps(reportId)).filter(c => {
+    if (!c.selected || c.status !== "sold" || !c.soldDate || !c.soldPrice || !comparableListing(c)) return false;
+    const saved = savedComparableDetails(report, c);
+    return !saved || (c.listPrice == null && saved.listPrice != null) ||
+      (c.originalListPrice == null && saved.originalListPrice != null) ||
+      (c.listDate == null && saved.listDate != null) || (c.daysOnMarket == null && saved.daysOnMarket != null);
+  });
+  const candidates = eligible.filter(c => !after || c.id > after).sort((a, b) => a.id < b.id ? -1 : a.id > b.id ? 1 : 0);
+  const batch = candidates.slice(0, 10);
+  const signal = AbortSignal.timeout(25_000);
+  const results = await Promise.allSettled(batch.map(c => savedComparableDetails(report, c) ?? fetchComparableDetails(c, signal)));
+  const properties: EnrichmentProperty[] = batch.map((c, index) => {
+    const fetched = results[index]!;
+    return {
+      id: c.id, address: c.address, source: c.source, changes: {},
+      status: fetched.status === "rejected" ? "unreadable" : fetched.value ? "skipped" : "unverified",
+    };
+  });
+  await getOrm().transaction(async tx => {
+    const current = await repo.lockReport(reportId, tx);
+    if (!current) return;
     let updated = 0;
-    if (results.some(r => r.status === "fulfilled" && r.value)) {
-      await getOrm().transaction(async tx => {
-        const current = await repo.lockReport(reportId, tx);
-        if (!current) throw notFound("CMA not found.");
-        requireEditable(current);
-        const rows = await repo.listComps(reportId, tx);
-        const currentRows = new Map(rows.map(c => [c.id, c]));
-        const details = { ...current.content.comparableDetails };
-        for (const [index, fetched] of results.entries()) {
-          if (fetched.status !== "fulfilled" || !fetched.value) continue;
-          const value = fetched.value;
-          const comp = currentRows.get(batch[index]!.id);
-          if (!comp?.selected || comp.status !== "sold" || comp.soldDate !== value.soldDate || comp.soldPrice !== value.soldPrice || comparableListing(comp)?.url !== value.url) continue;
-          const saved = await repo.updateComp(comp.id, {
-            listPrice: comp.listPrice ?? value.listPrice ?? null,
-            originalListPrice: comp.originalListPrice ?? value.originalListPrice ?? null,
-            listDate: comp.listDate ?? value.listDate ?? null,
-            daysOnMarket: comp.daysOnMarket ?? value.daysOnMarket ?? null,
-          }, tx);
-          if (!saved) continue;
-          currentRows.set(comp.id, saved);
-          details[comp.dedupeKey] = value;
-          updated++;
-        }
-        if (!updated) return;
+    if (EDITABLE.includes(current.status as ReportStatus)) {
+      const rows = await repo.listComps(reportId, tx);
+      const currentRows = new Map(rows.map(c => [c.id, c]));
+      const details = { ...current.content.comparableDetails };
+      for (const [index, fetched] of results.entries()) {
+        if (fetched.status !== "fulfilled" || !fetched.value) continue;
+        const value = fetched.value;
+        const comp = currentRows.get(batch[index]!.id);
+        if (!comp?.selected || comp.status !== "sold" || comp.soldDate !== value.soldDate || comp.soldPrice !== value.soldPrice || comparableListing(comp)?.url !== value.url) continue;
+        const saved = await repo.updateComp(comp.id, {
+          listPrice: comp.listPrice ?? value.listPrice ?? null,
+          originalListPrice: comp.originalListPrice ?? value.originalListPrice ?? null,
+          listDate: comp.listDate ?? value.listDate ?? null,
+          daysOnMarket: comp.daysOnMarket ?? value.daysOnMarket ?? null,
+        }, tx);
+        if (!saved) continue;
+        const previous = savedComparableDetails(current, comp);
+        const property = properties[index]!;
+        property.status = "verified";
+        if (comp.listPrice == null && saved.listPrice != null) property.changes.listPrice = saved.listPrice;
+        if (comp.originalListPrice == null && saved.originalListPrice != null) property.changes.originalListPrice = saved.originalListPrice;
+        if (comp.listDate == null && saved.listDate != null) property.changes.listDate = saved.listDate;
+        if (comp.daysOnMarket == null && saved.daysOnMarket != null) property.changes.daysOnMarket = saved.daysOnMarket;
+        const newFeatures = value.features.filter(feature => !previous?.features.includes(feature));
+        if (newFeatures.length) property.changes.features = newFeatures.length;
+        if (value.description && value.description !== previous?.description) property.changes.remarks = true;
+        currentRows.set(comp.id, saved);
+        details[comp.dedupeKey] = value;
+        updated++;
+      }
+      if (updated) {
         const content = { ...current.content, comparableDetails: details };
         const comparableRows = [...currentRows.values()];
         const analysis = analyze(subjectForAnalysis(current.subject, content), comparableRows.map(toEngineComp), current.params, current.analysis?.settings);
-        analysis.comparedToPublished = await compareToPublished(current, comparableRows, analysis);
+        analysis.comparedToPublished = await compareToPublished(current, comparableRows, analysis, tx);
         await repo.updateReport(reportId, { content, analysis }, EDITABLE, tx);
-      });
+      }
     }
-    if (updated) await audit(report, actor, `Verified listing details for ${updated} selected comparable sale(s)`);
-    return { attempted: batch.length, updated, remaining: Math.max(candidates.length - batch.length, 0), next: candidates.length > batch.length ? batch.at(-1)!.id : null, failed: results.filter(r => r.status === "rejected").length };
-  } finally {
-    enrichingReports.delete(reportId);
-  }
+    const result: EnrichmentResult = {
+      attempted: batch.length, updated, remaining: Math.max(candidates.length - batch.length, 0),
+      next: candidates.length > batch.length ? batch.at(-1)!.id : null,
+      failed: results.filter(r => r.status === "rejected").length,
+      properties,
+    };
+    await saveReportJobResult(JOB_ENRICH_COMPARABLES, requestKey, result, tx);
+  });
 }
 
 export async function updateComparable(actor: AuthUser, reportId: string, compId: string, input: PatchCompInput) {
