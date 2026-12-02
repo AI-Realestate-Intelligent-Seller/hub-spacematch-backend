@@ -707,7 +707,11 @@ export async function refresh(actor: AuthUser | null, reportId: string, opts: { 
     return { report, listing };
   })();
   const { report, listing } = loaded;
-  const provider = providerById(opts.provider ?? report.provider);
+  // A CMA made with the test-only fixture source (now switched off) refreshes with manual entry instead, so the
+  // website pages, county records and the agent's own comparables can still be collected.
+  const own = providerById(report.provider);
+  const fixtureOff = !opts.provider && !!own?.isFixture && !own.availability().available;
+  const provider = providerById(fixtureOff ? "manual" : opts.provider ?? report.provider);
   if (!provider) throw badRequest("This CMA's data source no longer exists. Start a new request.");
   if (opts.provider && !provider.availability().available) throw conflict(provider.availability().reason ?? "The data source is unavailable.");
   if (["queued", "collecting", "normalizing", "analyzing"].includes(report.status)) throw conflict("This CMA is already collecting.");
