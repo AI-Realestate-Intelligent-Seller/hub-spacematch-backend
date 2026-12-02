@@ -14,6 +14,8 @@ const timestamps = {
 export type LaunchStepState = { key: string; done: boolean; doneAt?: string; note?: string };
 export type ListingLinks = {
   zillow?: string;
+  redfin?: string; // the home's Redfin page (CMA portal data)
+  realtor?: string; // the home's Realtor.com page (CMA portal data)
   website?: string;
   reel?: string;
   tour?: string;

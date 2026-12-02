@@ -12,6 +12,9 @@ import { factsForStreet } from "../cma/cma.service.js";
 import { enqueue, enqueueUnique, latestExportJob } from "../jobs/job.service.js";
 import { listingIdForToken, listingInfoById, manageableListing, marketingActivity } from "../listings/listing.service.js";
 import { addressKey } from "../property-intelligence/research.js";
+import * as listingRepo from "../listings/listing.repository.js";
+import { loadReportImages } from "./report-images.js";
+import { portalsEnabled } from "../property-intelligence/portals/portal.collect.js";
 import { PUBLIC_RECORDS, subjectForAnalysis } from "../property-intelligence/review.js";
 import type { CmaComparableRow, CmaReportRow } from "./cma-builder.model.js";
 import * as repo from "./cma-builder.repository.js";
@@ -159,6 +162,12 @@ export async function defaults(actor: AuthUser, listingId: string) {
     prefilledFrom: last ? `CMA version ${last.version}` : facts ? "An earlier CMA request for this address" : null,
     missing: (["beds", "baths", "sqft", "yearBuilt", "condition"] as const).filter(k => subject[k] == null),
     providers: items,
+    // Saved links to the home on the portals (prefill), and whether portal data is on (Firecrawl key set).
+    portalLinks: await (async () => {
+      const links = ((await listingRepo.findListingById(l.id))?.links ?? {}) as Record<string, string | undefined>;
+      return { zillow: links.zillow ?? "", redfin: links.redfin ?? "", realtor: links.realtor ?? "" };
+    })(),
+    portalsEnabled: portalsEnabled(),
   };
 }
 
@@ -188,7 +197,13 @@ export async function request(actor: AuthUser, listingId: string, input: Request
   const open = await repo.findOpenReport(listingId);
   if (open) throw conflict(`A CMA for this listing is already ${open.status.replace(/_/g, " ")} (version ${open.version}). Open it instead of starting another.`);
 
-  const { subject: subjectIn, ...rest } = input;
+  const { subject: subjectIn, portalLinks: linksIn, ...rest } = input;
+  const portalLinks = Object.fromEntries(Object.entries(linksIn ?? {}).filter(([, v]) => !!v)) as Record<string, string>;
+  if (Object.keys(portalLinks).length) {
+    // Saved on the listing too, so the next CMA (and the weekly refresh) reuse them.
+    const row = await listingRepo.findListingById(listingId);
+    if (row) await listingRepo.updateListing(listingId, { links: { ...row.links, ...portalLinks } });
+  }
   const parts = splitAddress(subjectIn.address);
   const subject: SubjectProperty = { ...subjectIn, street: parts.street, city: subjectIn.city ?? parts.city, state: subjectIn.state ?? parts.state, zip: subjectIn.zip ?? parts.zip, features: subjectIn.features ?? [] };
   const params: SearchParams = { ...rest, propertyTypes: rest.propertyTypes.length ? rest.propertyTypes : [subject.propertyType] };
@@ -201,6 +216,7 @@ export async function request(actor: AuthUser, listingId: string, input: Request
     subject,
     trigger: "request",
     progressNote: "Waiting to resolve the listing address",
+    content: Object.keys(portalLinks).length ? { portalLinks } : undefined,
   });
   await enqueueCollect(report.id, provider.needsBrowser);
   await audit(report, actor, `Requested CMA version ${report.version} (${provider.label})`);
@@ -218,6 +234,7 @@ async function createVersion(a: {
   basedOn?: CmaReportRow;
   progressNote?: string;
   copyPublished?: boolean;
+  content?: Partial<CmaReportRow["content"]>;
 }): Promise<CmaReportRow> {
   try {
     const values: Parameters<typeof repo.insertReport>[0] = {
@@ -229,7 +246,7 @@ async function createVersion(a: {
       provider: a.provider,
       params: a.params,
       subject: { ...a.subject, askingPrice: a.listing.priceCents == null ? (a.subject.askingPrice ?? null) : Math.round(a.listing.priceCents / 100) },
-      content: a.copyPublished ? a.basedOn?.content : { ...a.basedOn?.content, research: undefined, researchApprovals: undefined },
+      content: a.copyPublished ? a.basedOn?.content : { ...a.basedOn?.content, research: undefined, researchApprovals: undefined, portals: undefined, ...a.content },
       override: a.copyPublished ? a.basedOn?.override : undefined,
       dataCollectedAt: a.copyPublished ? a.basedOn?.dataCollectedAt : undefined,
       analysis: null,
@@ -248,21 +265,37 @@ async function createVersion(a: {
   }
 }
 
-async function enqueueCollect(reportId: string, needsBrowser: boolean, refreshResearch = false) {
-  await enqueue(needsBrowser ? JOB_COLLECT_BROWSER : JOB_COLLECT, { reportId, refreshResearch });
+async function enqueueCollect(reportId: string, needsBrowser: boolean, refreshResearch = false, refreshPortals = false) {
+  await enqueue(needsBrowser ? JOB_COLLECT_BROWSER : JOB_COLLECT, { reportId, refreshResearch, refreshPortals });
   await wakeWorker("collect");
 }
 
 // The status transition admits one caller. An older job may still be sending its
 // completion notification, but the new run needs its own queue entry.
-async function requeueCollect(reportId: string, needsBrowser: boolean, from: ReportStatus[], patch: Parameters<typeof repo.updateReport>[1], refreshResearch = false) {
+async function requeueCollect(reportId: string, needsBrowser: boolean, from: ReportStatus[], patch: Parameters<typeof repo.updateReport>[1], refreshResearch = false, refreshPortals = false) {
   const updated = await getOrm().transaction(async tx => {
     const row = await repo.updateReport(reportId, { ...patch, status: "queued", collectAttempts: 0 }, from, tx);
-    if (row) await enqueue(needsBrowser ? JOB_COLLECT_BROWSER : JOB_COLLECT, { reportId, refreshResearch }, new Date(), tx);
+    if (row) await enqueue(needsBrowser ? JOB_COLLECT_BROWSER : JOB_COLLECT, { reportId, refreshResearch, refreshPortals }, new Date(), tx);
     return row;
   });
   if (updated) await wakeWorker("collect");
   return updated;
+}
+
+/** Portal data for the builder: photo links (signed) and per-site status; the raw comparables stay server-side. */
+async function portalView(report: CmaReportRow) {
+  const p = report.content.portals!;
+  const photoUrls = await Promise.all(p.photos.map(ph => signedDownloadUrl(ph.key, 3600).catch(() => null)));
+  return {
+    collectedAt: p.collectedAt,
+    creditsUsed: p.creditsUsed,
+    notes: p.notes,
+    county: p.county ?? null,
+    factRows: p.factRows,
+    photos: p.photos.map((ph, i) => ({ source: ph.source, url: photoUrls[i] })).filter(x => x.url),
+    pages: p.pages.map(({ backup: _b, ...pg }) => ({ ...pg, photos: pg.photos.length, photoUrls: undefined })),
+    discovered: p.discovered ?? null,
+  };
 }
 
 export async function get(actor: AuthUser, reportId: string) {
@@ -278,7 +311,8 @@ export async function get(actor: AuthUser, reportId: string) {
     subject: report.subject,
     analysis: report.analysis,
     override: report.override,
-    content: { ...report.content, research: undefined, researchApprovals: undefined },
+    content: { ...report.content, research: undefined, researchApprovals: undefined, portals: undefined },
+    portals: report.content.portals ? await portalView(report) : null,
     propertyResearch: report.content.research ? { ...report.content.research, candidates: undefined, approvals: report.content.researchApprovals ?? [] } : null,
     editable: EDITABLE.includes(report.status as ReportStatus),
     providerLabel: provider?.label ?? report.provider,
@@ -527,7 +561,7 @@ export async function revise(actor: AuthUser, reportId: string) {
  * Refresh: from a published/superseded version → a new draft version with fresh data (content,
  * subject, search and the agent's own comparables carry over); from a draft → re-collect into it.
  */
-export async function refresh(actor: AuthUser | null, reportId: string, opts: { listing?: ListingInfo; trigger?: "refresh" | "revision"; provider?: string } = {}) {
+export async function refresh(actor: AuthUser | null, reportId: string, opts: { listing?: ListingInfo; trigger?: "refresh" | "revision"; provider?: string; refreshPortals?: boolean } = {}) {
   const loaded = actor ? await reportFor(actor, reportId) : await (async () => {
     const report = await repo.findReport(reportId);
     const listing = report && (opts.listing ?? (await listingInfoById(report.listingId)));
@@ -548,7 +582,7 @@ export async function refresh(actor: AuthUser | null, reportId: string, opts: { 
       errorMessage: null,
       progressNote: "Waiting for the collector",
       stages: [...report.stages, { stage: "queued", at: nowIso(), note: "re-collect" }],
-    }, provider.id === "manual" && !opts.provider);
+    }, provider.id === "manual" && !opts.provider, opts.refreshPortals === true);
     if (!updated) throw conflict("This CMA changed. Reload and try again.");
     if (actor) await audit(report, actor, `Re-collecting comparables with ${provider.label}`);
     return { id: report.id, version: report.version, status: "queued" as const };
@@ -573,7 +607,7 @@ export async function refresh(actor: AuthUser | null, reportId: string, opts: { 
   // Carry over the agent's own comparables (and their adjustments and selection).
   const mine = sameAddress ? (await repo.listComps(report.id)).filter(c => c.manual) : [];
   await repo.insertComps(mine.map(({ id: _id, reportId: _r, createdAt: _c, updatedAt: _u, ...c }) => ({ ...c, reportId: next.id })));
-  if (collect) await enqueueCollect(next.id, provider.needsBrowser, !!actor && provider.id === "manual" && !opts.provider);
+  if (collect) await enqueueCollect(next.id, provider.needsBrowser, !!actor && provider.id === "manual" && !opts.provider, opts.refreshPortals === true);
   else await recalc(next);
   await audit(next, actor, `Started version ${next.version} from version ${report.version}${actor ? "" : " (weekly refresh)"}`);
   return { id: next.id, version: next.version, status: next.status };
@@ -638,7 +672,8 @@ export async function current(actor: AuthUser, listingId: string) {
 
 export async function previewHtml(actor: AuthUser, reportId: string, audience: "agent" | "seller" = "agent"): Promise<string> {
   const { report, listing } = await reportFor(actor, reportId);
-  return renderReportHtml({ report, comps: await repo.listComps(report.id), listing, audience, preview: report.status !== "published" && report.status !== "superseded" });
+  const comps = await repo.listComps(report.id);
+  return renderReportHtml({ report, comps, listing, audience, preview: report.status !== "published" && report.status !== "superseded", images: await loadReportImages(report, comps) });
 }
 
 export async function pdf(actor: AuthUser, reportId: string, format: ReportFormat = "pdf", download = false) {
@@ -735,7 +770,8 @@ async function publishedForToken(token: string) {
 
 export async function sellerReportHtml(token: string): Promise<string> {
   const { pub, listing } = await publishedForToken(token);
-  return renderReportHtml({ report: pub, comps: await repo.listComps(pub.id), listing, audience: "seller" });
+  const comps = await repo.listComps(pub.id);
+  return renderReportHtml({ report: pub, comps, listing, audience: "seller", images: await loadReportImages(pub, comps) });
 }
 
 export async function sellerPdf(token: string, format: ReportFormat = "pdf", download = false) {

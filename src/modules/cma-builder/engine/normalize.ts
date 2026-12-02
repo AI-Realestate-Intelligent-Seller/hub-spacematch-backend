@@ -240,7 +240,8 @@ export function normalizeOne(raw: RawComparable, subject?: SubjectProperty | nul
       garageSpaces: parseNumber(raw.garageSpaces, { max: 20, int: true }),
       features,
       distanceMi,
-      imageUrl: safeUrl(raw.imageUrl),
+      // A photo the collector saved in our storage ("storage:cma-photos/…"), or a web address.
+      imageUrl: typeof raw.imageUrl === "string" && /^storage:cma-photos\/[\w/.-]{1,200}$/.test(raw.imageUrl) ? raw.imageUrl : safeUrl(raw.imageUrl),
       notes: cleanText(raw.notes, 1000),
     },
   };

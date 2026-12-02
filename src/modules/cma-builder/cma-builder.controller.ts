@@ -88,8 +88,8 @@ export async function revise(req: Request, res: Response) {
   res.json(await service.revise(actor(req), reportId(req)));
 }
 export async function refresh(req: Request, res: Response) {
-  const { provider } = v.refreshBody.parse(req.body ?? {});
-  res.status(202).json(await service.refresh(actor(req), reportId(req), { provider }));
+  const { provider, refreshPortals } = v.refreshBody.parse(req.body ?? {});
+  res.status(202).json(await service.refresh(actor(req), reportId(req), { provider, refreshPortals }));
 }
 export async function retry(req: Request, res: Response) {
   res.status(202).json(await service.retry(actor(req), reportId(req)));

@@ -21,6 +21,12 @@ export async function finishJob(id: string) {
   await repo.markDone(id);
 }
 
+/** Thrown by a handler when this worker can't run the job but another one can (it goes back in the queue). */
+export class NotForThisWorker extends Error {}
+export async function deferJob(id: string, error: string, delayMs = 10_000) {
+  await repo.markDeferred(id, error, delayMs);
+}
+
 export async function failJob(id: string, attempts: number, error: string, maxAttempts = 3) {
   await repo.markFailed(id, attempts, error, maxAttempts);
 }

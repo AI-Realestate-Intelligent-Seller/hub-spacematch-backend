@@ -153,6 +153,8 @@ const linksBody = z
     youtube: httpsUrl("YouTube link").optional(),
     tiktok: httpsUrl("TikTok link").optional(),
     facebook: httpsUrl("Facebook link").optional(),
+    redfin: httpsUrl("Redfin link").optional(), // set by the CMA request (portal data)
+    realtor: httpsUrl("Realtor.com link").optional(),
   })
   .strict();
 

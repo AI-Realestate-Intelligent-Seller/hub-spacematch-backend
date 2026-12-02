@@ -182,6 +182,15 @@ export const config = {
   /** OpenAI (integrations/openai). REEL_PLANNER_KEY, OPENAI_API_KEY or OPENAI_KEY. */
   openai: { apiKey: openaiKey },
 
+  /** CMA portal data (property-intelligence/portals): which portals, proxy tier, cache, photos per report. */
+  cmaPortals: {
+    sites: env.CMA_PORTALS.split(",").map(s => s.trim().toLowerCase()).filter(Boolean),
+    proxy: env.CMA_PORTAL_PROXY,
+    cacheHours: env.CMA_PORTAL_CACHE_HOURS,
+    photos: env.CMA_PORTAL_PHOTOS,
+    search: env.CMA_PORTAL_SEARCH === "true",
+  },
+
   /** Lob postcards (integrations/lob). mode "live" only with a live_ secret key. */
   lob: (() => {
     const secret = env.LOB_SECRET_KEY;

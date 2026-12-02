@@ -27,6 +27,9 @@ export type ScrapeResult = {
   markdown: string;
   rawHtml: string;
   links: string[];
+  /** Credits Firecrawl charged for this page, and the proxy it used ("basic" = 1 credit). */
+  creditsUsed?: number;
+  proxyUsed?: string;
 };
 
 /** A Firecrawl failure the caller can explain. `retryable` = worth another try later. */
@@ -100,6 +103,8 @@ export async function scrape(url: string, opts: ScrapeOptions = {}): Promise<Scr
     markdown: d.markdown ?? "",
     rawHtml: d.rawHtml ?? "",
     links: (d.links ?? []).filter((l): l is string => typeof l === "string"),
+    ...(typeof meta.creditsUsed === "number" ? { creditsUsed: meta.creditsUsed } : {}),
+    ...(typeof meta.proxyUsed === "string" ? { proxyUsed: meta.proxyUsed } : {}),
   };
 }
 
@@ -107,5 +112,35 @@ type FirecrawlData = {
   markdown?: string;
   rawHtml?: string;
   links?: unknown[];
-  metadata?: { url?: string; sourceURL?: string; statusCode?: number; title?: unknown; error?: string };
+  metadata?: { url?: string; sourceURL?: string; statusCode?: number; title?: unknown; error?: string; creditsUsed?: number; proxyUsed?: string };
 };
+
+export type SearchResult = { url: string; title?: string; description?: string };
+
+/** Web search through Firecrawl (results only, no page fetches): about 2 credits for up to 10 results. */
+export async function search(query: string, opts: { limit?: number; signal?: AbortSignal } = {}): Promise<{ results: SearchResult[]; creditsUsed?: number }> {
+  const { apiKey, apiUrl } = config.firecrawl;
+  if (!apiKey) throw new FirecrawlError("Firecrawl isn't set up (FIRECRAWL_API_KEY is empty).");
+  const signal = AbortSignal.any([AbortSignal.timeout(60_000), ...(opts.signal ? [opts.signal] : [])]);
+  let res: Response;
+  try {
+    res = await fetch(`${apiUrl}/v2/search`, {
+      method: "POST",
+      headers: { Authorization: `Bearer ${apiKey}`, "Content-Type": "application/json" },
+      body: JSON.stringify({ query: query.slice(0, 400), limit: Math.min(10, Math.max(1, opts.limit ?? 10)) }),
+      signal,
+    });
+  } catch (e) {
+    if (opts.signal?.aborted) throw e;
+    throw new FirecrawlError(`Couldn't reach Firecrawl: ${e instanceof Error ? e.message : String(e)}`, { retryable: true });
+  }
+  const json = (await res.json().catch(() => null)) as { success?: boolean; error?: string; creditsUsed?: number; data?: { web?: SearchResult[] } | SearchResult[] } | null;
+  if (!res.ok || !json?.success) {
+    throw new FirecrawlError(MESSAGES[res.status] ?? `Firecrawl search error (HTTP ${res.status}).`, { status: res.status, retryable: res.status === 429 || res.status >= 500 });
+  }
+  const rows = Array.isArray(json.data) ? json.data : (json.data?.web ?? []);
+  return {
+    results: rows.filter(r => typeof r?.url === "string").map(r => ({ url: r.url, title: typeof r.title === "string" ? r.title : undefined, description: typeof r.description === "string" ? r.description : undefined })),
+    ...(typeof json.creditsUsed === "number" ? { creditsUsed: json.creditsUsed } : {}),
+  };
+}

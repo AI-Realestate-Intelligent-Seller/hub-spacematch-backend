@@ -38,6 +38,11 @@ export async function markDone(id: string): Promise<void> {
   await getOrm().update(jobs).set({ status: "done", lastError: null }).where(eq(jobs.id, id));
 }
 
+/** Not for this worker (e.g. test data on a production worker): back in the queue shortly for another worker. */
+export async function markDeferred(id: string, error: string, delayMs: number): Promise<void> {
+  await getOrm().update(jobs).set({ status: "queued", lastError: error.slice(0, 1000), runAt: new Date(Date.now() + delayMs) }).where(eq(jobs.id, id));
+}
+
 /** Failed: try again later (waits 5, 20, 45, 80 min), or give up after `maxAttempts`. */
 export async function markFailed(id: string, attempts: number, error: string, maxAttempts: number): Promise<void> {
   const final = attempts >= maxAttempts;

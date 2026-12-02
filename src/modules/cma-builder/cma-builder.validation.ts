@@ -55,6 +55,15 @@ export const requestBody = z
     statuses: z.array(z.enum(["sold", "active", "pending"])).min(1, "Pick at least one listing status.").max(3),
     instructions: optionalText(2000, "Instructions").optional(),
     provider: z.string().trim().min(1, "Pick a data source.").max(60),
+    // The subject's pages on the portals (optional; Zillow is also found from the address).
+    portalLinks: z
+      .object({
+        zillow: z.string().trim().max(500).url("Use the full Zillow link.").refine(u => /^https:\/\/(www\.)?zillow\.com\//.test(u), "That isn't a Zillow link.").optional().or(z.literal("")),
+        redfin: z.string().trim().max(500).url("Use the full Redfin link.").refine(u => /^https:\/\/(www\.)?redfin\.com\//.test(u), "That isn't a Redfin link.").optional().or(z.literal("")),
+        realtor: z.string().trim().max(500).url("Use the full Realtor.com link.").refine(u => /^https:\/\/(www\.)?realtor\.com\//.test(u), "That isn't a Realtor.com link.").optional().or(z.literal("")),
+      })
+      .strict()
+      .optional(),
   })
   .strict()
   .refine(v => !(v.sqftMin && v.sqftMax && v.sqftMin > v.sqftMax), { message: "Minimum sq ft is above the maximum.", path: ["sqftMax"] })
@@ -78,6 +87,7 @@ export const patchReportBody = z
         recommendedListPrice: money("Recommended list price").optional(),
         sections: z.object({ overview: z.boolean(), comparables: z.boolean(), market: z.boolean(), adjustments: z.boolean(), recommendations: z.boolean() }).strict().optional(),
         showCompAddressesToSeller: z.boolean().optional(),
+        showPortalPhotos: z.boolean().optional(),
       })
       .strict()
       .refine(c => !(c.recommendedLow && c.recommendedHigh && c.recommendedLow > c.recommendedHigh), { message: "The recommended low is above the high.", path: ["recommendedHigh"] })
@@ -157,4 +167,4 @@ export type PatchReportInput = z.infer<typeof patchReportBody>;
 export type AddCompInput = z.infer<typeof addCompBody>;
 export type PatchCompInput = z.infer<typeof patchCompBody>;
 
-export const refreshBody = z.object({ provider: z.string().trim().min(1).max(60).optional() }).strict();
+export const refreshBody = z.object({ provider: z.string().trim().min(1).max(60).optional(), refreshPortals: z.boolean().optional() }).strict();

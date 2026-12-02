@@ -10,6 +10,7 @@ import { finalValue, type ListingInfo } from "./cma-builder.view.js";
 import { withBrowserPage } from "./providers/browser/browser-pool.js";
 import { providerById } from "./providers/index.js";
 import { renderReportHtml } from "./report-html.js";
+import { loadReportImages } from "./report-images.js";
 
 export type ReportFormat = "pdf" | "pptx";
 export const REPORT_EXPORT_LAYOUT = "seller-template-v1";
@@ -114,7 +115,7 @@ async function exportLibs() {
 
 export async function renderReportFiles(report: CmaReportRow, comps: CmaComparableRow[], listing: ListingInfo) {
   const { PDFDocument, renderTemplate, PptxGenJS } = await exportLibs();
-  const html = renderReportHtml({ report, comps, listing, audience: "seller", preview: !report.publishedAt });
+  const html = renderReportHtml({ report, comps, listing, audience: "seller", preview: !report.publishedAt, images: await loadReportImages(report, comps) });
   const { fields, pages } = templateData(report, comps);
   const signal = new AbortController().signal;
   return withBrowserPage({ allowedHosts: [], signal, label: "cma-export", timeoutMs: 120_000 }, async ({ page }) => {

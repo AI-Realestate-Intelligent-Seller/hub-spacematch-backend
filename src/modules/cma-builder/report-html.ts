@@ -7,6 +7,9 @@ import { approvedResearch, PUBLIC_RECORDS, researchCounty } from "../property-in
 import { esc } from "../../integrations/email/layout.js";
 import type { CmaComparableRow, CmaReportRow } from "./cma-builder.model.js";
 import { DISCLAIMER, finalValue, type ListingInfo, recommendedRange } from "./cma-builder.view.js";
+import { coverPhoto, estimatesChapter, factsChapter, historyChapter, locationChapter, marketChapter, PORTAL_CSS, photosChapter, portalCompsChapter } from "./report-portals.js";
+import { STORAGE_PREFIX } from "./report-images.js";
+import { SITE_LABEL } from "../property-intelligence/portals/portal.types.js";
 
 const money = (n: number | null | undefined) => (n == null ? "–" : `$${Math.round(n).toLocaleString("en-US")}`);
 const num = (n: number | null | undefined, digits = 0) => (n == null ? "–" : n.toLocaleString("en-US", { maximumFractionDigits: digits }));
@@ -39,7 +42,7 @@ function barChart(rows: { label: string; value: number }[], marker: { label: str
   return `<svg viewBox="0 0 ${W} ${H}" width="100%" role="img" aria-label="chart">${bars}${m}</svg>`;
 }
 
-export function renderReportHtml(opts: { report: CmaReportRow; comps: CmaComparableRow[]; listing: ListingInfo; audience: "agent" | "seller"; preview?: boolean }): string {
+export function renderReportHtml(opts: { report: CmaReportRow; comps: CmaComparableRow[]; listing: ListingInfo; audience: "agent" | "seller"; preview?: boolean; images?: Record<string, string> }): string {
   const { report: r, audience } = opts;
   const a = r.analysis;
   const sections = r.content.sections ?? { overview: true, comparables: true, market: true, adjustments: true, recommendations: true };
@@ -61,6 +64,16 @@ export function renderReportHtml(opts: { report: CmaReportRow; comps: CmaCompara
   const subj = r.subject;
   const research = approvedResearch(r.content, r.subject);
   const sources = [...new Set(opts.comps.filter(c => c.selected).map(c => (c.source === PUBLIC_RECORDS ? `${researchCounty(r.content.research).name} Public Records` : c.source === "manual" ? "Entered by the agent" : c.source === "csv" ? "Imported by the agent (CSV)" : c.source === "reference-sample" ? "Supplied CMA reference PDF" : c.source)))];
+  const images = opts.images ?? {};
+  const portals = r.content.portals;
+  const showPhotos = audience === "agent" || r.content.showPortalPhotos !== false;
+  const pctx = portals ? { portals, images, audience, showPhotos, value: a?.status === "insufficient_data" && !r.override ? null : value, chapter } : null;
+  const compImage = (c: CmaComparableRow) => (showPhotos && c.imageUrl?.startsWith(STORAGE_PREFIX) ? images[c.imageUrl.slice(STORAGE_PREFIX.length)] : undefined);
+  if (portals) {
+    const fetched = portals.pages.filter(p => p.ok).map(p => SITE_LABEL[p.site]);
+    if (fetched.length) sources.push(`${fetched.join(", ")} (listing pages fetched ${date(portals.collectedAt)})`);
+    if (portals.county) sources.push("Cook County Assessor building record");
+  }
   const stamp = r.publishedAt ? `Published ${date(r.publishedAt)}` : opts.preview ? "PREVIEW — not published" : `Draft ${date(r.updatedAt)}`;
 
   const compRows = (list: CmaComparableRow[], offset = 0) =>
@@ -87,7 +100,8 @@ export function renderReportHtml(opts: { report: CmaReportRow; comps: CmaCompara
   const profiles = sold.map((c, i) => {
     const score = scoreOf.get(c.id);
     const details = canShowDetails(c);
-    return `<article class="profile"><h3>${addr(c, i)}</h3>
+    const photo = compImage(c);
+    return `<article class="profile">${photo ? `<img class="profile-photo" src="${photo}" alt="">` : ""}<h3>${addr(c, i)}</h3>
 <p class="profile-price">${money(c.soldPrice)} · ${date(c.soldDate)}</p>
 <p class="muted">${num(c.beds, 1)} beds · ${num(c.baths, 1)} baths · ${num(c.sqft)} sq ft · ${num(c.daysOnMarket)} DOM</p>
 ${details && c.features.length ? `<p>${esc(c.features.join(" · "))}</p>` : ""}
@@ -170,8 +184,10 @@ td { border-bottom: 1px solid #f0eeea; padding: 5px; vertical-align: top; }
   .chapter { break-before: page; margin: 0; padding: 12px 12px 0; }
 }
 .small { font-size: 9.5px; } p { margin: 0 0 7px; }
+${PORTAL_CSS}
 </style></head><body><div class="wrap">
 <header class="hero">
+${pctx ? coverPhoto(pctx) : ""}
 <div class="brand">SPACEMATCH INC.</div>
 <div class="cover-label">COMPARATIVE MARKET ANALYSIS</div>
   <div class="muted small">${esc(stamp)} · Version ${r.version}</div>
@@ -190,6 +206,7 @@ ${r.override && audience === "agent" ? `<div class="warn"><b>Agent override:</b>
 ${r.content.executiveSummary ? chapter("A note from your agent", "Executive summary", `${para(r.content.executiveSummary)}<p class="muted">${esc(preparer)} · SpaceMatch Inc.</p>`) : ""}
 ${sections.overview ? chapter("Subject facts and sources", "Property at a glance", `<table><thead><tr><th>Item</th><th>Working fact</th><th>Source</th></tr></thead><tbody>${facts.map(([label, fact]) => `<tr><td>${esc(label!)}</td><td>${esc(fact!)}</td><td>${fact === "–" ? "Unavailable" : "CMA subject details"}</td></tr>`).join("")}</tbody></table>
 ${subj.features?.length ? `<p><strong>Reported features</strong> · ${esc(subj.features.join(" · "))}</p>` : ""}`) : ""}
+${pctx && sections.overview ? photosChapter(pctx) + factsChapter(pctx) : ""}
 ${
   sections.overview && a
     ? chapter("Market evidence", "Market overview", `<div class="kpis">
@@ -224,6 +241,8 @@ ${(() => {
 })()}`)
     : ""
 }
+${pctx && sections.market ? estimatesChapter(pctx) + marketChapter(pctx) + historyChapter(pctx) + locationChapter(pctx) : ""}
+${pctx && sections.comparables ? portalCompsChapter(pctx, url => (url && portals?.compPhotos?.[url] ? images[portals.compPhotos[url]] : undefined)) : ""}
 ${sections.comparables && profiles ? chapter("Comparable sale profiles", "The homes behind the analysis", profiles) : ""}
 ${sections.adjustments && adjustments ? chapter("Adjustment grid", "Adjusting to the subject", `${adjustments}<p class="small muted">Positive amounts indicate a subject advantage. Negative amounts indicate a comparable advantage.</p>`) : ""}
 ${sections.adjustments && reconciliation ? chapter("Value conclusion", "Reconciling the evidence", reconciliation) : ""}

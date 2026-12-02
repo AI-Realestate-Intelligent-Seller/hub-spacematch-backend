@@ -1,4 +1,6 @@
 import type { Research } from "../property-intelligence/research.js";
+import type { PortalSite, PortalsResult } from "../property-intelligence/portals/portal.types.js";
+import type { RawComparable } from "./engine/normalize.js";
 // Shared types for the listing-based CMA Builder (engine, providers, service, API).
 // Pure types only: no imports from the database or Express.
 
@@ -205,6 +207,12 @@ export type ReportContent = {
   recommendedListPrice?: number | null;
   sections?: { overview: boolean; comparables: boolean; market: boolean; adjustments: boolean; recommendations: boolean };
   showCompAddressesToSeller?: boolean;
+  /** Zillow / Redfin / Realtor.com pages for the subject (pasted in the request, or found by address for Zillow). */
+  portalLinks?: Partial<Record<PortalSite, string>>;
+  /** What those pages said (one Firecrawl request each), with photos saved for the report. */
+  portals?: PortalsResult & { candidates?: (RawComparable & { site: PortalSite })[] };
+  /** Show the portal photos (subject and comparables) on the seller's report. Default: on. */
+  showPortalPhotos?: boolean;
 };
 
 export type ValueOverride = { value: number; reason: string; byEmail: string; byName: string; at: string };

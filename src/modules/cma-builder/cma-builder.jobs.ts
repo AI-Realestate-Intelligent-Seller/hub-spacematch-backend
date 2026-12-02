@@ -8,7 +8,7 @@ import { listingInfoById } from "../listings/listing.service.js";
 import type { CmaReportRow } from "./cma-builder.model.js";
 import { mailCollectionFailed, mailMarketChanged, mailReadyForReview } from "./cma-builder.mail.js";
 import * as repo from "./cma-builder.repository.js";
-import { enqueueUnique } from "../jobs/job.service.js";
+import { enqueueUnique, NotForThisWorker } from "../jobs/job.service.js";
 import { wakeWorker } from "./worker-wake.js";
 import { audit, JOB_COLLECT, JOB_COLLECT_BROWSER, recalc, refresh, snapshot } from "./cma-builder.service.js";
 import type { ReportStatus } from "./cma-builder.types.js";
@@ -18,7 +18,10 @@ import { analyze, autoSelect } from "./engine/valuation.js";
 import { providerById } from "./providers/index.js";
 import { CancelledError, ProviderError } from "./providers/provider.types.js";
 import { addressKey, research } from "../property-intelligence/research.js";
-import { PUBLIC_RECORDS, subjectForAnalysis } from "../property-intelligence/review.js";
+import { PUBLIC_RECORDS, researchCounty, subjectForAnalysis } from "../property-intelligence/review.js";
+import { collectPortals, portalsEnabled } from "../property-intelligence/portals/portal.collect.js";
+import { PORTAL_SITES, type PortalSite } from "../property-intelligence/portals/portal.types.js";
+import { findListingById, updateListing } from "../listings/listing.repository.js";
 import { renderReportFiles, reportExportKey } from "./report-export.js";
 
 const STALE_MINUTES = 20;
@@ -49,6 +52,10 @@ export async function runCollect(payload: Record<string, unknown>): Promise<void
     return;
   }
 
+  // Test data (development fixtures) on a worker where it's off, e.g. a production worker sharing a development
+  // database: leave the job for a worker that has it on instead of failing the CMA.
+  if (provider.isFixture && !provider.availability().available) throw new NotForThisWorker(`${provider.label} is off on this worker.`);
+
   // Cancellation: poll the status; an agent's cancel aborts the provider (and closes the browser).
   const controller = new AbortController();
   const poll = setInterval(() => {
@@ -61,6 +68,7 @@ export async function runCollect(payload: Record<string, unknown>): Promise<void
   try {
     report = await advance(report, [report.status as ReportStatus], "collecting", `Collecting from ${provider.label}`, { collectAttempts: report.collectAttempts + 1, errorMessage: null });
     let publicCandidates: Awaited<ReturnType<typeof research>>["candidates"] = [];
+    let portalCandidates: NonNullable<NonNullable<CmaReportRow["content"]["portals"]>["candidates"]> = [];
     try {
       const key = addressKey(listing.address);
       const maxAge = config.cmaBuilder.researchCacheHours * 3600_000;
@@ -100,6 +108,66 @@ export async function runCollect(payload: Record<string, unknown>): Promise<void
       if (controller.signal.aborted || error instanceof CancelledError) throw new CancelledError();
       await log("warn", "Property research did not finish. Continuing the CMA.", { error: String(error) });
     }
+    // Zillow, Redfin and Realtor.com: one Firecrawl page each (1 credit), reused for CMA_PORTAL_CACHE_HOURS.
+    try {
+      if (portalsEnabled()) {
+        const key = addressKey(listing.address);
+        const maxAge = config.cmaPortals.cacheHours * 3600_000;
+        const prior = payload.refreshPortals === true ? undefined : (await repo.listReports(report.listingId)).map(r => r.content.portals).find(p =>
+          p && p.addressKey === key && Date.now() - Date.parse(p.collectedAt) < maxAge && p.pages.some(pg => pg.ok),
+        );
+        const row = await findListingById(report.listingId);
+        const links: Partial<Record<PortalSite, string>> = {};
+        for (const site of PORTAL_SITES) {
+          const v = report.content.portalLinks?.[site] ?? (row?.links as Record<string, string | undefined> | undefined)?.[site];
+          if (v) links[site] = v;
+        }
+        const pinFact = report.content.research?.facts.pin?.value;
+        const portals = prior ?? await collectPortals({
+          reportId,
+          listingId: report.listingId,
+          address: listing.address.includes(",") ? listing.address : [report.subject.address, report.subject.city, [report.subject.state, report.subject.zip].filter(Boolean).join(" ")].filter(Boolean).join(", "),
+          links,
+          pin: pinFact ? String(pinFact) : undefined,
+          cookCounty: researchCounty(report.content.research).name === "Cook County",
+          subject: report.subject as unknown as Record<string, unknown>,
+          signal: controller.signal,
+          progress: async note => void (await repo.updateReport(reportId, { progressNote: note.slice(0, 200) }, ["collecting"])),
+        });
+        controller.signal.throwIfAborted();
+        // Keep the links the search found (only where the listing has none), so later CMAs skip the search.
+        const found = prior ? undefined : portals.discovered?.links;
+        if (row && found && Object.keys(found).length) {
+          const current = (row.links ?? {}) as Record<string, string | undefined>;
+          const add = Object.fromEntries(Object.entries(found).filter(([site, url]) => url && !current[site]));
+          if (Object.keys(add).length) {
+            await updateListing(row.id, { links: { ...row.links, ...add } }).catch(e => logger.warn("cma portals: links not saved", { error: String(e) }));
+            await log("info", `Found online: ${Object.keys(add).join(", ")} (saved on the listing)`, { query: portals.discovered?.query, links: add });
+          }
+        }
+        // Fill subject facts the agent left empty (never overwrite theirs), first portal that has them.
+        const ok = portals.pages.filter(pg => pg.ok);
+        const pick = <K extends "beds" | "baths" | "sqft" | "lotSqft" | "yearBuilt" | "lat" | "lng">(k: K) => ok.map(pg => pg.facts[k]).find(v => typeof v === "number");
+        const subject = { ...report.subject };
+        subject.beds ??= pick("beds") ?? null;
+        subject.baths ??= pick("baths") ?? null;
+        subject.sqft ??= pick("sqft") ?? null;
+        subject.lotSqft ??= pick("lotSqft") ?? null;
+        subject.yearBuilt ??= pick("yearBuilt") ?? null;
+        subject.lat ??= pick("lat") ?? null;
+        subject.lng ??= pick("lng") ?? null;
+        subject.mlsNumber ??= ok.map(pg => pg.facts.mlsNumber).find(Boolean) ?? null;
+        const updated = await repo.updateReport(reportId, { subject, content: { ...report.content, portals } }, ["collecting"]);
+        if (!updated) throw new CancelledError();
+        report = updated;
+        portalCandidates = portals.candidates ?? [];
+        await log("info", `Portal data ${prior ? "reused (fetched " + prior.collectedAt.slice(0, 16).replace("T", " ") + ")" : "collected"}: ${ok.map(pg => pg.site).join(", ") || "none"} · ${prior ? 0 : portals.creditsUsed} Firecrawl credit(s) · ${portalCandidates.length} portal comparable(s)`, { notes: portals.notes });
+      }
+    } catch (error) {
+      if (controller.signal.aborted || error instanceof CancelledError) throw new CancelledError();
+      await log("warn", "Portal data did not finish. Continuing the CMA.", { error: String(error) });
+    }
+
     await repo.updateReport(reportId, { progressNote: `Preparing CMA · ${provider.label}` }, ["collecting"]);
     await log("info", `Collection started (${provider.label}, attempt ${report.collectAttempts})`);
     const raw = await provider.collect({
@@ -119,6 +187,7 @@ export async function runCollect(payload: Record<string, unknown>): Promise<void
     if (rejected.length) await log("warn", `${rejected.length} record(s) rejected`, { sample: rejected.slice(0, 10) });
     await log("info", `${kept.length} comparables kept (${duplicates} duplicates merged, ${filteredOut} outside the search filters)`);
     const previousPublic = new Map((await repo.listComps(reportId)).filter(c => c.source === PUBLIC_RECORDS).map(c => [c.dedupeKey, c]));
+    const previousPortal = new Map((await repo.listComps(reportId)).filter(c => (PORTAL_SITES as readonly string[]).includes(c.source)).map(c => [c.dedupeKey, c]));
     await repo.deleteCollectedComps(reportId);
     const collectedAt = new Date();
     await repo.insertComps(kept.map(c => ({ reportId, source: provider.id, manual: false, isFixture: provider.isFixture, ...c, imageUrl: provider.redistributable ? c.imageUrl : null, selected: false, adjustments: [], collectedAt })));
@@ -132,11 +201,27 @@ export async function runCollect(payload: Record<string, unknown>): Promise<void
       reportId, ...c, source: PUBLIC_RECORDS, manual: false, isFixture: false, selected: previousPublic.get(c.dedupeKey)?.selected ?? false,
       adjustments: previousPublic.get(c.dedupeKey)?.adjustments ?? [], collectedAt,
     })));
+    // Comparables the portals list (sale dates confirmed): kept unless a source above already has the same home.
+    const taken = new Set([...kept.map(c => c.dedupeKey), ...publicComps.map(c => c.dedupeKey)]);
+    const portalRows = PORTAL_SITES.flatMap(site => {
+      const batch = normalizeBatch(portalCandidates.filter(c => c.site === site), report!.subject).comps
+        .filter(c => c.distanceMi === null || c.distanceMi <= Math.max(report!.params.radiusMi, 1))
+        .filter(c => !taken.has(c.dedupeKey));
+      batch.forEach(c => taken.add(c.dedupeKey));
+      return batch.map(c => ({
+        reportId, ...c, source: site, manual: false, isFixture: false, selected: previousPortal.get(c.dedupeKey)?.selected ?? false,
+        adjustments: previousPortal.get(c.dedupeKey)?.adjustments ?? [], collectedAt,
+      }));
+    });
+    if (portalRows.length) {
+      await repo.insertComps(portalRows);
+      await log("info", `${portalRows.length} portal comparable(s) added (Zillow / Redfin / Realtor.com)`);
+    }
     if (publicCandidates.length) await log("info", `${publicComps.length} public-record comparables added (of ${publicCandidates.length} found; the rest are outside the ${report.params.radiusMi} mi radius or ±35% of the home's size)`);
 
     report = await advance(report, ["normalizing"], "analyzing", "Scoring comparables and calculating");
     const all = await repo.listComps(reportId);
-    const keepManual = all.filter(c => (c.manual || c.source === PUBLIC_RECORDS) && c.selected).map(c => c.id);
+    const keepManual = all.filter(c => (c.manual || c.source === PUBLIC_RECORDS || (PORTAL_SITES as readonly string[]).includes(c.source)) && c.selected).map(c => c.id);
     const prelim = analyze(subjectForAnalysis(report.subject, report.content), all.map(toEngineComp), report.params, report.analysis?.settings);
     await repo.setSelection(reportId, [...new Set([...autoSelect(prelim, all.map(toEngineComp)), ...keepManual])]);
     report = await recalc(report);

@@ -21,7 +21,7 @@ import { recoverStale, runCollect, runRenderPdf } from "./modules/cma-builder/cm
 import { JOB_COLLECT, JOB_COLLECT_BROWSER, JOB_RENDER_PDF } from "./modules/cma-builder/cma-builder.service.js";
 import { closeBrowser } from "./modules/cma-builder/providers/browser/browser-pool.js";
 import { sleep } from "./modules/cma-builder/providers/provider.types.js";
-import { claimOne, failJob, finishJob, type JobHandler } from "./modules/jobs/job.service.js";
+import { claimOne, deferJob, failJob, finishJob, type JobHandler, NotForThisWorker } from "./modules/jobs/job.service.js";
 import { JOB_PLAN_BUILD, runBuild as runPlanBuild } from "./modules/listing-plans/listing-plan.service.js";
 import { runBuild as runSellerList } from "./modules/seller-lists/seller-list.build.js";
 import { JOB_BUILD as JOB_SELLER_LIST } from "./modules/seller-lists/seller-list.service.js";
@@ -84,6 +84,11 @@ async function slot(n: number) {
       logger.info("worker: job done", { kind: job.kind, id: job.id, ms: Date.now() - started });
     } catch (e) {
       const msg = e instanceof Error ? e.message : String(e);
+      if (e instanceof NotForThisWorker && job.attempts < 30) {
+        await deferJob(job.id, msg).catch(() => {});
+        logger.info("worker: job left for another worker", { kind: job.kind, id: job.id, reason: msg });
+        continue;
+      }
       await failJob(job.id, job.attempts, msg, MAX_ATTEMPTS).catch(() => {});
       logger.warn("worker: job failed", { kind: job.kind, id: job.id, attempt: job.attempts, error: msg });
     } finally {
