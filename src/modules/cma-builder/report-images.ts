@@ -2,10 +2,52 @@
 // by a browser with no network access, so every image is read from storage and embedded in the HTML.
 import { signedDownloadUrl } from "../../integrations/storage/storage.client.js";
 import { logger } from "../../utils/logger.js";
+import { findReportAgentProfile } from "../users/user.service.js";
 import type { CmaComparableRow, CmaReportRow } from "./cma-builder.model.js";
+import { dedupeKey } from "./engine/normalize.js";
 
 export const STORAGE_PREFIX = "storage:";
 const MAX_IMAGES = 24;
+
+export function canShareComparablePhotos(report: CmaReportRow) {
+  const { showPortalPhotos, showCompAddressesToSeller, shareComparablePhotos } = report.content;
+  return showPortalPhotos !== false && showCompAddressesToSeller !== false && shareComparablePhotos === true;
+}
+
+/** Match an already stored portal photo without replacing the comparable's sale data. */
+export function comparablePhotoKey(report: CmaReportRow, comp: CmaComparableRow): string | undefined {
+  if (comp.imageUrl?.startsWith(STORAGE_PREFIX)) return comp.imageUrl.slice(STORAGE_PREFIX.length);
+  const portals = report.content.portals;
+  if (!portals?.compPhotos) return undefined;
+  const price = comp.status === "sold" ? comp.soldPrice : comp.listPrice;
+  for (const page of portals.pages) {
+    for (const listing of page.comps) {
+      if (!listing.photoUrl || listing.status !== comp.status) continue;
+      const photo = portals.compPhotos[listing.photoUrl];
+      if (!photo) continue;
+      if (listing.soldDate && comp.soldDate && listing.soldDate !== comp.soldDate) continue;
+      if (comp.sourceUrl && listing.url === comp.sourceUrl) return photo;
+      if (!comp.zip || !listing.zip || dedupeKey(listing.address, listing.zip) !== comp.dedupeKey || price == null || listing.price !== price) continue;
+      return photo;
+    }
+  }
+  return undefined;
+}
+
+export type ReportAgent = {
+  title: string | null;
+  bio: string | null;
+  licenseNo: string | null;
+  phone: string | null;
+  portrait: string | null;
+};
+
+export async function loadReportAgent(email: string): Promise<ReportAgent | null> {
+  const agent = await findReportAgentProfile(email);
+  if (!agent) return null;
+  const { title, bio, licenseNo, phone, photoKey } = agent;
+  return { title, bio, licenseNo, phone, portrait: photoKey ? await dataUri(photoKey, 3000) : null };
+}
 
 async function dataUri(key: string, timeoutMs: number): Promise<string | null> {
   try {
@@ -25,10 +67,10 @@ export async function loadReportImages(report: CmaReportRow, comps: CmaComparabl
   // Every subject photo (the report shows them all), plus up to MAX_IMAGES comparable photos.
   const keys = [
     ...(report.content.portals?.photos ?? []).map(p => p.key),
-    ...[
-      ...Object.values(report.content.portals?.compPhotos ?? {}),
-      ...comps.filter(c => c.selected && c.imageUrl?.startsWith(STORAGE_PREFIX)).map(c => c.imageUrl!.slice(STORAGE_PREFIX.length)),
-    ].slice(0, MAX_IMAGES),
+    ...comps.filter(c => c.selected).flatMap(c => {
+      const key = comparablePhotoKey(report, c);
+      return key ? [key] : [];
+    }).slice(0, MAX_IMAGES),
   ];
   const out: Record<string, string> = {};
   const loaded = await Promise.all([...new Set(keys)].map(async k => [k, await dataUri(k, timeoutMs)] as const));

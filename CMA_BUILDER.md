@@ -99,13 +99,15 @@ Chromium: `npx playwright-core install chromium` (one-time download) or point
 
 ### PDF and PowerPoint export (Node only, runs on Vercel)
 
-`report-export.ts` builds one PDF: the filled seller template pages (`report-template.ts`, a Node port of
-`cma-export/reference.py`) followed by the full analysis (`report-html.ts` printed by Chromium). The
-PowerPoint has one picture per PDF page, rasterized by pdf.js inside the same Chromium.
+The preview and PDF use `report-html.ts`, a US Letter seller layout based on the project's
+`docs/sample_report.pdf`. It embeds Mada, Playfair Display and the report's brand art.
+PowerPoint has one picture per PDF page, rasterized by pdf.js in Chromium.
 
-- **Where it runs:** with `CMA_EXPORT_MODE=inline` (default) the API renders in the download request
-  (about 2–3 s warm, ~10 s on a cold Vercel function) and uploads both files to storage. A failed render
-  is retried by the `cmaBuilder.renderPdf` job. `CMA_EXPORT_MODE=worker` leaves it to the worker instead.
+- **Where it runs:** with `CMA_EXPORT_MODE=inline` (default), the API generates and stores the requested
+  format. `CMA_EXPORT_MODE=worker` queues the requested format for the worker. Publishing queues the PDF
+  when storage is configured. PowerPoint generation reuses a stored PDF when available. Installations
+  without object storage generate and return the requested file directly.
+- **Cover map:** set `CMA_MAP_TILE_URL` (an HTTPS raster tile template with `{z}`, `{x}`, and `{y}`) and `CMA_MAP_TILE_ATTRIBUTION` on the API and export worker to use Viktor's tile-stitching layout. Use an OpenStreetMap-derived tile service licensed for report exports. With `CMA_MAPBOX_ACCESS_TOKEN`, Mapbox Static Images is also available as a fallback. If neither service is available, the cover uses a schematic or a subject photo.
 - **Chromium:** on Vercel / AWS Lambda, `@sparticuz/chromium` (version pinned to playwright-core's
   Chromium, 143). Elsewhere `CMA_BROWSER_EXECUTABLE` or Playwright's own download.
 - **Template assets** (`cma-export/template/`): `blank.pdf` (the 43-page `sources/new.pdf` with every field's

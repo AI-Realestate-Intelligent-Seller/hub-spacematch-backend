@@ -96,6 +96,14 @@ export async function findActiveUserByEmail(email: string): Promise<Pick<UserRow
   return u && u.status === "active" ? { id: u.id, email: u.email, name: u.name, phone: u.phone, role: u.role } : undefined;
 }
 
+/** Report-facing fields from the active listing agent's roster profile. */
+export async function findReportAgentProfile(email: string) {
+  const user = await repo.findUserByEmail(email);
+  if (!user || user.status !== "active") return null;
+  const { title, bio, licenseNo, phone, photoKey } = user;
+  return { title, bio, licenseNo, phone, photoKey };
+}
+
 /** Emails of active users with any of these roles. */
 export async function listEmailsByRoles(roles: repo.Role[]): Promise<string[]> {
   return (await repo.listUsers({ status: "active" })).filter(u => roles.includes(u.role)).map(u => u.email);

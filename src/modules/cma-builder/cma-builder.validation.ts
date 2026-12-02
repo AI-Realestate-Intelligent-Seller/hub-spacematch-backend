@@ -88,6 +88,7 @@ export const patchReportBody = z
         sections: z.object({ overview: z.boolean(), comparables: z.boolean(), market: z.boolean(), adjustments: z.boolean(), recommendations: z.boolean() }).strict().optional(),
         showCompAddressesToSeller: z.boolean().optional(),
         showPortalPhotos: z.boolean().optional(),
+        shareComparablePhotos: z.boolean().optional(),
       })
       .strict()
       .refine(c => !(c.recommendedLow && c.recommendedHigh && c.recommendedLow > c.recommendedHigh), { message: "The recommended low is above the high.", path: ["recommendedHigh"] })

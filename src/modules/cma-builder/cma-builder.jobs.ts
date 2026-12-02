@@ -3,7 +3,7 @@
 // browser) runs it. Every status change is conditional, so a cancel always wins over a running job.
 import { hostname } from "node:os";
 import { config } from "../../config/index.js";
-import { putObject, reportObjectExists } from "../../integrations/storage/storage.client.js";
+import { putObject, readReportObject, reportObjectExists } from "../../integrations/storage/storage.client.js";
 import { logger } from "../../utils/logger.js";
 import { listingInfoById } from "../listings/listing.service.js";
 import type { CmaReportRow } from "./cma-builder.model.js";
@@ -23,7 +23,8 @@ import { PUBLIC_RECORDS, researchCounty, subjectForAnalysis } from "../property-
 import { collectPortals, portalsEnabled } from "../property-intelligence/portals/portal.collect.js";
 import { PORTAL_SITES, type PortalSite } from "../property-intelligence/portals/portal.types.js";
 import { findListingById, updateListing } from "../listings/listing.repository.js";
-import { renderReportFiles, reportExportKey } from "./report-export.js";
+import { renderReportPdf, renderReportPowerPoint, reportExportKey, type ReportFormat } from "./report-export.js";
+import { loadReportAgent } from "./report-images.js";
 
 const STALE_MINUTES = 20;
 const MAX_COLLECT_ATTEMPTS = 3;
@@ -162,7 +163,7 @@ export async function runCollect(payload: Record<string, unknown>): Promise<void
         subject.lat ??= pick("lat") ?? null;
         subject.lng ??= pick("lng") ?? null;
         subject.mlsNumber ??= ok.map(pg => pg.facts.mlsNumber).find(Boolean) ?? null;
-        const updated = await repo.updateReport(reportId, { subject, content: { ...report.content, portals } }, ["collecting"]);
+        const updated = await repo.updateReport(reportId, { subject, content: { ...report.content, portals, shareComparablePhotos: report.content.portals?.collectedAt === portals.collectedAt ? report.content.shareComparablePhotos : undefined } }, ["collecting"]);
         if (!updated) throw new CancelledError();
         report = updated;
         portalCandidates = portals.candidates ?? [];
@@ -280,24 +281,56 @@ async function notifyDone(r: CmaReportRow, listing: { address: string }) {
   }).catch(e => logger.warn("cma ready mail failed", { error: String(e) }));
 }
 
-/** Generates the matching PDF and PowerPoint in the worker. */
+async function buildPdf(report: CmaReportRow) {
+  const listing = await listingInfoById(report.listingId);
+  if (!listing) throw new Error("CMA listing is unavailable.");
+  const [comps, agent] = await Promise.all([repo.listComps(report.id), loadReportAgent(listing.agentEmail)]);
+  return renderReportPdf(consistent(report, comps), comps, listing, agent);
+}
+
+const pdfRenders = new Map<string, Promise<Buffer>>();
+
+function renderPdfOnce(report: CmaReportRow, key: string, store: boolean) {
+  const current = pdfRenders.get(key);
+  if (current) return current;
+  const render = (async () => {
+    if (store) {
+      const existing = await readReportObject(`${key}.pdf`);
+      if (existing) return existing;
+    }
+    const file = await buildPdf(report);
+    if (store) {
+      await putObject(`${key}.pdf`, file, "application/pdf", AbortSignal.timeout(20_000));
+      if (report.publishedAt) {
+        await repo.updateReport(report.id, { pdfKey: `${key}.pdf`, pdfRenderedAt: new Date() }, ["published", "superseded"]);
+        await audit(report, null, `PDF rendered for version ${report.version}`);
+      }
+    }
+    return file;
+  })().finally(() => pdfRenders.delete(key));
+  pdfRenders.set(key, render);
+  return render;
+}
+
+/** Direct export for installations without an object-storage bucket. */
+export async function renderReportDownload(report: CmaReportRow, format: ReportFormat) {
+  const pdf = await renderPdfOnce(report, reportExportKey(report), false);
+  return format === "pdf" ? pdf : renderReportPowerPoint(pdf);
+}
+
+/** Export a requested file, or both for a job queued before format-specific exports. */
 export async function runRenderPdf(payload: Record<string, unknown>): Promise<void> {
   const report = await repo.findReport(String(payload.reportId ?? ""));
   if (!report || !["ready_for_review", "draft", "published", "superseded"].includes(report.status)) return;
-  const published = report.status === "published" || report.status === "superseded";
   const key = reportExportKey(report);
-  if (payload.exportKey && payload.exportKey !== key) return;
-  if (report.pdfKey === `${key}.pdf`) return;
-  if (!published && (await reportObjectExists(`${key}.pdf`))) return;
-  const listing = await listingInfoById(report.listingId);
-  if (!listing) return;
-  const comps = await repo.listComps(report.id);
-  const files = await renderReportFiles(consistent(report, comps), comps, listing);
-  await putObject(`${key}.pptx`, files.pptx, "application/vnd.openxmlformats-officedocument.presentationml.presentation");
-  await putObject(`${key}.pdf`, files.pdf, "application/pdf");
-  if (published) {
-    await repo.updateReport(report.id, { pdfKey: `${key}.pdf`, pdfRenderedAt: new Date() }, ["published", "superseded"]);
-    await audit(report, null, `PDF and PowerPoint rendered for version ${report.version}`);
+  const format = payload.format === "pdf" || payload.format === "pptx" ? payload.format : null;
+  if (payload.exportKey && payload.exportKey !== (format ? `${key}.${format}` : key)) return;
+  if (!config.storage.isConfigured) return;
+  if (format && await reportObjectExists(`${key}.${format}`)) return;
+  const pdf = await renderPdfOnce(report, key, true);
+  if (format !== "pdf" && !(await reportObjectExists(`${key}.pptx`))) {
+    const file = await renderReportPowerPoint(pdf);
+    await putObject(`${key}.pptx`, file, "application/vnd.openxmlformats-officedocument.presentationml.presentation", AbortSignal.timeout(20_000));
   }
 }
 

@@ -13,7 +13,7 @@ import { enqueue, enqueueUnique, latestExportJob } from "../jobs/job.service.js"
 import { listingIdForToken, listingInfoById, manageableListing, marketingActivity } from "../listings/listing.service.js";
 import { addressKey } from "../property-intelligence/research.js";
 import * as listingRepo from "../listings/listing.repository.js";
-import { loadReportImages } from "./report-images.js";
+import { canShareComparablePhotos, comparablePhotoKey, loadReportAgent, loadReportImages } from "./report-images.js";
 import { portalsEnabled } from "../property-intelligence/portals/portal.collect.js";
 import { PUBLIC_RECORDS, subjectForAnalysis } from "../property-intelligence/review.js";
 import type { CmaComparableRow, CmaReportRow } from "./cma-builder.model.js";
@@ -250,7 +250,7 @@ async function createVersion(a: {
       provider: a.provider,
       params: a.params,
       subject: { ...a.subject, askingPrice: a.listing.priceCents == null ? (a.subject.askingPrice ?? null) : Math.round(a.listing.priceCents / 100) },
-      content: a.copyPublished ? a.basedOn?.content : { ...a.basedOn?.content, research: undefined, researchApprovals: undefined, portals: undefined, ...a.content },
+      content: a.copyPublished ? a.basedOn?.content : { ...a.basedOn?.content, research: undefined, researchApprovals: undefined, portals: undefined, shareComparablePhotos: undefined, ...a.content },
       override: a.copyPublished ? a.basedOn?.override : undefined,
       dataCollectedAt: a.copyPublished ? a.basedOn?.dataCollectedAt : undefined,
       analysis: null,
@@ -321,7 +321,7 @@ export async function get(actor: AuthUser, reportId: string) {
     editable: EDITABLE.includes(report.status as ReportStatus),
     providerLabel: provider?.label ?? report.provider,
     providerNeedsBrowser: provider?.needsBrowser ?? false,
-    comparables: comps.map(c => compView(c, report.analysis)),
+    comparables: comps.map(c => ({ ...compView(c, report.analysis), hasReportPhoto: Boolean(comparablePhotoKey(report, c)) })),
     // Collection steps and errors for the agent (never shown to sellers).
     activity: logs.map(l => ({ id: l.id, kind: l.kind, level: l.level, stage: l.stage, message: l.message, actorEmail: l.actorEmail, createdAt: l.createdAt })),
     canPublish: EDITABLE.includes(report.status as ReportStatus) && (report.analysis?.status === "ok" || !!report.override),
@@ -525,7 +525,7 @@ export async function publish(actor: AuthUser, reportId: string) {
   }
   await repo.supersedePublished(report.listingId, report.id);
   await snapshot(published, comps);
-  await queueReportExport(published);
+  if (config.storage.isConfigured) await queueReportExport(published, "pdf");
   await audit(published, actor, `Published version ${published.version} to the seller (${finalValue(published) ? `$${finalValue(published)!.toLocaleString("en-US")}` : "no value"})`, { listing: listing.address });
   return { ...reportSummary(published), alreadyPublished: false };
 }
@@ -684,8 +684,11 @@ export async function previewHtml(actor: AuthUser, reportId: string, audience: "
   const { report, listing } = await reportFor(actor, reportId);
   const comps = await repo.listComps(report.id);
   const showPhotos = audience === "agent" || report.content.showPortalPhotos !== false;
-  const images = showPhotos ? await loadReportImages(report, comps, embedded ? 3000 : undefined) : {};
-  return renderReportHtml({ report: consistent(report, comps), comps, listing, audience, preview: report.status !== "published" && report.status !== "superseded", images });
+  const [images, agent] = await Promise.all([
+    showPhotos ? loadReportImages(report, audience === "agent" || canShareComparablePhotos(report) ? comps : [], embedded ? 3000 : undefined) : {},
+    loadReportAgent(listing.agentEmail),
+  ]);
+  return renderReportHtml({ report: consistent(report, comps), comps, listing, audience, preview: report.status !== "published" && report.status !== "superseded", images, agent });
 }
 
 export async function pdf(actor: AuthUser, reportId: string, format: ReportFormat = "pdf", download = false) {
@@ -693,50 +696,74 @@ export async function pdf(actor: AuthUser, reportId: string, format: ReportForma
   return exportLink(report, format, download);
 }
 
-async function queueReportExport(report: CmaReportRow) {
-  const queued = await enqueueUnique(JOB_RENDER_PDF, { reportId: report.id, exportKey: reportExportKey(report) }, "exportKey");
+async function queueReportExport(report: CmaReportRow, format: ReportFormat) {
+  const exportKey = `${reportExportKey(report)}.${format}`;
+  const queued = await enqueueUnique(JOB_RENDER_PDF, { reportId: report.id, exportKey, format }, "exportKey");
   if (queued) await wakeWorker("renderPdf");
   return queued;
 }
 
+const inlineExports = new Map<string, Promise<void>>();
+
 async function exportLink(report: CmaReportRow, format: ReportFormat, download: boolean) {
   const published = report.status === "published" || report.status === "superseded";
   if (!published && !EDITABLE.includes(report.status as ReportStatus)) throw conflict("This CMA is not ready to export.");
-  const key = reportExportKey(report);
-  const pdfKey = `${key}.pdf`;
-  const fileKey = `${key}.${format}`;
-  if (published ? report.pdfKey === pdfKey : await reportObjectExists(pdfKey)) {
-    return { status: "ready" as const, url: await signedDownloadUrl(fileKey, 600, download ? `CMA-v${report.version}.${format}` : undefined), version: report.version };
+  const label = format === "pdf" ? "PDF" : "PowerPoint";
+  if (!config.storage.isConfigured) {
+    try {
+      const { renderReportDownload } = await import("./cma-builder.jobs.js");
+      return { status: "file" as const, file: await renderReportDownload(report, format), version: report.version };
+    } catch (e) {
+      logger.error("CMA direct export failed", { reportId: report.id, format, error: String(e) });
+      throw serviceUnavailable(`Could not generate the ${label}. Please try again shortly.`);
+    }
   }
-  const job = await latestExportJob(JOB_RENDER_PDF, key);
+
+  const fileKey = `${reportExportKey(report)}.${format}`;
+  const ready = async () => ({
+    status: "ready" as const,
+    url: await signedDownloadUrl(fileKey, 600, download ? `CMA-v${report.version}.${format}` : undefined),
+    version: report.version,
+  });
+  const pending = { status: "rendering" as const, url: null, version: report.version };
+  if (await reportObjectExists(fileKey)) return ready();
+
+  if (config.cmaBuilder.exportInline) {
+    if (inlineExports.has(fileKey)) return pending;
+    const render = (async () => {
+      const { runRenderPdf } = await import("./cma-builder.jobs.js");
+      await runRenderPdf({ reportId: report.id, exportKey: fileKey, format });
+    })();
+    inlineExports.set(fileKey, render);
+    try {
+      await render;
+    } catch (e) {
+      logger.error("CMA export failed", { reportId: report.id, format, error: String(e) });
+      await queueReportExport(report, format);
+      throw serviceUnavailable(`Could not generate the ${label}. Try again shortly.`);
+    } finally {
+      inlineExports.delete(fileKey);
+    }
+    if (await reportObjectExists(fileKey)) return ready();
+    throw conflict("This CMA changed while the file was being prepared. Download the current version again.");
+  }
+
+  const job = await latestExportJob(JOB_RENDER_PDF, fileKey);
   const now = Date.now();
   if (job?.status === "queued" && job.lastError && job.runAt.getTime() > now) {
-    throw serviceUnavailable("Report generation failed. The worker will retry automatically.");
+    throw serviceUnavailable(`${label} generation failed. The worker will retry automatically.`);
   }
   if (job?.status === "failed" && now - job.updatedAt.getTime() < 60_000) {
-    throw serviceUnavailable("Report generation failed. Try downloading again in a minute.");
-  }
-  if (config.cmaBuilder.exportInline) {
-    // Render now, in this request (~2–10 s with a cold browser). The queued job is the safety net:
-    // if this fails, the job runner retries, and it skips work an earlier render already did.
-    await queueReportExport(report);
-    try {
-      const { runRenderPdf } = await import("./cma-builder.jobs.js");
-      await runRenderPdf({ reportId: report.id, exportKey: key });
-    } catch (e) {
-      logger.error("CMA export failed", { reportId: report.id, error: String(e) });
-      throw serviceUnavailable("Report generation failed. It will be retried automatically; try again in a minute.");
-    }
-    return { status: "ready" as const, url: await signedDownloadUrl(fileKey, 600, download ? `CMA-v${report.version}.${format}` : undefined), version: report.version };
+    throw serviceUnavailable(`${label} generation failed. Try downloading again in a minute.`);
   }
   if (job?.status === "queued" || job?.status === "running") {
     if (now - job.updatedAt.getTime() >= 3 * 60_000) {
       throw serviceUnavailable("The report worker is taking too long. Try again shortly.");
     }
   } else {
-    await queueReportExport(report);
+    await queueReportExport(report, format);
   }
-  return { status: "rendering" as const, url: null, version: report.version };
+  return pending;
 }
 
 /** Marketing numbers next to the CMA (showings, feedback, views). Never used in the valuation. */
@@ -787,7 +814,11 @@ async function publishedForToken(token: string) {
 export async function sellerReportHtml(token: string): Promise<string> {
   const { pub, listing } = await publishedForToken(token);
   const comps = await repo.listComps(pub.id);
-  return renderReportHtml({ report: consistent(pub, comps), comps, listing, audience: "seller", images: await loadReportImages(pub, comps) });
+  const [images, agent] = await Promise.all([
+    pub.content.showPortalPhotos !== false ? loadReportImages(pub, canShareComparablePhotos(pub) ? comps : []) : {},
+    loadReportAgent(listing.agentEmail),
+  ]);
+  return renderReportHtml({ report: consistent(pub, comps), comps, listing, audience: "seller", images, agent });
 }
 
 export async function sellerPdf(token: string, format: ReportFormat = "pdf", download = false) {

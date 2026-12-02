@@ -3,7 +3,7 @@
 // page → PDF → refresh/cancel → history → isolation.
 //
 // From backend/, start a test API and worker with mail off and fixtures on (NOT the live dev API):
-//   NODE_ENV=test MAIL_MODE=off CMA_DEV_FIXTURES=true PORT=4100 npx tsx src/server.ts
+//   NODE_ENV=test MAIL_MODE=off CMA_DEV_FIXTURES=true CMA_EXPORT_MODE=worker PORT=4100 npx tsx src/server.ts
 //   NODE_ENV=test MAIL_MODE=off CMA_DEV_FIXTURES=true CMA_BROWSER_EXECUTABLE=… npx tsx src/worker.ts
 //   node tests/cma.e2e.mjs http://localhost:4100
 // Creates throwaway zz-e2e-cma-* accounts and a listing, and deletes everything it creates.
@@ -162,7 +162,7 @@ try {
   r = await call("GET", `/api/v1/cma-reports/${reportId}/pdf?format=pptx`, null, other);
   check("another agent cannot download a draft export", r.status === 404);
   r = await call("GET", `/api/v1/cma-reports/${reportId}/preview?audience=seller`, null, agent, true);
-  check("seller preview uses printable chapters and hides agent-only match scores", r.status === 200 && r.json.includes("break-before: page") && !r.json.includes(">Match</th>"));
+  check("seller preview uses printable chapters and hides agent-only match scores", r.status === 200 && r.json.includes("Working subject facts.") && !r.json.includes(">Match</th>"));
   const embedded = await call("GET", `/api/v1/cma-reports/${reportId}/preview?audience=seller&format=json`, null, agent);
   check("embedded preview returns seller HTML without caching", embedded.status === 200 && embedded.json.html?.includes("&lt;b&gt;nearby") && !embedded.json.html.includes(">Match</th>") && embedded.headers.get("cache-control") === "no-store");
   r = await call("GET", `/api/v1/cma-reports/${reportId}/preview?audience=seller&format=json`, null, other);
@@ -186,7 +186,7 @@ try {
   check("seller report has no logs, override, adjustments or internal fields", !JSON.stringify(seller).match(/activity|override|"adjustments":\[|adjustedValue|byEmail|similarity|errorMessage|requestedByEmail|statusNote|stages/));
   check("seller sees value history", seller.history.length === 1);
   r = await call("GET", `/api/v1/portal/${token}/cma/report`, null, null, true);
-  check("seller full report HTML", r.status === 200 && r.json.includes("Comparative market analysis".toUpperCase()) && !r.json.includes("Agent override"));
+  check("seller full report HTML", r.status === 200 && r.json.includes("Comparative market analysis") && !r.json.includes("Agent override"));
   r = await call("GET", `/api/v1/portal/short-token/cma`);
   check("bad seller token refused", r.status === 400 || r.status === 404);
 
@@ -196,9 +196,12 @@ try {
   check("PDF rendered and stored for the published version", bytes.subarray(0, 4).toString() === "%PDF" && bytes.length > 5000, `${bytes.length} bytes`);
   r = await call("GET", `/api/v1/portal/${token}/cma/pdf`);
   check("seller can download the same PDF", r.json.status === "ready" && new URL(r.json.url).pathname === new URL(pdf.url).pathname);
-  r = await call("GET", `/api/v1/portal/${token}/cma/pdf?format=pptx&download=1`);
-  const slides = Buffer.from(await (await fetch(r.json.url)).arrayBuffer());
-  check("seller can download the matching PowerPoint", r.status === 200 && slides.subarray(0, 2).toString() === "PK" && slides.includes(Buffer.from("ppt/slides/slide1.xml")));
+  const pptx = await waitFor(async () => {
+    const p = await call("GET", `/api/v1/portal/${token}/cma/pdf?format=pptx&download=1`);
+    return p.json.status === "ready" ? p.json : null;
+  }, "PowerPoint");
+  const slides = Buffer.from(await (await fetch(pptx.url)).arrayBuffer());
+  check("seller can download the matching PowerPoint", slides.subarray(0, 2).toString() === "PK" && slides.includes(Buffer.from("ppt/slides/slide1.xml")));
 
   r = await call("GET", `/api/v1/listings/${listingId}/cma/facts`, null, agent);
   check("AI plan facts: published numbers + fair-housing rules", r.json.available && r.json.estimatedValue === seller.report.estimatedValue && r.json.rules.some(x => /Fair housing/.test(x)));
@@ -292,10 +295,10 @@ try {
     if (reports.length) {
       const exports = await sql`delete from jobs where payload->>'reportId' in ${sql(reports)} returning payload->>'exportKey' as key`;
       for (const item of exports) {
-        if (item.key) {
-          keys.add(`${item.key}.pdf`);
-          keys.add(`${item.key}.pptx`);
-        }
+        if (!item.key) continue;
+        const base = item.key.replace(/\.(pdf|pptx)$/, "");
+        keys.add(`${base}.pdf`);
+        keys.add(`${base}.pptx`);
       }
     }
     if (keys.size && process.env.STORAGE_S3_ENDPOINT) {

@@ -41,6 +41,9 @@ export const config = {
     browserConcurrency: env.CMA_BROWSER_CONCURRENCY,
     browserTimeoutMs: env.CMA_BROWSER_TIMEOUT_MS,
     browserExecutable: env.CMA_BROWSER_EXECUTABLE,
+    mapboxAccessToken: env.CMA_MAPBOX_ACCESS_TOKEN,
+    mapTileUrl: env.CMA_MAP_TILE_URL,
+    mapTileAttribution: env.CMA_MAP_TILE_ATTRIBUTION,
     exportInline: env.CMA_EXPORT_MODE === "inline",
     // Fixtures are never offered in production, whatever the variable says.
     devFixtures: env.CMA_DEV_FIXTURES && env.NODE_ENV === "test",

@@ -213,6 +213,8 @@ export type ReportContent = {
   portals?: PortalsResult & { candidates?: (RawComparable & { site: PortalSite })[] };
   /** Show the portal photos (subject and comparables) on the seller's report. Default: on. */
   showPortalPhotos?: boolean;
+  /** Agent confirms they may share available comparable photos in the seller report. */
+  shareComparablePhotos?: boolean;
 };
 
 export type ValueOverride = { value: number; reason: string; byEmail: string; byName: string; at: string };

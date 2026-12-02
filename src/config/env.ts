@@ -167,6 +167,9 @@ const EnvSchema = z.object({
   // "true" = offer the clearly labelled local fixture source (never in production).
   // PDF/PowerPoint exports: "inline" renders in the API request (Vercel, serverless Chromium);
   // "worker" leaves them to the separate worker process (npm run worker).
+  CMA_MAPBOX_ACCESS_TOKEN: optionalString,
+  CMA_MAP_TILE_URL: optionalString,
+  CMA_MAP_TILE_ATTRIBUTION: optionalString,
   CMA_EXPORT_MODE: z.enum(["inline", "worker"]).default("inline"),
   CMA_DEV_FIXTURES: z.enum(["true", "false", ""]).optional().transform(v => v === "true"),
   RENTCAST_API_KEY: optionalString,

@@ -4,6 +4,7 @@ import type { AuthUser } from "../../types/auth.js";
 import { unauthorized } from "../../utils/http-error.js";
 import { approvedFacts } from "./cma-builder.public.js";
 import * as service from "./cma-builder.service.js";
+import type { ReportFormat } from "./report-export.js";
 import * as v from "./cma-builder.validation.js";
 
 function actor(req: Request): AuthUser {
@@ -15,7 +16,7 @@ const reportId = (req: Request) => v.reportParams.parse(req.params).id;
 
 /** Report HTML is shown in a sandboxed iframe: no scripts, no outside requests. */
 function sendReportHtml(res: Response, html: string) {
-  res.setHeader("Content-Security-Policy", "default-src 'none'; style-src 'unsafe-inline'; img-src data:; frame-ancestors 'self'");
+  res.setHeader("Content-Security-Policy", "default-src 'none'; style-src 'unsafe-inline'; img-src data:; font-src data:; frame-ancestors 'self'");
   res.setHeader("X-Frame-Options", "SAMEORIGIN");
   res.type("html").send(html);
 }
@@ -108,8 +109,19 @@ export async function preview(req: Request, res: Response) {
   sendReportHtml(res, html);
 }
 export async function pdf(req: Request, res: Response) {
+  const format = req.query.format === "pptx" ? "pptx" : "pdf";
+  const download = req.query.download === "1";
+  sendReportFile(res, await service.pdf(actor(req), reportId(req), format, download), format, download);
+}
+
+function sendReportFile(res: Response, result: Awaited<ReturnType<typeof service.pdf>>, format: ReportFormat, download: boolean) {
   res.setHeader("Cache-Control", "no-store");
-  res.json(await service.pdf(actor(req), reportId(req), req.query.format === "pptx" ? "pptx" : "pdf", req.query.download === "1"));
+  if (result.status !== "file") {
+    res.json(result);
+    return;
+  }
+  res.setHeader("Content-Disposition", `${download ? "attachment" : "inline"}; filename="CMA-v${result.version}.${format}"`);
+  res.type(format === "pdf" ? "application/pdf" : "application/vnd.openxmlformats-officedocument.presentationml.presentation").send(result.file);
 }
 
 // ---------- /portal/:token/cma (seller, public) ----------
@@ -122,6 +134,7 @@ export async function sellerReport(req: Request, res: Response) {
   sendReportHtml(res, await service.sellerReportHtml(token(req)));
 }
 export async function sellerPdf(req: Request, res: Response) {
-  res.setHeader("Cache-Control", "no-store");
-  res.json(await service.sellerPdf(token(req), req.query.format === "pptx" ? "pptx" : "pdf", req.query.download === "1"));
+  const format = req.query.format === "pptx" ? "pptx" : "pdf";
+  const download = req.query.download === "1";
+  sendReportFile(res, await service.sellerPdf(token(req), format, download), format, download);
 }

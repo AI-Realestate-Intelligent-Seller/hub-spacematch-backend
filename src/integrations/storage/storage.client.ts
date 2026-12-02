@@ -34,6 +34,17 @@ export async function putObject(key: string, body: Buffer, contentType: string, 
   await getStorage().send(new PutObjectCommand({ Bucket: config.storage.bucket, Key: key, Body: body, ContentType: contentType }), { abortSignal: signal });
 }
 
+export async function readReportObject(key: string): Promise<Buffer | null> {
+  try {
+    const result = await getStorage().send(new GetObjectCommand({ Bucket: config.storage.bucket, Key: key }), { abortSignal: AbortSignal.timeout(15_000) });
+    if (!result.Body) throw new Error("Report file has no body.");
+    return Buffer.from(await result.Body.transformToByteArray());
+  } catch (error) {
+    if ((error as { $metadata?: { httpStatusCode?: number } }).$metadata?.httpStatusCode === 404) return null;
+    throw error;
+  }
+}
+
 /** A temporary link to view a private file (default 1 hour). */
 export async function signedDownloadUrl(key: string, expiresInSeconds = 3600, filename?: string): Promise<string> {
   return getSignedUrl(getStorage(), new GetObjectCommand({ Bucket: config.storage.bucket, Key: key, ResponseContentDisposition: filename ? `attachment; filename="${filename}"` : undefined }), { expiresIn: expiresInSeconds });
