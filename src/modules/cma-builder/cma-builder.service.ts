@@ -633,6 +633,9 @@ export async function publish(actor: AuthUser, reportId: string) {
   const { report, listing } = await reportFor(actor, reportId);
   if (report.status === "published") return { ...reportSummary(await withoutFixtureAnalysis(report)), alreadyPublished: true }; // idempotent
   requireEditable(report);
+  // The seller reads these first; the report would otherwise say "Agent summary unavailable".
+  if (!report.content.executiveSummary?.trim()) throw conflict("Write the executive summary (the note the seller reads first) before publishing.");
+  if (!report.content.pricingRecommendation?.trim()) throw conflict("Write the pricing recommendation before publishing.");
   if (report.content.research && report.content.research.addressKey !== addressKey(listing.address)) throw conflict("The listing address changed. Start a new CMA before publishing.");
   const fresh = await recalc(report);
   if (fresh.analysis?.status !== "ok" && !fresh.override) throw conflict(fresh.analysis?.insufficientReason ?? "There isn't enough comparable data for a value. Add comparables or record an override with a reason.");

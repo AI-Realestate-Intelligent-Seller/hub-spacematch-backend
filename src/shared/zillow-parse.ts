@@ -62,7 +62,8 @@ export function parseZillowFacts(md: string): ZillowFacts {
   facts.pricePerSqft = num(first(get("price per square foot")));
   facts.annualTax = num(first(get("annual tax amount")));
   facts.taxAssessed = num(first(get("tax assessed value")));
-  facts.mlsNumber = text.match(/MLS\s*#\s*:?\s*([A-Z0-9-]{4,})/i)?.[1];
+  // "MLS #123", "MLS GRID #123"; never the lender's "NMLS #10287" in the page footer.
+  facts.mlsNumber = text.match(/(?<![A-Z])MLS(?:\s+GRID)?\s*#\s*:?\s*((?:[A-Z]{1,3})?\d[\d-]{3,})/i)?.[1];
   facts.zestimate = num(text.match(/(?<!Rent\s)Zestimate®?\s*\$([\d,]{4,})/)?.[1]);
   facts.rentZestimate = num(text.match(/Rent Zestimate®?\s*\$([\d,]{3,})/)?.[1]);
   // Price history table rows: | 11/25/2026 | Price change | $355,000-3.8%$209/sqft |

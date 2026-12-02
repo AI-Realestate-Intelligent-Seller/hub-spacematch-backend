@@ -334,4 +334,15 @@ export function parseRealtor(markdown: string, html: string, url: string): Porta
   return p;
 }
 
-export const PARSERS = { zillow: parseZillow, redfin: parseRedfin, realtor: parseRealtor } as const;
+/** The home isn't for sale now (Zillow "OTHER", Redfin "Off market", sold/closed on any site). */
+export const isOffMarket = (status?: string) => !!status && /^(other|off[\s_-]*market|sold|recently[\s_-]*sold|closed)$/i.test(status.trim());
+
+/** Off-market pages put the site's estimate (Zestimate, Redfin Estimate) or an old asking price where the price
+ *  goes, so it is not kept as a list price; the listing history still carries every past asking price. */
+const withoutStalePrice = (parse: typeof parseZillow): typeof parseZillow => (markdown, html, url) => {
+  const p = parse(markdown, html, url);
+  if (isOffMarket(p.facts.status)) delete p.facts.listPrice;
+  return p;
+};
+
+export const PARSERS = { zillow: withoutStalePrice(parseZillow), redfin: withoutStalePrice(parseRedfin), realtor: withoutStalePrice(parseRealtor) } as const;

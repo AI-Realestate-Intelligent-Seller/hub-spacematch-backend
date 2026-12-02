@@ -4,6 +4,7 @@ import { test } from "node:test";
 import { comparableListing, detailsFromPage } from "../../src/modules/cma-builder/comparable-details.js";
 import { factRows } from "../../src/modules/property-intelligence/portals/portal.collect.js";
 import { isoDate, money, PARSERS, splitAddr } from "../../src/modules/property-intelligence/portals/portal.parse.js";
+import { listingState } from "../../src/modules/cma-builder/report-checks.js";
 import { emptyPage } from "../../src/modules/property-intelligence/portals/portal.types.js";
 
 // Real pages saved from one Firecrawl run (1037 N Laramie Ave, 2026-12-02). Too big for the repo, so these
@@ -135,7 +136,7 @@ test("search discovery: picks each portal's home page for this address, keeps ot
 // Second home (Naperville, 2026-12-02): Redfin's other comparables layout and Realtor.com's recently sold cards.
 const E = new URL("../../../output/cma-test/851-N-Eagle-St-Naperville-IL-60563/", import.meta.url).pathname;
 const savedE = (site: string) => existsSync(`${E}${site}.basic.md`) && existsSync(`${E}${site}.basic.raw.html`);
-const parseE = (site: "redfin" | "realtor") => PARSERS[site](readFileSync(`${E}${site}.basic.md`, "utf8"), readFileSync(`${E}${site}.basic.raw.html`, "utf8"), "https://example.test");
+const parseE = (site: "zillow" | "redfin" | "realtor") => PARSERS[site](readFileSync(`${E}${site}.basic.md`, "utf8"), readFileSync(`${E}${site}.basic.raw.html`, "utf8"), "https://example.test");
 
 test("redfin, card layout after 'of N comparable homes': dated sales", { skip: !savedE("redfin") }, () => {
   const p = parseE("redfin");
@@ -150,4 +151,24 @@ test("realtor.com recently sold cards: address, price, specs, photo; 'Contact fo
   assert.deepEqual([p.comps[0]?.address, p.comps[0]?.zip, p.comps[0]?.price, p.comps[0]?.beds, p.comps[0]?.sqft], ["817 N Eagle St", "60563", 625000, 3, 1405]);
   assert.ok(!p.comps.some(c => c.address === "856 N Webster St"));
   assert.match(p.comps[0]?.photoUrl ?? "", /^https:\/\/ap\.rdcpix\.com\//);
+});
+
+test("off-market pages: no list price (the estimate isn't an asking price), MLS isn't the lender's NMLS number", { skip: !savedE("zillow") || !savedE("redfin") || !savedE("realtor") }, () => {
+  const z = parseE("zillow");
+  const rf = parseE("redfin");
+  const rl = parseE("realtor");
+  assert.equal(z.facts.status, "OTHER");
+  assert.equal(z.facts.listPrice, undefined);
+  assert.equal(z.estimates[0]?.value, 518700);
+  assert.equal(z.facts.mlsNumber, "09470468");
+  assert.equal(rf.facts.listPrice, undefined);
+  assert.equal(rl.facts.listPrice, undefined);
+  assert.ok(rl.history.some(h => h.event === "Listed for sale" && h.price === 293000), "the old asking price stays in the history");
+  assert.equal(listingState([z, rf, rl]), "off_market");
+});
+
+test("on-market pages keep their list price", { skip: !saved("zillow") || !saved("redfin") }, () => {
+  const z = parse("zillow");
+  assert.equal(z.facts.listPrice, 269000);
+  assert.equal(listingState([z, parse("redfin")]), "on_market");
 });
