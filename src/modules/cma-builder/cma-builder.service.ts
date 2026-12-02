@@ -670,10 +670,12 @@ export async function current(actor: AuthUser, listingId: string) {
   return { ...s, report: id ? await get(actor, id) : null };
 }
 
-export async function previewHtml(actor: AuthUser, reportId: string, audience: "agent" | "seller" = "agent"): Promise<string> {
+export async function previewHtml(actor: AuthUser, reportId: string, audience: "agent" | "seller" = "agent", embedded = false): Promise<string> {
   const { report, listing } = await reportFor(actor, reportId);
   const comps = await repo.listComps(report.id);
-  return renderReportHtml({ report, comps, listing, audience, preview: report.status !== "published" && report.status !== "superseded", images: await loadReportImages(report, comps) });
+  const showPhotos = audience === "agent" || report.content.showPortalPhotos !== false;
+  const images = showPhotos ? await loadReportImages(report, comps, embedded ? 3000 : undefined) : {};
+  return renderReportHtml({ report, comps, listing, audience, preview: report.status !== "published" && report.status !== "superseded", images });
 }
 
 export async function pdf(actor: AuthUser, reportId: string, format: ReportFormat = "pdf", download = false) {

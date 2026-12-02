@@ -98,7 +98,14 @@ export async function cancel(req: Request, res: Response) {
   res.json(await service.cancel(actor(req), reportId(req)));
 }
 export async function preview(req: Request, res: Response) {
-  sendReportHtml(res, await service.previewHtml(actor(req), reportId(req), req.query.audience === "seller" ? "seller" : "agent"));
+  const embedded = req.query.format === "json";
+  const html = await service.previewHtml(actor(req), reportId(req), req.query.audience === "seller" ? "seller" : "agent", embedded);
+  res.setHeader("Cache-Control", "no-store");
+  if (embedded) {
+    res.json({ html });
+    return;
+  }
+  sendReportHtml(res, html);
 }
 export async function pdf(req: Request, res: Response) {
   res.setHeader("Cache-Control", "no-store");

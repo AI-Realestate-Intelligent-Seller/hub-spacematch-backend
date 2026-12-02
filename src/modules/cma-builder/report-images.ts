@@ -7,9 +7,9 @@ import type { CmaComparableRow, CmaReportRow } from "./cma-builder.model.js";
 export const STORAGE_PREFIX = "storage:";
 const MAX_IMAGES = 24;
 
-async function dataUri(key: string): Promise<string | null> {
+async function dataUri(key: string, timeoutMs: number): Promise<string | null> {
   try {
-    const r = await fetch(await signedDownloadUrl(key, 300), { signal: AbortSignal.timeout(15_000) });
+    const r = await fetch(await signedDownloadUrl(key, 300), { signal: AbortSignal.timeout(timeoutMs) });
     if (!r.ok) return null;
     const type = r.headers.get("content-type")?.split(";")[0] ?? "image/jpeg";
     if (!type.startsWith("image/")) return null;
@@ -21,7 +21,7 @@ async function dataUri(key: string): Promise<string | null> {
 }
 
 /** Storage key → data URI, for the subject photos and the selected comparables' photos. */
-export async function loadReportImages(report: CmaReportRow, comps: CmaComparableRow[]): Promise<Record<string, string>> {
+export async function loadReportImages(report: CmaReportRow, comps: CmaComparableRow[], timeoutMs = 15_000): Promise<Record<string, string>> {
   // Every subject photo (the report shows them all), plus up to MAX_IMAGES comparable photos.
   const keys = [
     ...(report.content.portals?.photos ?? []).map(p => p.key),
@@ -31,7 +31,7 @@ export async function loadReportImages(report: CmaReportRow, comps: CmaComparabl
     ].slice(0, MAX_IMAGES),
   ];
   const out: Record<string, string> = {};
-  const loaded = await Promise.all([...new Set(keys)].map(async k => [k, await dataUri(k)] as const));
+  const loaded = await Promise.all([...new Set(keys)].map(async k => [k, await dataUri(k, timeoutMs)] as const));
   for (const [k, v] of loaded) if (v) out[k] = v;
   return out;
 }

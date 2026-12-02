@@ -163,6 +163,10 @@ try {
   check("another agent cannot download a draft export", r.status === 404);
   r = await call("GET", `/api/v1/cma-reports/${reportId}/preview?audience=seller`, null, agent, true);
   check("seller preview uses printable chapters and hides agent-only match scores", r.status === 200 && r.json.includes("break-before: page") && !r.json.includes(">Match</th>"));
+  const embedded = await call("GET", `/api/v1/cma-reports/${reportId}/preview?audience=seller&format=json`, null, agent);
+  check("embedded preview returns seller HTML without caching", embedded.status === 200 && embedded.json.html?.includes("&lt;b&gt;nearby") && !embedded.json.html.includes(">Match</th>") && embedded.headers.get("cache-control") === "no-store");
+  r = await call("GET", `/api/v1/cma-reports/${reportId}/preview?audience=seller&format=json`, null, other);
+  check("another agent cannot access embedded preview", r.status === 404);
 
   // ---------- Publish ----------
   r = await call("POST", `/api/v1/cma-reports/${reportId}/publish`, {}, agent);
