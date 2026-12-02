@@ -53,6 +53,11 @@ export async function findReport(id: string): Promise<CmaReportRow | undefined> 
   return row;
 }
 
+export async function lockReport(id: string, db: Pick<ReturnType<typeof getOrm>, "select">) {
+  const [row] = await db.select().from(cmaReports).where(eq(cmaReports.id, id)).for("update");
+  return row;
+}
+
 /** Updates only while the report is in one of `onlyIf` (when given). Returns undefined if it wasn't. */
 export async function updateReport(id: string, patch: ReportPatch, onlyIf?: ReportStatus[], db: Pick<ReturnType<typeof getOrm>, "update"> = getOrm()): Promise<CmaReportRow | undefined> {
   const [row] = await db
@@ -155,8 +160,8 @@ export async function failOrphanedQueuedReports(minutes: number, kinds: string[]
 
 // ---------- Comparables ----------
 
-export async function listComps(reportId: string): Promise<CmaComparableRow[]> {
-  return getOrm().select().from(cmaComparables).where(visibleComparables(reportId)).orderBy(cmaComparables.createdAt);
+export async function listComps(reportId: string, db: Pick<ReturnType<typeof getOrm>, "select"> = getOrm()): Promise<CmaComparableRow[]> {
+  return db.select().from(cmaComparables).where(visibleComparables(reportId)).orderBy(cmaComparables.createdAt);
 }
 
 export async function findComp(reportId: string, compId: string): Promise<CmaComparableRow | undefined> {
@@ -191,8 +196,8 @@ export async function insertComps(values: Omit<NewCmaComparableRow, "id">[]): Pr
   });
 }
 
-export async function updateComp(compId: string, patch: Partial<Omit<NewCmaComparableRow, "id" | "reportId" | "createdAt">>): Promise<CmaComparableRow | undefined> {
-  const [row] = await getOrm()
+export async function updateComp(compId: string, patch: Partial<Omit<NewCmaComparableRow, "id" | "reportId" | "createdAt">>, db: Pick<ReturnType<typeof getOrm>, "update"> = getOrm()): Promise<CmaComparableRow | undefined> {
+  const [row] = await db
     .update(cmaComparables)
     .set({ ...patch, updatedAt: new Date() })
     .where(eq(cmaComparables.id, compId))

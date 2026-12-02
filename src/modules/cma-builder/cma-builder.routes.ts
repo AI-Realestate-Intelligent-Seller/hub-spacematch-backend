@@ -22,6 +22,7 @@ cmaReportRoutes.get("/:id", c.get);
 cmaReportRoutes.patch("/:id", c.update);
 cmaReportRoutes.get("/:id/comparables", c.comparables);
 cmaReportRoutes.post("/:id/comparables", c.addComparable);
+cmaReportRoutes.post("/:id/comparables/enrich", c.enrichComparables);
 cmaReportRoutes.put("/:id/comparables/selection", c.selection);
 cmaReportRoutes.patch("/:id/comparables/:comparableId", c.updateComparable);
 cmaReportRoutes.delete("/:id/comparables/:comparableId", c.removeComparable);

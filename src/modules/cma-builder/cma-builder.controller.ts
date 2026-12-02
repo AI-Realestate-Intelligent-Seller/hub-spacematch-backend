@@ -61,6 +61,9 @@ export async function update(req: Request, res: Response) {
 export async function comparables(req: Request, res: Response) {
   res.json(await service.comparables(actor(req), reportId(req)));
 }
+export async function enrichComparables(req: Request, res: Response) {
+  res.json(await service.enrichComparables(actor(req), reportId(req), v.enrichComparablesBody.parse(req.body ?? {}).after));
+}
 export async function addComparable(req: Request, res: Response) {
   res.status(201).json(await service.addComparable(actor(req), reportId(req), v.addCompBody.parse(req.body)));
 }

@@ -6,6 +6,7 @@ import type { CmaComparableRow, CmaReportRow } from "./cma-builder.model.js";
 import { ADJUSTMENT_CATEGORIES } from "./cma-builder.types.js";
 import { DISCLAIMER, finalValue, type ListingInfo, recommendedRange } from "./cma-builder.view.js";
 import { providerById } from "./providers/index.js";
+import { savedComparableDetails } from "./comparable-details.js";
 import { mapPoint, streetMap, tiledStreetMap, type ReportMapPoint } from "./report-map.js";
 import { canShareComparablePhotos, comparablePhotoKey, type ReportAgent } from "./report-images.js";
 import { estimatesChapter, factsChapter, hBars, historyChapter, locationChapter, marketChapter, photosChapter, PORTAL_CSS } from "./report-portals.js";
@@ -149,6 +150,12 @@ export async function renderReportHtml(opts: { report: CmaReportRow; comps: CmaC
   const hoa = pages.find(p => p.facts.hoaMonthly != null);
   if (hoa) propertyFacts.push(["Monthly association fee", money(hoa.facts.hoaMonthly), SITE_LABEL[hoa.site]]);
   const recordConflict = researchFacts.filter(f => ["Year built", "Bedrooms", "Bathrooms"].includes(f.label) && propertyFacts.some(([label, v]) => label === f.label && v !== String(f.value)));
+  const primaryFacts = pages.find(p => p.facts.stories != null || p.facts.basement || p.description);
+  if (primaryFacts?.facts.stories != null) propertyFacts.push(["Stories", num(primaryFacts.facts.stories), SITE_LABEL[primaryFacts.site]]);
+  if (primaryFacts?.facts.basement && !researchFacts.some(f => f.label === "Basement")) {
+    const row = propertyFacts.find(f => f[0] === "Basement");
+    if (row) { row[1] = primaryFacts.facts.basement; row[2] = SITE_LABEL[primaryFacts.site]; }
+  }
   const district = researchFacts.filter(f => /school district/i.test(f.label));
   const schools = [...new Map(pages.flatMap(page => page.schools.map(s => [s.name.toLowerCase(), { ...s, site: page.site }] as const))).values()];
   const compImage = (c: CmaComparableRow) => {
@@ -190,15 +197,17 @@ export async function renderReportHtml(opts: { report: CmaReportRow; comps: CmaC
   const buyerNotes = `<p><strong>Financing eligibility.</strong> Confirm whether the property or association qualifies for buyers using FHA financing. Eligibility can affect which buyers can make an offer.</p><p><strong>Rental restrictions.</strong> Confirm any rental cap, waiting list or other restriction with the association. These rules can affect investors and buyers who expect to rent the home later.</p><p class="small">Verify school assignment directly with the district.</p>`;
   const profiles = batches(sold, 2).map((batch, index) => chapter(`Comparable sales ${position(batch, index * 2)}`, "The homes behind the grid.", batch.map((c, i) => {
     const photo = compImage(c);
+    const verified = savedComparableDetails(r, c);
+    const features = [...new Set([...(c.features ?? []), ...(verified?.features ?? [])])];
     const n = index * 2 + i;
     const details = showAddress(c) && (audience === "agent" || c.source === "manual" || c.source === PUBLIC_RECORDS);
     return `<article class="profile"><div class="two-columns"><div>${photo ? `<img class="comp-photo" src="${esc(photo)}" alt="Comparable property">` : '<div class="comp-photo media-empty">Photograph unavailable</div>'}</div>
     <div><h3>${addr(c, n)}</h3><p>${money(c.soldPrice)} · ${date(c.soldDate)}<br>${num(c.beds)} beds · ${num(c.baths)} baths · ${num(c.sqft)} sq ft<br>${num(c.daysOnMarket)} days on market${c.condition ? `<br>${esc(c.condition)}` : ""}</p></div></div>
     ${reference(c) ? `<p class="small">Listing reference ${display(c.sourceRecordId)}</p>` : ""}
-    <p>${[c.condition ? `Reported condition: ${esc(c.condition)}.` : "", details && c.features.length ? `Reported features include ${esc(c.features.join(", "))}.` : "",
-      c.daysOnMarket != null ? `The sale followed ${num(c.daysOnMarket)} days on market.` : "",
+    <p>${[c.condition ? `Reported condition: ${esc(c.condition)}.` : "", (details || verified) && features.length ? `Reported features include ${esc(features.join(", "))}.` : "",
+      c.daysOnMarket != null ? `The sale followed ${num(c.daysOnMarket)} ${verified?.daysOnMarket === c.daysOnMarket ? "days from listing to pending" : "days on market"}.` : "",
       c.listPrice != null && c.soldPrice != null ? `It closed ${c.soldPrice === c.listPrice ? "at the list price" : `${money(Math.abs(c.soldPrice - c.listPrice))} ${c.soldPrice > c.listPrice ? "above" : "below"} list price`}.` : "",
-    ].filter(Boolean).join(" ") || "Additional property details were unavailable."}</p>${audience === "agent" ? para(c.notes) : ""}
+    ].filter(Boolean).join(" ") || "Additional property details were unavailable."}</p>${verified ? `<p class="small">Listing details verified against the recorded sale · ${esc(SITE_LABEL[verified.site])} · ${date(verified.fetchedAt)}.</p>` : ""}${audience === "agent" ? para(c.notes) + para(verified?.description) : ""}
     ${sections.adjustments ? `<p><strong>Adjustment rationale.</strong> ${c.adjustments.length ? c.adjustments.map(adj => `${signed(adj.amount)} · ${esc(adj.reason)}`).join(" · ") : "No adjustments were applied."}</p>` : ""}</article>`;
   }).join("")));
   const grids = batches(sold, 3).map((batch, index) => {
@@ -218,7 +227,7 @@ export async function renderReportHtml(opts: { report: CmaReportRow; comps: CmaC
 
   const pctx = portals ? { portals, images, audience, showPhotos, value: finalValue(r), chapter } : null;
   const appendix: string[] = [];
-  if (pctx && sections.overview) appendix.push(photosChapter(pctx), factsChapter(pctx));
+  if (pctx && sections.overview) appendix.push(photosChapter(pctx), factsChapter(pctx), historyChapter(pctx));
   if (research && sections.overview && (research.facts.length || research.sales.length || research.assessments.length)) {
     appendix.push(chapter("Supporting public records", "Property research.", [
       table(["Fact", "Value", "Source"], research.facts.map(f => [esc(f.label), `${esc(String(f.value))} ${esc(f.unit ?? "")}`, esc(f.provider)])),
@@ -236,10 +245,19 @@ export async function renderReportHtml(opts: { report: CmaReportRow; comps: CmaC
       }
       for (const batch of batches(ppsf, 12)) appendix.push(chapter("Supporting market charts", "Sold price per square foot.", hBars(batch, null)));
     }
-    if (pctx) appendix.push(estimatesChapter(pctx), marketChapter(pctx), historyChapter(pctx), locationChapter(pctx));
+    if (pctx) appendix.push(estimatesChapter(pctx), marketChapter(pctx), ...(sections.overview ? [] : [historyChapter(pctx)]), locationChapter(pctx));
   }
   const recent = opts.comps.filter(c => c.status === "sold" && !c.selected && showAddress(c)).sort((x, y) => (y.soldDate ?? "").localeCompare(x.soldDate ?? "")).slice(0, 6);
   const soldRows = sold.map((c, i) => [addr(c, i) + reference(c), date(c.soldDate), money(c.soldPrice), num(c.daysOnMarket), ...(audience === "agent" ? [num(scores.get(c.id)?.similarity)] : [])]);
+  const portalMarket = pages.filter(p => p.market.daysOnMarket != null || p.market.saleToListPct != null || p.market.avgDaysToPending != null);
+  const marketContext = portalMarket.length ? block("Portal market context", portalMarket.map(p => {
+    const items = [
+      p.market.daysOnMarket != null ? `${num(p.market.daysOnMarket)} days on market` : "",
+      p.market.avgDaysToPending != null ? `${num(p.market.avgDaysToPending)} days to pending` : "",
+      p.market.saleToListPct != null ? `${num(p.market.saleToListPct)}% sale-to-list` : "",
+    ].filter(Boolean);
+    return `<p>${esc(SITE_LABEL[p.site])} area figures · ${items.join(" · ")}. Retrieved ${date(p.fetchedAt)}.</p>`;
+  }).join("") + "<p>These figures describe the portal’s market area. The selected-sale statistics use only the CMA’s comparable records.</p>") : "";
   const sourceNotes = [...sources].map(s => `<li>${esc(s)}</li>`).join("");
 
   return `<!doctype html><html lang="en"><head><meta charset="utf-8"><title>CMA · ${esc(subject.address)}</title><style>
@@ -277,7 +295,7 @@ ${sections.adjustments || sections.overview ? chapter("Value conclusion", "Recon
   block("What the evidence indicates", valueNarrative + (asking != null ? `<p>Property list price: <strong>${money(asking)}</strong>.${launchPrice != null && launchPrice !== asking ? ` Recommended launch: <strong>${launch}</strong>.` : ""}</p>` : ""))) : ""}
 ${sections.comparables ? chapter("Current competition and recent closes", "Competition and market checks.", (competition.length ? table(["Property / MLS", "Position", "Interpretation"], competition.map((c, i) => [addr(c, sold.length + i) + reference(c), `${display(STATUS[c.status])} ${money(c.listPrice ?? c.originalListPrice)}<br>${c.daysOnMarket == null ? "–" : `${num(c.daysOnMarket)} days`}`, audience === "agent" && c.notes ? esc(c.notes) : showAddress(c) ? display(c.condition) : "–"])) : "<p>No active or pending comparable listings were available.</p>") +
   (recent.length ? block("Additional recent closes", table(["Property", "Closed", "Sold"], recent.map((c, i) => [addr(c, sold.length + competition.length + i), date(c.soldDate), money(c.soldPrice)]))) : "") +
-  (sections.market && a?.sold.count ? `<p class="small">Selected sale median ${money(a.sold.medianPrice)} · Average days on market ${num(a.sold.avgDom)} · Sold-to-list ${a.soldToListRatio ? `${(a.soldToListRatio * 100).toFixed(1)}%` : "–"}</p>` : "") + block(sameStreetRange ? "Same street, both ends of the market" : "What the competition means for this listing", competitionText)) : ""}
+  (a?.sold.count ? `<p class="small">Selected sale median ${money(a.sold.medianPrice)} · Average days on market ${num(a.sold.avgDom)} · Median days on market ${num(a.sold.medianDom)} · Sold-to-list ${a.soldToListRatio ? `${(a.soldToListRatio * 100).toFixed(1)}%` : "–"}</p>` : "") + block(sameStreetRange ? "Same street, both ends of the market" : "What the competition means for this listing", competitionText) + marketContext) : ""}
 ${sections.recommendations ? chapter("Pricing strategy", "Three launch positions.", table(["Position", "List price", "Use when"], [
   ["Momentum", lowerPrice, "Consider the lower end of the range when speed and early buyer interest are priorities."],
   ["Market", launch, launchContext],

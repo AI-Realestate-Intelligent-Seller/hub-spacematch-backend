@@ -169,3 +169,5 @@ export type AddCompInput = z.infer<typeof addCompBody>;
 export type PatchCompInput = z.infer<typeof patchCompBody>;
 
 export const refreshBody = z.object({ provider: z.string().trim().min(1).max(60).optional(), refreshPortals: z.boolean().optional() }).strict();
+
+export const enrichComparablesBody = z.object({ after: z.string().min(1).max(100).optional() }).strict();

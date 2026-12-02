@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { existsSync, readFileSync } from "node:fs";
 import { test } from "node:test";
+import { comparableListing, detailsFromPage } from "../../src/modules/cma-builder/comparable-details.js";
 import { factRows } from "../../src/modules/property-intelligence/portals/portal.collect.js";
 import { isoDate, money, PARSERS, splitAddr } from "../../src/modules/property-intelligence/portals/portal.parse.js";
 import { emptyPage } from "../../src/modules/property-intelligence/portals/portal.types.js";
@@ -10,6 +11,33 @@ import { emptyPage } from "../../src/modules/property-intelligence/portals/porta
 const D = new URL("../../../output/cma-test/1037-N-Laramie-Ave-Chicago-IL-60651/", import.meta.url).pathname;
 const saved = (site: string) => existsSync(`${D}${site}.basic.md`) && existsSync(`${D}${site}.basic.raw.html`);
 const parse = (site: "zillow" | "redfin" | "realtor") => PARSERS[site](readFileSync(`${D}${site}.basic.md`, "utf8"), readFileSync(`${D}${site}.basic.raw.html`, "utf8"), "https://example.test");
+
+test("selected comparable enrichment ties price changes and time to pending to the exact sale", () => {
+  const page = {
+    ...emptyPage("redfin", "https://www.redfin.com/IL/Chicago/example/home/1"),
+    description: "Example remarks",
+    history: [
+      { date: "2026-07-01", event: "Sold (MLS) (Closed)", price: 300_000 },
+      { date: "2026-07-01", event: "Listing Removed" },
+      { date: "2026-06-10", event: "Contingent (Contingent - Continue to Show)" },
+      { date: "2026-06-06", event: "Price Changed", price: 302_000 },
+      { date: "2026-06-01", event: "Listed (Active)", price: 310_000 },
+    ],
+  };
+  const sale = { soldDate: "2026-07-01", soldPrice: 300_000 };
+  const details = detailsFromPage(page, sale);
+  assert.equal(details?.originalListPrice, 310_000);
+  assert.equal(details?.listPrice, 302_000);
+  assert.equal(details?.daysOnMarket, 9);
+  assert.equal(detailsFromPage(page, { ...sale, soldPrice: 299_000 }), null);
+  assert.equal(detailsFromPage({ ...page, history: [...page.history, { date: "2026-09-01", event: "Listed (Active)" }] }, sale)?.description, undefined);
+});
+
+test("enrichment accepts only the source portal's property-detail URL", () => {
+  assert.equal(comparableListing({ source: "zillow", sourceUrl: "https://www.zillow.com/homedetails/example/123_zpid/?tracking=1" })?.url, "https://www.zillow.com/homedetails/example/123_zpid");
+  assert.equal(comparableListing({ source: "zillow", sourceUrl: "https://www.redfin.com/IL/Chicago/example/home/123" }), null);
+  assert.equal(comparableListing({ source: "redfin", sourceUrl: "https://www.redfin.com/city/29470/IL/Chicago" }), null);
+});
 
 test("helpers: money, dates, addresses", () => {
   assert.equal(money("$278K+"), 278000);

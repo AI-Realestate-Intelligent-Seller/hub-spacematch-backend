@@ -97,6 +97,15 @@ npm run test:cma       # unit tests (engine, normalization, CSV, retries, real h
 Chromium: `npx playwright-core install chromium` (one-time download) or point
 `CMA_BROWSER_EXECUTABLE` at an existing Chromium/headless-shell binary.
 
+### Selected comparable listing details
+
+In an editable CMA, **Comparables → Fetch selected listing details** checks up to ten selected
+closed sales with supported portal property URLs, using the basic Firecrawl proxy. The collector
+verifies the exact closing date and price before importing available listing-period prices and
+listing-to-pending timing. Existing saved comparable values have priority. The Comparable detail
+panel shows sourced features and agent-only listing remarks when available. The report labels
+portal area metrics separately from statistics calculated from selected sales.
+
 ### PDF and PowerPoint export (Node only, runs on Vercel)
 
 The preview and PDF use `report-html.ts`, a US Letter seller layout based on the project's

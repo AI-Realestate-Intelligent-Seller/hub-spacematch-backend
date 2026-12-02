@@ -28,6 +28,8 @@ import { providerById, providerList } from "./providers/index.js";
 import { renderReportHtml } from "./report-html.js";
 import { reportExportKey, type ReportFormat } from "./report-export.js";
 import { wakeWorker } from "./worker-wake.js";
+import { firecrawlConfigured } from "../../integrations/firecrawl/firecrawl.client.js";
+import { comparableListing, fetchComparableDetails, savedComparableDetails } from "./comparable-details.js";
 
 export const JOB_COLLECT = "cmaBuilder.collect"; // API-safe providers (run by the API cron or the worker)
 export const JOB_COLLECT_BROWSER = "cmaBuilder.collectBrowser"; // Chromium: worker only
@@ -307,6 +309,15 @@ export async function get(actor: AuthUser, reportId: string) {
   const [comps, logs, reports] = await Promise.all([repo.listComps(stored.id), repo.listLogs(stored.id, 60), repo.listReports(stored.listingId)]);
   const report = consistent(stored, comps);
   const provider = providerById(report.provider);
+  const comparables = await Promise.all(comps.map(async c => {
+    const key = comparablePhotoKey(report, c);
+    return {
+      ...compView(c, report.analysis),
+      hasReportPhoto: Boolean(key),
+      photoUrl: key ? await signedDownloadUrl(key, 3600).catch(() => null) : null,
+      listingDetails: savedComparableDetails(report, c),
+    };
+  }));
   return {
     ...reportSummary(report),
     listing,
@@ -315,13 +326,13 @@ export async function get(actor: AuthUser, reportId: string) {
     subject: report.subject,
     analysis: report.analysis,
     override: report.override,
-    content: { ...report.content, research: undefined, researchApprovals: undefined, portals: undefined },
+    content: { ...report.content, research: undefined, researchApprovals: undefined, portals: undefined, comparableDetails: undefined },
     portals: report.content.portals ? await portalView(report) : null,
     propertyResearch: report.content.research ? { ...report.content.research, candidates: undefined, approvals: report.content.researchApprovals ?? [] } : null,
     editable: EDITABLE.includes(report.status as ReportStatus),
     providerLabel: provider?.label ?? report.provider,
     providerNeedsBrowser: provider?.needsBrowser ?? false,
-    comparables: comps.map(c => ({ ...compView(c, report.analysis), hasReportPhoto: Boolean(comparablePhotoKey(report, c)) })),
+    comparables,
     // Collection steps and errors for the agent (never shown to sellers).
     activity: logs.map(l => ({ id: l.id, kind: l.kind, level: l.level, stage: l.stage, message: l.message, actorEmail: l.actorEmail, createdAt: l.createdAt })),
     canPublish: EDITABLE.includes(report.status as ReportStatus) && (report.analysis?.status === "ok" || !!report.override),
@@ -413,6 +424,66 @@ export async function addComparable(actor: AuthUser, reportId: string, input: Ad
   await audit(report, actor, `Added comparable ${row.address} by hand`);
   const updated = await recalc((await repo.findReport(report.id))!);
   return compView(row, updated.analysis);
+}
+
+/** One agent-initiated batch of selected closed listings. Existing fields take precedence. */
+const enrichingReports = new Set<string>();
+export async function enrichComparables(actor: AuthUser, reportId: string, after?: string) {
+  const { report } = await reportFor(actor, reportId);
+  requireEditable(report);
+  if (!firecrawlConfigured()) throw serviceUnavailable("Firecrawl is unavailable for comparable details.");
+  if (enrichingReports.has(reportId)) throw conflict("Comparable details are already being fetched.");
+  enrichingReports.add(reportId);
+  try {
+    const eligible = (await repo.listComps(reportId)).filter(c => {
+      if (!c.selected || c.status !== "sold" || !c.soldDate || !c.soldPrice || !comparableListing(c)) return false;
+      const saved = savedComparableDetails(report, c);
+      return !saved || (c.listPrice == null && saved.listPrice != null) ||
+        (c.originalListPrice == null && saved.originalListPrice != null) ||
+        (c.listDate == null && saved.listDate != null) || (c.daysOnMarket == null && saved.daysOnMarket != null);
+    });
+    const candidates = eligible.filter(c => !after || c.id > after).sort((a, b) => a.id < b.id ? -1 : a.id > b.id ? 1 : 0);
+    const batch = candidates.slice(0, 10);
+    const signal = AbortSignal.timeout(25_000);
+    const results = await Promise.allSettled(batch.map(c => savedComparableDetails(report, c) ?? fetchComparableDetails(c, signal)));
+    let updated = 0;
+    if (results.some(r => r.status === "fulfilled" && r.value)) {
+      await getOrm().transaction(async tx => {
+        const current = await repo.lockReport(reportId, tx);
+        if (!current) throw notFound("CMA not found.");
+        requireEditable(current);
+        const rows = await repo.listComps(reportId, tx);
+        const currentRows = new Map(rows.map(c => [c.id, c]));
+        const details = { ...current.content.comparableDetails };
+        for (const [index, fetched] of results.entries()) {
+          if (fetched.status !== "fulfilled" || !fetched.value) continue;
+          const value = fetched.value;
+          const comp = currentRows.get(batch[index]!.id);
+          if (!comp?.selected || comp.status !== "sold" || comp.soldDate !== value.soldDate || comp.soldPrice !== value.soldPrice || comparableListing(comp)?.url !== value.url) continue;
+          const saved = await repo.updateComp(comp.id, {
+            listPrice: comp.listPrice ?? value.listPrice ?? null,
+            originalListPrice: comp.originalListPrice ?? value.originalListPrice ?? null,
+            listDate: comp.listDate ?? value.listDate ?? null,
+            daysOnMarket: comp.daysOnMarket ?? value.daysOnMarket ?? null,
+          }, tx);
+          if (!saved) continue;
+          currentRows.set(comp.id, saved);
+          details[comp.dedupeKey] = value;
+          updated++;
+        }
+        if (!updated) return;
+        const content = { ...current.content, comparableDetails: details };
+        const comparableRows = [...currentRows.values()];
+        const analysis = analyze(subjectForAnalysis(current.subject, content), comparableRows.map(toEngineComp), current.params, current.analysis?.settings);
+        analysis.comparedToPublished = await compareToPublished(current, comparableRows, analysis);
+        await repo.updateReport(reportId, { content, analysis }, EDITABLE, tx);
+      });
+    }
+    if (updated) await audit(report, actor, `Verified listing details for ${updated} selected comparable sale(s)`);
+    return { attempted: batch.length, updated, remaining: Math.max(candidates.length - batch.length, 0), next: candidates.length > batch.length ? batch.at(-1)!.id : null, failed: results.filter(r => r.status === "rejected").length };
+  } finally {
+    enrichingReports.delete(reportId);
+  }
 }
 
 export async function updateComparable(actor: AuthUser, reportId: string, compId: string, input: PatchCompInput) {

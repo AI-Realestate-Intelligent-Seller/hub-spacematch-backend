@@ -1,6 +1,7 @@
 import type { Research } from "../property-intelligence/research.js";
 import type { PortalSite, PortalsResult } from "../property-intelligence/portals/portal.types.js";
 import type { RawComparable } from "./engine/normalize.js";
+import type { ComparableDetails } from "./comparable-details.js";
 // Shared types for the listing-based CMA Builder (engine, providers, service, API).
 // Pure types only: no imports from the database or Express.
 
@@ -194,6 +195,7 @@ export type Analysis = {
 };
 
 export type ReportContent = {
+  comparableDetails?: Record<string, ComparableDetails>;
   research?: Research;
   researchApprovals?: string[];
   executiveSummary?: string | null;
