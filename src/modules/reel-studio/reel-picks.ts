@@ -318,3 +318,6 @@ export function acceptEditedEffects(submitted: unknown, previous: EditEffects, t
   }
   return out;
 }
+
+/** Reel time where each join between parts starts (index = transition `after`), for adding/moving transitions. */
+export const cutJoins = (effects: EditEffects, timeline: EditSegment[]) => mapEffects(effects, timeline).outStarts.slice(1).map(r2);

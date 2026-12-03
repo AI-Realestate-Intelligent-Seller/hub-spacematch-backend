@@ -11,7 +11,7 @@ import { enqueue } from "../jobs/job.service.js";
 import { users } from "../users/user.model.js";
 import { driveClips } from "./reel-drive.js";
 import { NO_EFFECTS } from "./reel-effects.js";
-import { acceptEditedEffects, editedEffectsSchema, effectPicksSchema, effectsForEditor } from "./reel-picks.js";
+import { acceptEditedEffects, cutJoins, editedEffectsSchema, effectPicksSchema, effectsForEditor } from "./reel-picks.js";
 import { type Clip, type Payment, type ReelOrder, type Revision, reelAssets, reelOrders } from "./reel.model.js";
 
 export const REEL_RENDER = "reelStudio.render";
@@ -235,6 +235,7 @@ async function view(row: ReelOrder, includeCosts = false) {
     openPayment: payment ? paymentView(payment) : null, payments: row.payments.map(paymentView),
     revisions: row.revisions.map((r, i) => ({ ...r, n: i + 1, at: r.at ?? +row.createdAt })), freeRevisionsLeft: freeRevisions(row), captionLines: row.captionLines, version: row.version, canEditCaptions: !!row.timeline,
     editorEffects: row.timeline ? effectsForEditor(row.effects ?? NO_EFFECTS, row.timeline) : null,
+    cutJoins: row.timeline ? cutJoins(row.effects ?? NO_EFFECTS, row.timeline) : [],
     previewUrl: previewKey ? await signedDownloadUrl(previewKey) : undefined,
     outputs: await Promise.all(outputs.map(async o => ({ format: o.format, version: o.version, size: o.size, url: await signedDownloadUrl(o.key) }))),
     queueAhead: null, sampleUrl: null, costUsd: includeCosts ? row.legacyCostCredits * 0.0025 : 0, costCredits: includeCosts ? row.legacyCostCredits : 0, deliveryNote: row.deliveryNote ?? undefined,

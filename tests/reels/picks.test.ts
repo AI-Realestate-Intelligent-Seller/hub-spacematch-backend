@@ -137,3 +137,9 @@ test("effectsForEditor marks ai graphics not editable and sorts by reel time", a
   const rows = effectsForEditor(fx, timeline);
   assert.deepEqual(rows.map(r => [r.id, r.outStart, r.editable]), [["graphic:1", 1, true], ["sfx:0", 2, true], ["graphic:0", 5, false]]);
 });
+
+test("cutJoins lists where each join falls in reel time", async () => {
+  const { cutJoins } = await import("../../src/modules/reel-studio/reel-picks.js");
+  const timeline = [{ clip: 0, start: 0, end: 4 }, { clip: 0, start: 10, end: 14 }, { clip: 1, start: 0, end: 2 }];
+  assert.deepEqual(cutJoins({ ...NO_EFFECTS, transitions: [{ after: 0, type: "fade", duration: 0.5 }] }, timeline), [3.5, 7.5]);
+});
