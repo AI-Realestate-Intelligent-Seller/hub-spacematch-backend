@@ -114,3 +114,26 @@ test("effectPicksSchema rejects over-long fields, unknown fields and templates, 
   assert.ok(!effectPicksSchema.safeParse([{ kind: "sfx", sound: "boom", placement: { at: "start" } }]).success);
   assert.ok(!effectPicksSchema.safeParse(Array.from({ length: 21 }, () => ({ kind: "sfx", sound: "pop", placement: { at: "start" } }))).success);
 });
+
+test("outToSource inverts the cut with transitions", async () => {
+  const { outToSource } = await import("../../src/modules/reel-studio/reel-picks.js");
+  const timeline = [{ clip: 0, start: 0, end: 4 }, { clip: 0, start: 10, end: 14 }];
+  const fx: EditEffects = { ...NO_EFFECTS, transitions: [{ after: 0, type: "fade", duration: 0.5 }] };
+  assert.deepEqual(outToSource(timeline, fx, 5), { clip: 0, t: 11.5 });
+  assert.deepEqual(outToSource(timeline, fx, 1), { clip: 0, t: 1 });
+  assert.deepEqual(outToSource(timeline, fx, 99), { clip: 0, t: 14 });
+});
+
+test("effectsForEditor marks ai graphics not editable and sorts by reel time", async () => {
+  const { effectsForEditor } = await import("../../src/modules/reel-studio/reel-picks.js");
+  const timeline = [{ clip: 0, start: 0, end: 4 }, { clip: 0, start: 10, end: 14 }];
+  const fx: EditEffects = { ...NO_EFFECTS,
+    graphics: [
+      { clip: 0, start: 11, end: 13, label: "AI card", html: "<div></div>" },
+      { clip: 0, start: 1, end: 3, label: "Title card", html: "<div></div>", template: "title-card", animation: "pop", fields: { title: "Hi" }, source: "pick" },
+      { clip: 0, start: 6, end: 8, label: "Cut out", html: "<div></div>" },
+    ],
+    sfx: [{ clip: 0, at: 2, sound: "pop" }] };
+  const rows = effectsForEditor(fx, timeline);
+  assert.deepEqual(rows.map(r => [r.id, r.outStart, r.editable]), [["graphic:1", 1, true], ["sfx:0", 2, true], ["graphic:0", 5, false]]);
+});

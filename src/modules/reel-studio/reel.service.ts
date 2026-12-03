@@ -10,6 +10,8 @@ import { newId, randomString } from "../../utils/id.js";
 import { enqueue } from "../jobs/job.service.js";
 import { users } from "../users/user.model.js";
 import { driveClips } from "./reel-drive.js";
+import { NO_EFFECTS } from "./reel-effects.js";
+import { effectPicksSchema, effectsForEditor } from "./reel-picks.js";
 import { type Clip, type Payment, type ReelOrder, reelAssets, reelOrders } from "./reel.model.js";
 
 export const REEL_RENDER = "reelStudio.render";
@@ -145,6 +147,8 @@ export const placeBody = z.object({
     formats: z.array(z.enum(formats as [string, ...string[]])).min(1).max(6),
     /** Seconds (15–60), or 0 for full length (only with the Full length package). */
     lengthSec: z.number().finite().refine(n => n === 0 || (n >= 15 && n <= 60), "Choose 15–60 seconds or full length"),
+    /** Effects the agent picked (placed exactly after the cut; see reel-picks.ts). */
+    effectPicks: effectPicksSchema.optional(),
     sample: z.object({ storageId: z.string().max(128), fileName: z.string().max(180).optional(), size: z.number().optional(), match: z.array(z.enum(["edit", "story"])).max(2) }).optional(),
   }),
   clips: z.array(z.object({ id: z.string().regex(/^(hub|drive):[\w-]+$/).max(160), role: z.string().max(30).optional() })).min(1).max(10),
@@ -161,6 +165,9 @@ export async function place(actor: AuthUser, input: z.infer<typeof placeBody>) {
   const { owner, name, phone, photoKey, driveFolderId } = await account(actor, input.as);
   const tier = tiers[input.tier];
   if (input.clips.length > tier.maxClips) throw badRequest(`This package allows up to ${tier.maxClips} clips.`);
+  if (input.options.effectPicks?.some(p => p.placement.at === "custom" && p.placement.clip >= input.clips.length)) {
+    throw badRequest("A picked effect points at a clip that isn't in this order.");
+  }
   if (!config.storage.isConfigured) throw serviceUnavailable("Reel file storage is not configured.");
   if (!input.testPayment && !config.reelStudio.editingConfigured) {
     throw serviceUnavailable("AI reel editing is not configured. When test payments are enabled, use Profile → Add test request to test the queue and rendering.");
@@ -227,6 +234,7 @@ async function view(row: ReelOrder, includeCosts = false) {
     notes: row.notes ?? undefined, question: row.question ?? undefined, options: publicOptions(row.options), clips: row.clips.map(({ id, name, role }) => ({ id, name, role })),
     openPayment: payment ? paymentView(payment) : null, payments: row.payments.map(paymentView),
     revisions: row.revisions.map((r, i) => ({ ...r, n: i + 1, at: r.at ?? +row.createdAt })), freeRevisionsLeft: freeRevisions(row), captionLines: row.captionLines, version: row.version, canEditCaptions: !!row.timeline,
+    editorEffects: row.timeline ? effectsForEditor(row.effects ?? NO_EFFECTS, row.timeline) : null,
     previewUrl: previewKey ? await signedDownloadUrl(previewKey) : undefined,
     outputs: await Promise.all(outputs.map(async o => ({ format: o.format, version: o.version, size: o.size, url: await signedDownloadUrl(o.key) }))),
     queueAhead: null, sampleUrl: null, costUsd: includeCosts ? row.legacyCostCredits * 0.0025 : 0, costCredits: includeCosts ? row.legacyCostCredits : 0, deliveryNote: row.deliveryNote ?? undefined,

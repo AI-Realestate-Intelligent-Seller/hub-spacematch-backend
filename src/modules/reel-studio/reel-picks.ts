@@ -3,7 +3,7 @@
 // SOURCE clip time ({ clip, seconds }), like the planner's effects, so it stays attached to the words.
 import { z } from "zod";
 import { GRAPHIC_TEMPLATES, templateHtml, TRANSITION_GROUPS, ZOOM_SCALE } from "./reel-catalog.js";
-import { NO_EFFECTS, SOUNDS } from "./reel-effects.js";
+import { mapEffects, NO_EFFECTS, SOUNDS } from "./reel-effects.js";
 import { type EditEffects, type EditSegment, type EffectPick, type Placement, TRANSITIONS } from "./reel.model.js";
 
 const MAX_PICKS = 20;
@@ -202,4 +202,52 @@ export function mergeEffects(picked: EditEffects, ai: EditEffects): EditEffects 
     music: ai.music,
     cleanup: ai.cleanup || picked.cleanup,
   };
+}
+
+/** Reel time → source moment on the saved cut (transitions included). Past the end = the last kept moment. */
+export function outToSource(timeline: EditSegment[], effects: EditEffects, out: number): { clip: number; t: number } {
+  const { outStarts } = mapEffects(effects, timeline);
+  let k = 0;
+  for (let i = 0; i < outStarts.length; i++) if (out >= outStarts[i]!) k = i;
+  const s = timeline[k]!;
+  return { clip: s.clip, t: r2(Math.min(s.start + Math.max(0, out - outStarts[k]!), s.end)) };
+}
+
+export type EditorEffect = {
+  /** `${kind}:${index}` into the saved effects arrays. */
+  id: string;
+  kind: "transition" | "zoom" | "graphic" | "sfx";
+  label: string;
+  outStart: number;
+  outEnd: number;
+  /** Template graphics, transitions, zooms and sounds can be changed; AI-written graphics only moved or removed. */
+  editable: boolean;
+  item: EditEffects["graphics"][number] | EditEffects["transitions"][number] | EditEffects["zooms"][number] | EditEffects["sfx"][number];
+};
+
+/** The saved effects in reel time, for the revision modal. Effects whose moment was cut out are omitted. */
+export function effectsForEditor(effects: EditEffects, timeline: EditSegment[]): EditorEffect[] {
+  const { outStarts } = mapEffects(effects, timeline);
+  const toOut = (clip: number, t: number) => {
+    const k = timeline.findIndex(s => s.clip === clip && t >= s.start - 0.05 && t <= s.end + 0.05);
+    return k < 0 ? null : r2(outStarts[k]! + Math.max(0, t - timeline[k]!.start));
+  };
+  const rows: EditorEffect[] = [];
+  effects.transitions.forEach((t, i) => {
+    const at = outStarts[t.after + 1];
+    if (at !== undefined) rows.push({ id: `transition:${i}`, kind: "transition", label: cap(transitionName(t.type)), outStart: r2(at), outEnd: r2(at + t.duration), editable: true, item: t });
+  });
+  effects.graphics.forEach((g, i) => {
+    const at = toOut(g.clip, g.start);
+    if (at !== null) rows.push({ id: `graphic:${i}`, kind: "graphic", label: g.label, outStart: at, outEnd: r2(at + g.end - g.start), editable: !!g.template, item: g });
+  });
+  effects.zooms.forEach((z0, i) => {
+    const at = toOut(z0.clip, z0.start);
+    if (at !== null) rows.push({ id: `zoom:${i}`, kind: "zoom", label: z0.style === "push" ? "Push-in zoom" : "Punch-in zoom", outStart: at, outEnd: r2(at + z0.end - z0.start), editable: true, item: z0 });
+  });
+  effects.sfx.forEach((e, i) => {
+    const at = toOut(e.clip, e.at);
+    if (at !== null) rows.push({ id: `sfx:${i}`, kind: "sfx", label: `${cap(e.sound)} sound`, outStart: at, outEnd: at, editable: true, item: e });
+  });
+  return rows.sort((a, b) => a.outStart - b.outStart);
 }

@@ -1,11 +1,13 @@
 import { Router } from "express";
 import { z } from "zod";
 import { requireAuth } from "../../middlewares/auth.js";
+import { catalog } from "./reel-catalog.js";
 import * as service from "./reel.service.js";
 
 export const reelStudioRoutes = Router();
 reelStudioRoutes.use(requireAuth);
 const id = z.string().regex(/^[\w-]+$/).max(128);
+reelStudioRoutes.get("/catalog", (_req, res) => { res.json(catalog()); });
 reelStudioRoutes.get("/config", async (req, res) => { res.json(await service.configuration(req.user!)); });
 reelStudioRoutes.get("/free", async (req, res) => { res.json(await service.freeInfo(req.user!, service.asQuery.parse(req.query).as)); });
 reelStudioRoutes.get("/assets", async (req, res) => { res.json(await service.assetList(req.user!, service.asQuery.parse(req.query).as)); });
