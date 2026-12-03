@@ -108,3 +108,13 @@ test("the order's automatic headline steps aside when a card opens the reel", as
   assert.equal(headlineFits([{ start: 5, end: 8 }]), true);
   assert.equal(headlineFits([]), true);
 });
+
+test("a still stretch that's already in the agent's footage is not a render failure; one the render added is", async () => {
+  const { freezes, unexplainedFreezes } = await import("../../src/modules/reel-studio/reel-render.js");
+  const log = "lavfi.freezedetect.freeze_start: 20.7\nlavfi.freezedetect.freeze_duration: 3.3\nlavfi.freezedetect.freeze_end: 24";
+  assert.deepEqual(freezes(log), [[20.7, 24]]);
+  assert.deepEqual(freezes("lavfi.freezedetect.freeze_start: 30.5\n"), [[30.5, Infinity]]);
+  assert.deepEqual(unexplainedFreezes([[20.9, 24]], [[20.7, 24]]), []);
+  assert.deepEqual(unexplainedFreezes([[5, 9]], [[20.7, 24]]), [[5, 9]]);
+  assert.deepEqual(unexplainedFreezes([[20, 26]], [[20.7, 24]]), [[20, 26]], "mostly new stillness still fails");
+});

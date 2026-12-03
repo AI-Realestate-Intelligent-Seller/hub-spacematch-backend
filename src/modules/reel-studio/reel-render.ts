@@ -338,6 +338,24 @@ function assTime(seconds: number) {
   return `${Math.floor(cs / 360000)}:${String(Math.floor(cs / 6000) % 60).padStart(2, "0")}:${String(Math.floor(cs / 100) % 60).padStart(2, "0")}.${String(cs % 100).padStart(2, "0")}`;
 }
 
+/** [start, end] still stretches from an ffmpeg freezedetect log (no end = still until the end of the video). */
+export function freezes(log: string): [number, number][] {
+  const out: [number, number][] = [];
+  for (const m of log.matchAll(/freeze_(start|end): ([\d.]+)/g)) {
+    if (m[1] === "start") out.push([Number(m[2]), Infinity]);
+    else if (out.length) out[out.length - 1]![1] = Number(m[2]);
+  }
+  return out;
+}
+/** Still stretches in the render that the source footage doesn't explain (less than 80% of it is still in the cut). */
+export function unexplainedFreezes(render: [number, number][], cut: [number, number][]): [number, number][] {
+  return render.filter(([a, b]) => {
+    const end = Number.isFinite(b) ? b : a + 3;
+    const covered = cut.reduce((sum, [c, d]) => sum + Math.max(0, Math.min(end, (Number.isFinite(d) ? d : Infinity) + 0.5) - Math.max(a, c - 0.5)), 0);
+    return covered < 0.8 * (end - a);
+  });
+}
+
 /** The automatic headline (first 2 s) is left out when a card is already on screen then: it would sit on top of it. */
 export const headlineFits = (graphics: { start: number; end: number }[]) => !graphics.some(g => g.start < 2 && g.end > 0);
 
@@ -727,7 +745,16 @@ export async function render(order: ReelOrder, signal: AbortSignal, stage: (name
     const qc = await call("ffmpeg", ["-nostdin", "-hide_banner", "-v", "info", "-i", "master.mp4", "-t", String(runningTime),
       "-vf", "blackdetect=d=0.75:pix_th=0.08,freezedetect=n=-50dB:d=3", "-an", "-f", "null", "-"]);
     if (/black_start:/.test(qc.stderr)) throw new Error("The render contains a prolonged black frame.");
-    if (/freeze_start:/.test(qc.stderr)) throw new Error("The render contains a frozen shot.");
+    // Still stretches are only a render fault when the cut (the agent's footage, before effects) wasn't already still
+    // there: a locked-off tripod shot of a room is normal footage, not a frozen render.
+    const frozen = freezes(qc.stderr);
+    if (frozen.length) {
+      const cut = await call("ffmpeg", ["-nostdin", "-hide_banner", "-v", "info", "-f", "concat", "-safe", "0", "-i", "concat.txt", "-t", String(runningTime),
+        "-vf", "freezedetect=n=-50dB:d=2", "-an", "-f", "null", "-"]);
+      const added = unexplainedFreezes(frozen, freezes(cut.stderr));
+      if (added.length) throw new Error("The render contains a frozen shot.");
+      logger.info("Still footage kept (it is still in the source too)", { orderId: order.id, stills: frozen });
+    }
     await stage("export");
     const outputs: Output[] = [];
     const version = order.version + 1;

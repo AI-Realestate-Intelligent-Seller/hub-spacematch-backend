@@ -79,3 +79,36 @@ test("a studio transition renders between two scenes and keeps the xfade running
     await rm(dir, { recursive: true, force: true });
   }
 });
+
+test("footage with a long still (tripod) shot renders: the still is the agent's footage, not a frozen render", async () => {
+  const dir = await mkdtemp(join(tmpdir(), "hub-reel-still-"));
+  try {
+    const source = join(dir, "source.mp4");
+    execFileSync("ffmpeg", ["-hide_banner", "-loglevel", "error",
+      "-f", "lavfi", "-i", "color=c=0x445566:size=360x640:rate=30:duration=5", "-f", "lavfi", "-i", "testsrc2=size=360x640:rate=30:duration=3",
+      "-f", "lavfi", "-i", "sine=frequency=500:sample_rate=48000:duration=8",
+      "-filter_complex", "[0:v][1:v]concat=n=2:v=1:a=0[v]", "-map", "[v]", "-map", "2:a", "-c:v", "libx264", "-pix_fmt", "yuv420p", "-c:a", "aac", source]);
+    const footage = await readFile(source);
+    const io: NonNullable<Parameters<typeof render>[4]> = {
+      readObject: async () => new Response(new Uint8Array(footage)),
+      downloadDriveClip: async () => { throw new Error("Unexpected Drive access."); },
+      transcribe: async () => [],
+      plan: testRenderIo.plan,
+      changeVoice: async () => { throw new Error("Unexpected voice change."); },
+      speak: async () => { throw new Error("Unexpected speech."); },
+      putObject: async () => {},
+    };
+    const order: ReelOrder = {
+      id: "still", owner: "agent@example.com", agentName: "Test Agent", tier: "quick", price: 0, free: 1,
+      status: "editing", clips: [{ id: "hub:fixture", name: "Fixture", keys: ["fixture"] }],
+      options: { captions: false, lengthSec: 0, formats: ["instagram"] },
+      payments: [], revisions: [], outputs: [], captionLines: [], legacyCostCredits: 0, deliveryNote: null,
+      timeline: null, effects: null, version: 0, generation: 1, notes: null, stage: null, statusNote: null, question: null,
+      answer: null, queuedAt: null, pickedUpAt: null, createdAt: new Date(), updatedAt: new Date(),
+    };
+    const result = await render(order, AbortSignal.timeout(300_000), async () => {}, "still", io);
+    assert.equal(result.outputs.length, 1);
+  } finally {
+    await rm(dir, { recursive: true, force: true });
+  }
+});
