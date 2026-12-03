@@ -5,9 +5,14 @@ import { catalog } from "./reel-catalog.js";
 import * as service from "./reel.service.js";
 
 export const reelStudioRoutes = Router();
+// The effects catalog is fixed public data (template markup, names, preview paths): no session lookup, so it never
+// waits for a database connection, and the browser keeps it for 10 minutes.
+const catalogJson = JSON.stringify(catalog());
+reelStudioRoutes.get("/catalog", (_req, res) => {
+  res.set("Cache-Control", "public, max-age=600").type("application/json").send(catalogJson);
+});
 reelStudioRoutes.use(requireAuth);
 const id = z.string().regex(/^[\w-]+$/).max(128);
-reelStudioRoutes.get("/catalog", (_req, res) => { res.json(catalog()); });
 reelStudioRoutes.get("/config", async (req, res) => { res.json(await service.configuration(req.user!)); });
 reelStudioRoutes.get("/free", async (req, res) => { res.json(await service.freeInfo(req.user!, service.asQuery.parse(req.query).as)); });
 reelStudioRoutes.get("/assets", async (req, res) => { res.json(await service.assetList(req.user!, service.asQuery.parse(req.query).as)); });

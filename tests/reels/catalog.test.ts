@@ -48,3 +48,17 @@ test("parseEffects keeps provenance", () => {
   assert.equal(g.template, "title-card");
   assert.deepEqual(g.fields, { title: "Hi" });
 });
+
+test("GET /reel-studio/catalog needs no session lookup and is cacheable", async () => {
+  const { createApp } = await import("../../src/app.js");
+  const server = createApp().listen(0);
+  try {
+    const port = (server.address() as import("node:net").AddressInfo).port;
+    const res = await fetch(`http://127.0.0.1:${port}/api/v1/reel-studio/catalog`);
+    assert.equal(res.status, 200);
+    assert.match(res.headers.get("cache-control") ?? "", /max-age=\d+/);
+    assert.ok(((await res.json()) as { graphics: unknown[] }).graphics.length > 0);
+  } finally {
+    server.close();
+  }
+});
