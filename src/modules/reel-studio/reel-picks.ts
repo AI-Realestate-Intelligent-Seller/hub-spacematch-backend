@@ -1,0 +1,205 @@
+// Agent-picked effects (options.effectPicks): validation, and turning picks into exact effects once the AI has made
+// the cut. Picks are placed by code, not by the AI, so what the agent chose is what renders. Everything here works in
+// SOURCE clip time ({ clip, seconds }), like the planner's effects, so it stays attached to the words.
+import { z } from "zod";
+import { GRAPHIC_TEMPLATES, templateHtml, TRANSITION_GROUPS, ZOOM_SCALE } from "./reel-catalog.js";
+import { NO_EFFECTS, SOUNDS } from "./reel-effects.js";
+import { type EditEffects, type EditSegment, type EffectPick, type Placement, TRANSITIONS } from "./reel.model.js";
+
+const MAX_PICKS = 20;
+const MAX_GRAPHICS = 10;
+const LEAD_IN = 0.3; // effects at the start of a part land just after it begins
+const GAP = 0.1; // space between two cards
+const TRANSITION_SECONDS = 0.5;
+const ZOOM_SECONDS = 2.5;
+
+const placementSchema = z.discriminatedUnion("at", [
+  z.object({ at: z.literal("start") }),
+  z.object({ at: z.literal("end") }),
+  z.object({ at: z.literal("between") }),
+  z.object({ at: z.literal("custom"), clip: z.number().int().min(0).max(50), t: z.number().finite().min(0).max(7200) }),
+  z.object({ at: z.literal("ai") }),
+]);
+const sound = z.string().refine(s => s in SOUNDS, "Unknown sound");
+const seconds = z.number().finite().min(0.8).max(8).optional();
+
+export const effectPicksSchema = z.array(z.discriminatedUnion("kind", [
+  z.object({ kind: z.literal("transition"), style: z.enum(TRANSITIONS), placement: placementSchema, sound: sound.optional() }),
+  z.object({ kind: z.literal("zoom"), style: z.enum(["push", "punch"]), strength: z.enum(["subtle", "medium", "strong"]), placement: placementSchema, seconds }),
+  z.object({
+    kind: z.literal("graphic"), template: z.string(), animation: z.enum(["in-up", "in-left", "in-right", "pop"]),
+    fields: z.record(z.string(), z.string()), placement: placementSchema, seconds, sound: sound.optional(),
+  }).superRefine((g, ctx) => {
+    const t = GRAPHIC_TEMPLATES.find(x => x.id === g.template);
+    if (!t) return ctx.addIssue({ code: "custom", message: "Unknown graphic template" });
+    for (const [key, value] of Object.entries(g.fields)) {
+      const def = t.fields.find(d => d.key === key);
+      if (!def) ctx.addIssue({ code: "custom", message: `Unknown field ${key} for ${t.name}` });
+      else if (value.length > def.maxLength) ctx.addIssue({ code: "custom", message: `${def.label} is too long (max ${def.maxLength})` });
+    }
+  }),
+  z.object({ kind: z.literal("sfx"), sound, placement: placementSchema }),
+])).max(MAX_PICKS).refine(p => p.filter(x => x.kind === "graphic").length <= MAX_GRAPHICS, `Up to ${MAX_GRAPHICS} graphics`) as unknown as z.ZodType<EffectPick[]>;
+
+/** The planner places this one: index i here = `pick` in AiPlacement. */
+export type AiPlacement = { pick: number; clip: number; at: number };
+export const aiPicks = (picks: EffectPick[]) => picks.filter(p => p.placement.at === "ai");
+
+const mmss = (s: number) => `${Math.floor(s / 60)}:${String(Math.floor(s % 60)).padStart(2, "0")}`;
+const r2 = (n: number) => Math.round(n * 100) / 100;
+const transitionName = (type: string) => TRANSITION_GROUPS.flatMap(g => g.items).find(i => i.type === type)?.name ?? type;
+function label(p: EffectPick): string {
+  if (p.kind === "graphic") return GRAPHIC_TEMPLATES.find(t => t.id === p.template)?.name.toLowerCase() ?? "graphic";
+  if (p.kind === "transition") return `${transitionName(p.style).toLowerCase()} transition`;
+  if (p.kind === "zoom") return "zoom";
+  return `${p.sound} sound`;
+}
+const cap = (s: string) => s.charAt(0).toUpperCase() + s.slice(1);
+
+/** Cut geometry without transitions (picks are placed before transitions shift things by fractions of a second). */
+function geometry(segments: EditSegment[]) {
+  const lens = segments.map(s => s.end - s.start);
+  const starts: number[] = [];
+  let acc = 0;
+  for (const len of lens) { starts.push(acc); acc += len; }
+  const outOf = (k: number, t: number) => starts[k]! + (t - segments[k]!.start);
+  const srcOf = (out: number) => {
+    let k = starts.findIndex((s, i) => out >= s && out < s + lens[i]!);
+    if (k < 0) k = segments.length - 1;
+    return { k, clip: segments[k]!.clip, t: segments[k]!.start + Math.min(Math.max(out - starts[k]!, 0), lens[k]!) };
+  };
+  return { lens, starts, total: acc, outOf, srcOf };
+}
+
+/** A source moment on the cut: the segment that keeps it, or the nearest kept moment (moved = true). */
+function locate(segments: EditSegment[], clip: number, t: number): { k: number; t: number; moved: boolean } {
+  const k = segments.findIndex(s => s.clip === clip && t >= s.start && t < s.end);
+  if (k >= 0) return { k, t, moved: false };
+  let best = -1;
+  let dist = Infinity;
+  for (const [i, s] of segments.entries()) {
+    if (s.clip !== clip) continue;
+    const d = t < s.start ? s.start - t : t - s.end;
+    if (d < dist) { dist = d; best = i; } // strict: on a tie the earlier part wins
+  }
+  if (best < 0) return { k: 0, t: segments[0]!.start, moved: true };
+  const s = segments[best]!;
+  // Leave room after the moment so a zoom or card isn't squeezed against the end of the part.
+  return { k: best, t: Math.min(Math.max(t, s.start), Math.max(s.start, s.end - 0.5)), moved: true };
+}
+
+/** Turns agent picks into effects on the cut. aiPlacements are the planner's answers for "AI decides" picks. */
+export function resolvePicks(picks: EffectPick[], segments: EditSegment[], aiPlacements: AiPlacement[] = []): { effects: EditEffects; notes: string[] } {
+  const out: EditEffects = { ...NO_EFFECTS, zooms: [], transitions: [], graphics: [], sfx: [] };
+  const notes: string[] = [];
+  if (!segments.length) return { effects: out, notes };
+  const g = geometry(segments);
+  const last = segments.length - 1;
+  const clipChanges = segments.map((s, k) => k > 0 && s.clip !== segments[k - 1]!.clip ? k : -1).filter(k => k >= 0);
+  const ai = aiPicks(picks);
+  const pendingGraphics: { out: number; len: number; pick: Extract<EffectPick, { kind: "graphic" }> }[] = [];
+
+  /** Source moments (segment index + source t) where a non-transition pick goes. */
+  const moments = (p: EffectPick, len: number): { k: number; t: number }[] => {
+    const pl: Placement = p.placement;
+    const withMove = (clip: number, t: number) => {
+      const hit = locate(segments, clip, t);
+      if (hit.moved) notes.push(`Your ${label(p)} moved to ${mmss(g.outOf(hit.k, hit.t))} because ${mmss(t)} was trimmed.`);
+      return [{ k: hit.k, t: hit.t }];
+    };
+    switch (pl.at) {
+      case "start": return [{ k: 0, t: Math.min(segments[0]!.start + LEAD_IN, segments[0]!.end) }];
+      case "end": return [{ k: last, t: Math.max(segments[last]!.start, segments[last]!.end - len) }];
+      case "between":
+        if (!clipChanges.length) notes.push(`${cap(label(p))} "between clips" was skipped: the reel uses one continuous clip.`);
+        return clipChanges.map(k => ({ k, t: Math.min(segments[k]!.start + LEAD_IN, segments[k]!.end) }));
+      case "custom": return withMove(pl.clip, pl.t);
+      case "ai": {
+        const placed = aiPlacements.find(a => a.pick === ai.indexOf(p));
+        if (!placed) { notes.push(`${cap(label(p))} couldn't be placed.`); return []; }
+        return withMove(placed.clip, placed.at);
+      }
+    }
+  };
+
+  const addSound = (name: string | undefined, k: number, t: number) => {
+    if (name) out.sfx.push({ clip: segments[k]!.clip, at: r2(t), sound: name, source: "pick" });
+  };
+
+  for (const p of picks) {
+    if (p.kind === "transition") {
+      if (segments.length < 2) continue; // a single part has no joins; nothing to say
+      let afters: number[] = [];
+      const pl = p.placement;
+      if (pl.at === "between") afters = segments.slice(1).map((_, k) => k);
+      else if (pl.at === "start" || pl.at === "end") notes.push(`Transitions go between clips, so ${transitionName(p.style).toLowerCase()} at the ${pl.at} was skipped.`);
+      else {
+        const spot = pl.at === "custom" ? { clip: pl.clip, at: pl.t } : aiPlacements.find(a => a.pick === ai.indexOf(p));
+        if (!spot) notes.push(`${cap(label(p))} couldn't be placed.`);
+        else {
+          const hit = locate(segments, spot.clip, spot.at);
+          const s = segments[hit.k]!;
+          afters = [Math.min(Math.max(hit.t - s.start > (s.end - s.start) / 2 ? hit.k : hit.k - 1, 0), segments.length - 2)];
+        }
+      }
+      for (const after of afters) {
+        if (out.transitions.some(t => t.after === after)) continue;
+        out.transitions.push({ after, type: p.style, duration: TRANSITION_SECONDS, source: "pick" });
+        addSound(p.sound, after, Math.max(segments[after]!.start, segments[after]!.end - TRANSITION_SECONDS / 2));
+      }
+      continue;
+    }
+    if (p.kind === "zoom") {
+      const len = p.seconds ?? ZOOM_SECONDS;
+      for (const m of moments(p, len)) {
+        const s = segments[m.k]!;
+        out.zooms.push({ clip: s.clip, start: r2(m.t), end: r2(Math.min(s.end, m.t + len)), scale: ZOOM_SCALE[p.strength], style: p.style, source: "pick" });
+      }
+      continue;
+    }
+    if (p.kind === "sfx") {
+      for (const m of moments(p, 0)) addSound(p.sound, m.k, m.t);
+      continue;
+    }
+    const tpl = GRAPHIC_TEMPLATES.find(t => t.id === p.template);
+    if (!tpl) continue;
+    const len = p.seconds ?? tpl.seconds;
+    for (const m of moments(p, len)) pendingGraphics.push({ out: g.outOf(m.k, m.t), len, pick: p });
+  }
+
+  // One card on screen at a time: later cards wait for the one before; a card that no longer fits is left out.
+  pendingGraphics.sort((a, b) => a.out - b.out);
+  let busyUntil = -Infinity;
+  for (const item of pendingGraphics) {
+    const start = Math.max(item.out, busyUntil > -Infinity ? busyUntil + GAP : item.out);
+    if (start + item.len > g.total + 1e-6) {
+      notes.push(`Your ${label(item.pick)} was left out: there was no room for it after the card before it.`);
+      continue;
+    }
+    busyUntil = start + item.len;
+    const src = g.srcOf(start);
+    const p = item.pick;
+    out.graphics.push({
+      clip: src.clip, start: r2(src.t), end: r2(src.t + item.len), label: GRAPHIC_TEMPLATES.find(t => t.id === p.template)!.name,
+      html: templateHtml(p.template, p.fields, p.animation), template: p.template, animation: p.animation, fields: p.fields, source: "pick",
+    });
+    addSound(p.sound, src.k, src.t);
+  }
+  return { effects: out, notes };
+}
+
+const overlaps = (a: { clip: number; start: number; end: number }, b: { clip: number; start: number; end: number }) =>
+  a.clip === b.clip && a.start < b.end && b.start < a.end;
+
+/** Agent picks win: the AI's extras are kept only where they don't collide with a pick. */
+export function mergeEffects(picked: EditEffects, ai: EditEffects): EditEffects {
+  const tag = <T extends { source?: "pick" | "ai" }>(x: T): T => ({ ...x, source: x.source ?? "ai" });
+  return {
+    transitions: [...picked.transitions, ...ai.transitions.filter(t => !picked.transitions.some(p => p.after === t.after)).map(tag)].sort((a, b) => a.after - b.after),
+    graphics: [...picked.graphics, ...ai.graphics.filter(x => !picked.graphics.some(p => overlaps(p, x))).map(tag)],
+    zooms: [...picked.zooms, ...ai.zooms.filter(x => !picked.zooms.some(p => overlaps(p, x))).map(tag)],
+    sfx: [...picked.sfx, ...ai.sfx.map(tag)],
+    music: ai.music,
+    cleanup: ai.cleanup || picked.cleanup,
+  };
+}
