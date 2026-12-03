@@ -77,6 +77,10 @@ export function parseEffects(raw: unknown): EditEffects {
     music: z.object({ mood: z.string(), volume: z.number() }).catch(NO_EFFECTS.music),
     sfx: z.array(z.object({ clip: z.number().int(), at: z.number(), sound: z.string(), volume: z.number().optional().catch(undefined), ...source })).catch([]),
     cleanup: z.boolean().catch(false),
+    media: z.array(z.object({
+      clip: z.number().int(), start: z.number(), end: z.number(), asset: z.string().regex(/^hub:[\w-]+$/), fit: z.enum(["cover", "contain"]).catch("cover"),
+      motion: z.enum(["kenburns", "none"]).catch("kenburns"), label: z.string().catch("Photo or clip"), ...source,
+    })).optional().catch(undefined),
   }).safeParse(raw ?? {});
   return r.success ? r.data : NO_EFFECTS;
 }
@@ -103,6 +107,8 @@ export type MappedEffects = {
   zooms: Map<number, { a: number; b: number; scale: number; style: "push" | "punch"; focus?: ZoomFocus }[]>;
   graphics: { start: number; end: number; label: string; html: string }[];
   sfx: { at: number; sound: string; volume?: number }[];
+  /** The agent's photos/clips on the reel's clock. */
+  media: { start: number; end: number; asset: string; fit: "cover" | "contain"; motion: "kenburns" | "none" }[];
   music: { file: string; volume: number; mood: string } | null;
   cleanup: boolean;
   notes: string[];
@@ -161,6 +167,15 @@ export function mapEffects(effects: EditEffects, segments: EditSegment[]): Mappe
     if (end - start >= 0.5) graphics.push({ start, end, label: g.label.slice(0, 80) || "graphic", html: sanitizeScene(g.html) });
   }
 
+  const media: MappedEffects["media"] = [];
+  for (const m of (effects.media ?? []).slice(0, 12)) {
+    const hit = toOut(m.clip, m.start);
+    if (!hit) continue;
+    const start = Math.round(hit.out * 100) / 100;
+    const end = Math.round(Math.min(runningTime, start + Math.min(Math.max(m.end - m.start, 0.5), 15)) * 100) / 100;
+    if (end - start >= 0.5) media.push({ start, end, asset: m.asset, fit: m.fit, motion: m.motion });
+  }
+
   const sfx: MappedEffects["sfx"] = [];
   for (const e of effects.sfx.slice(0, 30)) {
     const hit = toOut(e.clip, e.at);
@@ -175,7 +190,7 @@ export function mapEffects(effects: EditEffects, segments: EditSegment[]): Mappe
     if (track) music = { file: join(lib.dir, track.file), volume: Math.min(Math.max(effects.music.volume, 0.05), 0.4), mood: track.mood };
     else notes.push("Music was requested, but the music library has no tracks yet.");
   }
-  return { joins, outStarts, runningTime, zooms, graphics, sfx, music, cleanup: effects.cleanup, notes };
+  return { joins, outStarts, runningTime, zooms, graphics, sfx, media, music, cleanup: effects.cleanup, notes };
 }
 
 /**

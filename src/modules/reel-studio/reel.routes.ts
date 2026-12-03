@@ -30,7 +30,20 @@ reelStudioRoutes.use(requireAuth);
 const id = z.string().regex(/^[\w-]+$/).max(128);
 reelStudioRoutes.get("/config", async (req, res) => { res.json(await service.configuration(req.user!)); });
 reelStudioRoutes.get("/free", async (req, res) => { res.json(await service.freeInfo(req.user!, service.asQuery.parse(req.query).as)); });
-reelStudioRoutes.get("/assets", async (req, res) => { res.json(await service.assetList(req.user!, service.asQuery.parse(req.query).as)); });
+reelStudioRoutes.get("/music", (_req, res) => { res.json(service.musicTracks()); });
+reelStudioRoutes.get("/music/:track", (req, res) => {
+  const file = service.musicFile(id.parse(req.params.track));
+  if (!file) {
+    res.status(404).json({ error: "Track not found." });
+    return;
+  }
+  res.set("Cache-Control", "private, max-age=3600").sendFile(file);
+});
+const assetKinds = { video: ["video"], image: ["image"], audio: ["audio"], media: ["image", "video"] } as const;
+reelStudioRoutes.get("/assets", async (req, res) => {
+  const kind = z.enum(["video", "image", "audio", "media"]).catch("video").parse(req.query.kind);
+  res.json(await service.assetList(req.user!, service.asQuery.parse(req.query).as, [...assetKinds[kind]]));
+});
 reelStudioRoutes.get("/drive", async (req, res) => { res.json(await service.driveList(req.user!, service.asQuery.parse(req.query).as)); });
 reelStudioRoutes.post("/assets", async (req, res) => { res.status(201).json(await service.beginUpload(req.user!, service.uploadBody.parse(req.body))); });
 reelStudioRoutes.post("/assets/:id/complete", async (req, res) => { res.json(await service.finishUpload(req.user!, id.parse(req.params.id), service.asQuery.parse(req.body).as)); });

@@ -1,3 +1,4 @@
+import { join } from "node:path";
 import { and, desc, eq, inArray, sql } from "drizzle-orm";
 import { deleteVoiceAt, getVoice, REEL_CLONE, saveVoice } from "./reel-voice.js";
 import { z } from "zod";
@@ -10,7 +11,7 @@ import { newId, randomString } from "../../utils/id.js";
 import { enqueue } from "../jobs/job.service.js";
 import { users } from "../users/user.model.js";
 import { driveClips } from "./reel-drive.js";
-import { NO_EFFECTS } from "./reel-effects.js";
+import { musicLibrary, NO_EFFECTS } from "./reel-effects.js";
 import { acceptEditedEffects, cutJoins, editedEffectsSchema, effectPicksSchema, effectsForEditor } from "./reel-picks.js";
 import { type Clip, type Payment, type ReelOrder, type Revision, reelAssets, reelOrders } from "./reel.model.js";
 
@@ -71,7 +72,9 @@ export async function configuration(actor: AuthUser) {
   return { isStaff, isAdmin: isStaff, canConfirm: canConfirm(actor), canTestPayments: canTest(actor), toConfirm: count?.n ?? 0, zelleTo: config.reelStudio.recipient ?? "", myCell: (await account(actor)).phone, agents };
 }
 
-export const uploadBody = z.object({ name: z.string().trim().min(1).max(180), size: z.number().int().min(1).max(MAX_CLIP_BYTES), mimeType: z.string().regex(/^(video|audio)\/[\w.+-]+$/), as: z.email().optional() });
+export const uploadBody = z.object({ name: z.string().trim().min(1).max(180), size: z.number().int().min(1).max(MAX_CLIP_BYTES), mimeType: z.string().regex(/^((video|audio)\/[\w.+-]+|image\/(jpeg|png|webp))$/), as: z.email().optional() });
+/** What an upload is used as: video = clips and cutaways, image = photos, audio = voice recordings and music. */
+export const assetKindOf = (mimeType: string) => mimeType.startsWith("audio/") ? "audio" : mimeType.startsWith("image/") ? "image" : "video";
 export async function beginUpload(actor: AuthUser, input: z.infer<typeof uploadBody>) {
   const { owner } = await account(actor, input.as);
   const id = newId();
@@ -98,12 +101,21 @@ export async function finishUpload(actor: AuthUser, id: string, as?: string) {
   return { id: `hub:${id}`, name: asset.name, link: "hub", size: asset.size, mimeType: asset.mimeType };
 }
 
-export async function assetList(actor: AuthUser, as?: string) {
+export async function assetList(actor: AuthUser, as?: string, kinds: ("video" | "image" | "audio")[] = ["video"]) {
   const { owner } = await account(actor, as);
-  const assets = await getOrm().select().from(reelAssets).where(and(eq(reelAssets.owner, owner), eq(reelAssets.ready, 1))).orderBy(desc(reelAssets.createdAt)).limit(100);
-  // Audio uploads are "My voice" recordings, not clips.
-  return assets.filter(a => !a.mimeType.startsWith("audio/")).map(a => ({ id: `hub:${a.id}`, name: a.name, mimeType: a.mimeType, size: a.size, link: "hub" }));
+  const assets = await getOrm().select().from(reelAssets).where(and(eq(reelAssets.owner, owner), eq(reelAssets.ready, 1))).orderBy(desc(reelAssets.createdAt)).limit(200);
+  // Default: clips only (audio uploads are voice recordings or music; images are photos for cutaways).
+  return assets.filter(a => kinds.includes(assetKindOf(a.mimeType))).map(a => ({ id: `hub:${a.id}`, name: a.name, mimeType: a.mimeType, size: a.size, link: "hub" }));
 }
+/** The licensed music library for the order form (listen links stream through the API). */
+export const musicTracks = () => musicLibrary().tracks.map(t => ({ id: t.id, title: t.title ?? t.id, mood: t.mood, url: `/api/v1/reel-studio/music/${t.id}` }));
+/** A library track's file on disk, or null. */
+export function musicFile(id: string): string | null {
+  const library = musicLibrary();
+  const track = library.tracks.find(t => t.id === id);
+  return track ? join(library.dir, track.file) : null;
+}
+
 export async function driveList(actor: AuthUser, as?: string) {
   const { owner, driveFolderId } = await account(actor, as);
   return { email: owner, checkedAt: Date.now(), files: await driveClips(owner, driveFolderId) };
@@ -149,9 +161,18 @@ export const placeBody = z.object({
     lengthSec: z.number().finite().refine(n => n === 0 || (n >= 15 && n <= 60), "Choose 15–60 seconds or full length"),
     /** Effects the agent picked (placed exactly after the cut; see reel-picks.ts). */
     effectPicks: effectPicksSchema.optional(),
+    /** Music under the reel: a library track or the agent's own upload; volume 0.05–1 (ducked under speech). */
+    soundtrack: z.discriminatedUnion("source", [
+      z.object({ source: z.literal("library"), track: z.string().max(80), volume: z.number().min(0.05).max(1) }),
+      z.object({ source: z.literal("upload"), asset: z.string().regex(/^hub:[\w-]+$/), volume: z.number().min(0.05).max(1) }),
+    ]).optional(),
     sample: z.object({ storageId: z.string().max(128), fileName: z.string().max(180).optional(), size: z.number().optional(), match: z.array(z.enum(["edit", "story"])).max(2) }).optional(),
   }),
-  clips: z.array(z.object({ id: z.string().regex(/^(hub|drive):[\w-]+$/).max(160), role: z.string().max(30).optional() })).min(1).max(10),
+  clips: z.array(z.object({
+    id: z.string().regex(/^(hub|drive):[\w-]+$/).max(160), role: z.string().max(30).optional(),
+    audio: z.enum(["keep", "mute"]).optional(), volume: z.number().min(0).max(2).optional(),
+    trim: z.object({ start: z.number().min(0), end: z.number().positive() }).refine(t => t.end - t.start >= 0.5, "A trimmed clip must keep at least half a second").optional(),
+  })).min(1).max(10),
   notes: z.string().max(1500).optional(), as: z.email().optional(),
 });
 
@@ -197,6 +218,21 @@ export async function place(actor: AuthUser, input: z.infer<typeof placeBody>) {
   });
   const reference = sample?.storageId ? assets.find(a => a.id === sample.storageId?.replace(/^hub:/, "")) : undefined;
   if (sample?.storageId && !reference) throw badRequest("The reference upload is unavailable.");
+  // The agent's music and cutaway photos/clips: must be their own finished uploads of the right kind.
+  const soundtrack = input.options.soundtrack;
+  if (soundtrack?.source === "library" && !musicLibrary().tracks.some(t => t.id === soundtrack.track)) throw badRequest("That music track is no longer in the library.");
+  const wanted = new Map<string, "audio" | "visual">();
+  if (soundtrack?.source === "upload") wanted.set(soundtrack.asset, "audio");
+  for (const p of input.options.effectPicks ?? []) if (p.kind === "media") wanted.set(p.asset, "visual");
+  const mediaRows = wanted.size ? await getOrm().select().from(reelAssets)
+    .where(and(eq(reelAssets.owner, owner), eq(reelAssets.ready, 1), inArray(reelAssets.id, [...wanted.keys()].map(k => k.slice(4))))) : [];
+  for (const [assetId, use] of wanted) {
+    const row = mediaRows.find(a => `hub:${a.id}` === assetId);
+    if (!row) throw badRequest("A photo, clip or music file you picked is no longer available.");
+    const kind = assetKindOf(row.mimeType);
+    if (use === "audio" ? kind !== "audio" : kind === "audio") throw badRequest(use === "audio" ? "Pick an audio file for the music." : "Pick a photo or video to show on screen.");
+  }
+  const media = Object.fromEntries(mediaRows.map(a => [`hub:${a.id}`, { keys: Array.from({ length: a.parts }, (_, part) => assetKey(a.id, part)), mimeType: a.mimeType, name: a.name }]));
   return getOrm().transaction(async tx => {
     await tx.execute(sql`select pg_advisory_xact_lock(hashtext(${owner}))`);
     const id = input.requestId;
@@ -205,7 +241,7 @@ export async function place(actor: AuthUser, input: z.infer<typeof placeBody>) {
     if (existing) throw conflict("The order identifier is already in use.");
     const free = !input.testPayment && (await remaining(owner, tx)) > 0;
     const now = new Date();
-    const options = { ...input.options, agentPhone: phone, photoKey, lengthSec: tier.seconds === null ? input.options.lengthSec : Math.min(input.options.lengthSec || tier.seconds, tier.seconds), formats: [...new Set(input.options.formats)],
+    const options = { ...input.options, ...(Object.keys(media).length ? { media } : {}), agentPhone: phone, photoKey, lengthSec: tier.seconds === null ? input.options.lengthSec : Math.min(input.options.lengthSec || tier.seconds, tier.seconds), formats: [...new Set(input.options.formats)],
       sampleKeys: reference ? Array.from({ length: reference.parts }, (_, part) => assetKey(reference.id, part)) : undefined };
     await tx.insert(reelOrders).values({
       id, owner, agentName: name, tier: input.tier, price: free ? 0 : tier.price, free: +free, status: free ? "queued" : "awaiting_payment",

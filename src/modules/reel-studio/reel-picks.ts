@@ -13,6 +13,7 @@ const LEAD_IN = 0.3; // effects at the start of a part land just after it begins
 const GAP = 0.1; // space between two cards
 const TRANSITION_SECONDS = 0.5;
 const ZOOM_SECONDS = 2.5;
+const MEDIA_SECONDS = 3;
 
 const placementSchema = z.discriminatedUnion("at", [
   z.object({ at: z.literal("start") }),
@@ -47,7 +48,22 @@ export const effectPicksSchema = z.array(z.discriminatedUnion("kind", [
     }
   }),
   z.object({ kind: z.literal("sfx"), sound, placement: placementSchema, volume: z.number().finite().min(0.1).max(2).optional() }),
+  z.object({
+    kind: z.literal("media"), asset: z.string().regex(/^hub:[\w-]+$/).max(80), placement: placementSchema,
+    seconds: z.number().finite().min(1).max(15).optional(), fit: z.enum(["cover", "contain"]).optional(),
+    motion: z.enum(["kenburns", "none"]).optional(), hint: z.string().trim().max(120).optional(),
+  }),
 ])).max(MAX_PICKS).refine(p => p.filter(x => x.kind === "graphic").length <= MAX_GRAPHICS, `Up to ${MAX_GRAPHICS} graphics`) as unknown as z.ZodType<EffectPick[]>;
+
+/** Set times are typed against the whole clip; a trimmed clip starts at trim.start, so they move back by it. */
+export function shiftForTrims(picks: EffectPick[], clips: { trim?: { start: number; end: number } }[]): EffectPick[] {
+  const move = (x: { clip: number; t: number }) => ({ ...x, t: r2(Math.max(0, x.t - (clips[x.clip]?.trim?.start ?? 0))) });
+  return picks.map(p => {
+    if (p.placement.at !== "custom") return p;
+    const { also, ...first } = p.placement;
+    return { ...p, placement: { ...first, ...move(first), ...(also ? { also: also.map(move) } : {}) } } as EffectPick;
+  });
+}
 
 /** The planner places this one: index i here = `pick` in AiPlacement. */
 export type AiPlacement = { pick: number; clip: number; at: number };
@@ -60,6 +76,7 @@ function label(p: EffectPick): string {
   if (p.kind === "graphic") return GRAPHIC_TEMPLATES.find(t => t.id === p.template)?.name.toLowerCase() ?? "graphic";
   if (p.kind === "transition") return `${transitionName(p.style).toLowerCase()} transition`;
   if (p.kind === "zoom") return "zoom";
+  if (p.kind === "media") return "photo or clip";
   return `${p.sound} sound`;
 }
 const cap = (s: string) => s.charAt(0).toUpperCase() + s.slice(1);
@@ -115,14 +132,14 @@ export function resolvePicks(picks: EffectPick[], segments: EditSegment[], aiPla
   // Long parts first (the first part only when it's all there is): where an AI-decides zoom or card lands by default.
   const roomy = segments.map((s, k) => ({ k, len: s.end - s.start })).filter(x => segments.length === 1 || x.k > 0 || !startCard)
     .sort((a, b) => b.len - a.len || a.k - b.k);
-  const used = { zoom: 0, graphic: 0, sfx: 0 };
+  const used = { zoom: 0, graphic: 0, sfx: 0, media: 1 };
   const fallback = (p: EffectPick, len: number): { k: number; t: number }[] => {
     if (p.kind === "sfx") {
       const k = changes[used.sfx++ % Math.max(changes.length, 1)];
       return [k === undefined ? startOf(0) : startOf(k)];
     }
     if (p.kind === "graphic" && !startCard && used.graphic === 0) { used.graphic++; return [startOf(0)]; }
-    const n = p.kind === "zoom" ? used.zoom++ : used.graphic++;
+    const n = p.kind === "zoom" ? used.zoom++ : p.kind === "media" ? used.media++ : used.graphic++;
     const pick = roomy[n % Math.max(roomy.length, 1)] ?? { k: 0, len: segments[0]!.end - segments[0]!.start };
     const s = segments[pick.k]!;
     return [{ k: pick.k, t: r2(s.start + Math.max(LEAD_IN, (pick.len - len) / 2)) }];
@@ -204,6 +221,14 @@ export function resolvePicks(picks: EffectPick[], segments: EditSegment[], aiPla
       for (const m of moments(p, 0)) addSound(p.sound, m.k, m.t, p.volume);
       continue;
     }
+    if (p.kind === "media") {
+      const len = p.seconds ?? MEDIA_SECONDS;
+      for (const m of moments(p, len)) {
+        // Shown for its full time on the reel (it may run past the end of the part it starts in).
+        (out.media ??= []).push({ clip: segments[m.k]!.clip, start: r2(m.t), end: r2(m.t + len), asset: p.asset, fit: p.fit ?? "cover", motion: p.motion ?? "kenburns", label: "Photo or clip", source: "pick" });
+      }
+      continue;
+    }
     const tpl = GRAPHIC_TEMPLATES.find(t => t.id === p.template);
     if (!tpl) continue;
     const len = p.seconds ?? tpl.seconds;
@@ -278,12 +303,12 @@ export function reanchorTransitions(transitions: EditEffects["transitions"], old
 /** Only the agent's own effects (picks and modal edits); used when the cut is re-planned. */
 export const agentOnly = (e: EditEffects): EditEffects => ({
   ...e, transitions: e.transitions.filter(x => x.source === "pick"), graphics: e.graphics.filter(x => x.source === "pick"),
-  zooms: e.zooms.filter(x => x.source === "pick"), sfx: e.sfx.filter(x => x.source === "pick"),
+  zooms: e.zooms.filter(x => x.source === "pick"), sfx: e.sfx.filter(x => x.source === "pick"), media: e.media?.filter(x => x.source === "pick"),
 });
 /** What the planner sees as "previous effects": its own, never the agent's (code places those). */
 export const aiOnly = (e: EditEffects): EditEffects => ({
   ...e, transitions: e.transitions.filter(x => x.source !== "pick"), graphics: e.graphics.filter(x => x.source !== "pick"),
-  zooms: e.zooms.filter(x => x.source !== "pick"), sfx: e.sfx.filter(x => x.source !== "pick"),
+  zooms: e.zooms.filter(x => x.source !== "pick"), sfx: e.sfx.filter(x => x.source !== "pick"), media: e.media?.filter(x => x.source !== "pick"),
 });
 
 const overlaps = (a: { clip: number; start: number; end: number }, b: { clip: number; start: number; end: number }) =>
@@ -299,6 +324,7 @@ export function mergeEffects(picked: EditEffects, ai: EditEffects): EditEffects 
     sfx: [...picked.sfx, ...ai.sfx.filter(x => !picked.sfx.some(p => p.sound === x.sound && p.clip === x.clip && Math.abs(p.at - x.at) <= 0.6)).map(tag)],
     music: ai.music,
     cleanup: ai.cleanup || picked.cleanup,
+    ...(picked.media?.length || ai.media?.length ? { media: [...(picked.media ?? []), ...(ai.media ?? [])] } : {}),
   };
 }
 

@@ -1,6 +1,6 @@
 import { execFile } from "node:child_process";
 import { createWriteStream } from "node:fs";
-import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { mkdtemp, readFile, rename, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { fileURLToPath } from "node:url";
 import { join } from "node:path";
@@ -13,7 +13,7 @@ import { config } from "../../config/index.js";
 import { putObject, signedDownloadUrl } from "../../integrations/storage/storage.client.js";
 import { downloadDriveClip } from "./reel-drive.js";
 import { fishSpeak } from "./reel-voice.js";
-import { type AiPlacement, agentEffects, aiOnly, aiPicks, effectPicksSchema, mergeEffects } from "./reel-picks.js";
+import { type AiPlacement, agentEffects, aiOnly, aiPicks, effectPicksSchema, mergeEffects, shiftForTrims } from "./reel-picks.js";
 import { parseSceneLog, sceneArgs, sceneTimes, splitAtScenes } from "./reel-scenes.js";
 import { isStudioTransition, renderStudioTransition } from "./reel-studio-transitions.js";
 import { effectsJsonSchema, FPS, joinGraph, studioSeconds, type MappedEffects, mapEffects, musicLibrary, NO_EFFECTS, parseEffects, renderGraphic, SOUNDS, zoomFilter } from "./reel-effects.js";
@@ -120,6 +120,7 @@ const plannerInstructions = [
   "Graphic placement (mandatory): the canvas is 1080 wide; keep x between 60 and 1020. Never cover the speaker's face: in a talking-head or selfie shot the face sits roughly y 150-950, so put cards in the band y 1000-1380, or as a slim banner at y 60-200. Never use the caption band (captionSpot low: y 1440-1700; mid: y 1050-1350, then use y 1400-1650 instead; high: y 250-700, then use y 1000-1380) and never put two graphics on screen at once. Cards at most 960 wide and 420 tall. Duration 1.5-5 s (end - start).",
   "Graphic content: use the real words and facts from the transcript and the notes (names, tools, steps); NEVER placeholder text like 'caption goes here' or 'lorem ipsum'. Short: 2-8 words per line, at most 3 lines. Don't repeat the order's headline (options.title), it is already shown. Draw generic look-alike UI (an AI chat card, a phone upload screen, a social post), never real logos or trademarks.",
   "requiredEffects are effects the agent picked with \"AI decides\" timing: place EVERY one by returning placements [{pick, clip, at}] (pick = its index, at = source seconds inside a kept segment). Choose the moment that makes the reel look edited by a pro: a transition at a scene change (code adds it at every scene change; your spot is used when there are none) (clips[].sceneChanges, where the footage changes to a new shot), a zoom on the key action or the most important line, a title or name card in the first seconds, a call-to-action card near the end, a sound on a scene change or reveal. In footage without speech, use the labeled frames and sceneChanges to find those moments. Do not also add them to effects. reservedMoments are where the agent's other picks already sit: don't put your own graphics, zooms or transitions there.",
+  "A required effect that is a photo or clip shown full-screen has showWhen: the agent's description of when it belongs (e.g. \"when I talk about the parks\"); place it at the moment the speaker says that (use the transcript words), not anywhere else.",
   "clips[].sceneChanges are the source seconds where the footage cuts to a different shot. The cut is split at them automatically (so transitions can go there); keep the scenes in order and don't drop a whole scene unless asked.",
   "music: a mood from the library (or \"none\"), volume 0.1-0.25 (0.15 is a typical background bed, 0.25 for an energetic beat); it is ducked under the voice automatically. sfx: sounds from the pack at the moment they should hit (a whoosh on a wipe, a pop or click when a card appears, a chime on a reveal, a tap on a tap). cleanup: true when asked to balance exposure/color or reduce noise.",
 ].join(" ");
@@ -234,7 +235,9 @@ type Planned = { segments: EditSegment[]; effects: EditEffects; placements: AiPl
 async function plan(order: ReelOrder, clips: PlannerClip[], length: number, referenceFrames: Frame[], signal: AbortSignal): Promise<Planned> {
   const picks = orderPicks(order);
   const describe = (p: EffectPick) => p.kind === "graphic" ? { kind: p.kind, template: p.template, fields: p.fields, seconds: p.seconds }
-    : p.kind === "transition" ? { kind: p.kind, style: p.style } : p.kind === "zoom" ? { kind: p.kind, style: p.style, strength: p.strength } : { kind: p.kind, sound: p.sound };
+    : p.kind === "transition" ? { kind: p.kind, style: p.style } : p.kind === "zoom" ? { kind: p.kind, style: p.style, strength: p.strength }
+    : p.kind === "media" ? { kind: "photo or clip shown full-screen over the speaker", file: (order.options.media as Record<string, { name?: string }> | undefined)?.[p.asset]?.name, showWhen: p.hint, seconds: p.seconds ?? 3 }
+    : { kind: p.kind, sound: p.sound };
   const fullLength = !(Number(order.options.lengthSec) > 0);
   const moods = [...new Set(musicLibrary().tracks.map(t => t.mood))];
   const style = (order.options.renderStyle ?? {}) as { bg?: string; accent?: string; text?: string };
@@ -376,6 +379,10 @@ export async function render(order: ReelOrder, signal: AbortSignal, stage: (name
       await streamTo(join(dir, target), await io.readObject(key, signal), part > 0, signal);
     }
   };
+  // Set times were typed against whole clips; trimmed clips start later, so the times move with the trim.
+  if (order.clips.some(c => c.trim) && Array.isArray(order.options.effectPicks)) {
+    order = { ...order, options: { ...order.options, effectPicks: shiftForTrims(orderPicks(order), order.clips) } };
+  }
   try {
     const last = order.revisions.at(-1);
     const captionOnly = last?.kind === "captions" && order.timeline;
@@ -388,6 +395,12 @@ export async function render(order: ReelOrder, signal: AbortSignal, stage: (name
       const source = `source-${i}.video`;
       if (clip.driveId) await streamTo(join(dir, source), await io.downloadDriveClip(clip.driveId), false, signal);
       else await fetchParts(clip.keys ?? [], source);
+      if (clip.trim) {
+        // Only the part of the clip the agent kept; everything after this sees the trimmed clip.
+        await ff(["-ss", clip.trim.start.toFixed(3), "-to", clip.trim.end.toFixed(3), "-i", source, "-map", "0:v:0", "-map", "0:a?",
+          "-c:v", "libx264", "-preset", "veryfast", "-crf", "17", "-c:a", "aac", "-b:a", "192k", `trimmed-${i}.mp4`]);
+        await rename(join(dir, `trimmed-${i}.mp4`), join(dir, source));
+      }
       const probe = await call("ffprobe", ["-v", "error", "-show_entries", "stream=codec_type,color_transfer,width,height:stream_side_data=rotation:format=duration", "-of", "json", source])
         .catch(error => { if (signal.aborted) throw error; throw new ReelNeedsInfo(`Could you upload a playable copy of ${clip.name}?`); });
       const info = z.object({
@@ -402,7 +415,8 @@ export async function render(order: ReelOrder, signal: AbortSignal, stage: (name
       const rotation = video.side_data_list?.find(item => item.rotation !== undefined)?.rotation ?? 0;
       const rotated = Math.abs(rotation) % 180 === 90;
       const landscape = !!video.width && !!video.height && (rotated ? video.height > video.width : video.width > video.height);
-      const hasAudio = info.streams.some(s => s.codec_type === "audio");
+      // A muted clip is treated as silent: not transcribed, no captions, silence in the cut.
+      const hasAudio = clip.audio !== "mute" && info.streams.some(s => s.codec_type === "audio");
       let words: Word[] = [];
       const frames: Frame[] = [];
       if (!captionOnly) {
@@ -464,6 +478,20 @@ export async function render(order: ReelOrder, signal: AbortSignal, stage: (name
     }
     // Effects the notes asked for, mapped onto the cut (transitions overlap neighbours, so they shorten the running time).
     const fx: MappedEffects = mapEffects(planned.effects, timeline);
+    // The agent's music choice (library track or their own upload) replaces whatever the AI picked.
+    const soundtrack = order.options.soundtrack as { source: "library"; track: string; volume: number } | { source: "upload"; asset: string; volume: number } | undefined;
+    const mediaFiles = (order.options.media ?? {}) as Record<string, { keys: string[]; mimeType: string; name?: string }>;
+    if (soundtrack?.source === "library") {
+      const library = musicLibrary();
+      const track = library.tracks.find(t => t.id === soundtrack.track);
+      if (track) fx.music = { file: join(library.dir, track.file), volume: soundtrack.volume, mood: track.mood };
+      else fx.notes.push("The music track you picked is no longer in the library, so the reel has no music.");
+    } else if (soundtrack?.source === "upload" && mediaFiles[soundtrack.asset]) {
+      await fetchParts(mediaFiles[soundtrack.asset]!.keys, "soundtrack.audio");
+      fx.music = { file: join(dir, "soundtrack.audio"), volume: soundtrack.volume, mood: "custom" };
+    }
+    /** No clip has sound of its own (all muted or silent): the music is the soundtrack, not a bed under a voice. */
+    const voiceless = clips.every(c => !c.hasAudio);
     const notes = [...pickNotes, ...fx.notes];
     const runningTime = fx.runningTime;
     let captions = captionOnly
@@ -516,7 +544,9 @@ export async function render(order: ReelOrder, signal: AbortSignal, stage: (name
       const color = clip.hdr ? "zscale=t=linear:npl=100,format=gbrpf32le,zscale=p=bt709,tonemap=hable,zscale=t=bt709:m=bt709:r=tv," : "";
       const zoom = zoomFilter(fx.zooms.get(i));
       const grade = fx.cleanup ? ",eq=contrast=1.04:saturation=1.08:gamma=1.02,unsharp=5:5:0.35" : "";
-      const denoise = fx.cleanup ? ["-af", "highpass=f=80,afftdn=nf=-25"] : [];
+      const gain = order.clips[s.clip]?.volume;
+      const audioFilters = [fx.cleanup && "highpass=f=80,afftdn=nf=-25", clip.hasAudio && gain !== undefined && gain !== 1 && `volume=${gain.toFixed(2)}`].filter(Boolean);
+      const denoise = audioFilters.length ? ["-af", audioFilters.join(",")] : [];
       await ff(["-ss", String(s.start), "-i", `source-${s.clip}.video`, ...silent, "-t", String(s.end - s.start),
         "-map", "0:v:0", "-map", silent.length ? "1:a:0" : "0:a:0", "-vf", `${color}${framing}${zoom}${grade},${frameFormat}`, ...denoise,
         ...videoCodec, "-c:a", "aac", "-ar", "48000", "-ac", "2", `segment-${i}.mp4`]);
@@ -607,6 +637,35 @@ export async function render(order: ReelOrder, signal: AbortSignal, stage: (name
     const overlay: string[] = [];
     let lastVideo = "0:v";
     let imageIndex = 1;
+    // The agent's photos and clips, full-screen over the reel (the voice carries on underneath); cards go on top.
+    for (const [n, m] of fx.media.entries()) {
+      const file = mediaFiles[m.asset];
+      if (!file) continue;
+      const seconds = m.end - m.start;
+      try {
+        await fetchParts(file.keys, `media-${n}.src`);
+        const image = file.mimeType.startsWith("image/");
+        const frames = Math.round(seconds * FPS);
+        // Photos always drift a little (a still frame would fail the frozen-shot check); "kenburns" is a clear push-in.
+        const push = m.motion === "kenburns" ? 0.1 : 0.02;
+        const motion = image ? `,scale=2160:3840,zoompan=z='1+${push}*on/${frames}':d=1:x='iw/2-(iw/zoom/2)':y='ih/2-(ih/zoom/2)':s=1080x1920:fps=${FPS}` : "";
+        const fit = m.fit === "contain"
+          ? `split[a][b];[a]scale=1080:1920:force_original_aspect_ratio=increase,crop=1080:1920,boxblur=30[bg];[b]scale=1080:1920:force_original_aspect_ratio=decrease[fg];[bg][fg]overlay=(W-w)/2:(H-h)/2`
+          : "scale=1080:1920:force_original_aspect_ratio=increase,crop=1080:1920";
+        await ff([...(image ? ["-loop", "1", "-framerate", String(FPS)] : []), "-t", seconds.toFixed(3), "-i", `media-${n}.src`, "-an",
+          "-filter_complex", `[0:v]${fit},setsar=1${motion},fps=${FPS},format=yuv420p[out]`, "-map", "[out]", "-t", seconds.toFixed(3), ...videoCodec, `media-${n}.mp4`]);
+      } catch (error) {
+        signal.throwIfAborted();
+        logger.warn("Reel media failed", { orderId: order.id, error: String(error) });
+        notes.push(`Your ${file.name ?? "photo or clip"} couldn't be used and was left out.`);
+        continue;
+      }
+      const fade = Math.min(0.25, seconds / 4);
+      inputs.push("-i", `media-${n}.mp4`);
+      overlay.push(`[${imageIndex++}:v]format=yuva420p,fade=t=in:st=0:d=${fade.toFixed(2)}:alpha=1,fade=t=out:st=${(seconds - fade).toFixed(2)}:d=${fade.toFixed(2)}:alpha=1,setpts=PTS-STARTPTS+${m.start.toFixed(3)}/TB[m${n}];`
+        + `[${lastVideo}][m${n}]overlay=0:0:eof_action=pass:enable='between(t,${m.start.toFixed(3)},${m.end.toFixed(3)})'[vm${n}]`);
+      lastVideo = `vm${n}`;
+    }
     // Custom animated graphics, filmed from the AI's HTML scenes; a scene that fails is left out, never the whole reel.
     for (const [n, g] of fx.graphics.entries()) {
       try {
@@ -645,7 +704,8 @@ export async function render(order: ReelOrder, signal: AbortSignal, stage: (name
       // Tracks are mastered at very different loudness, so normalise each to a bed level first: the planner's volume
       // (0.05–0.4) maps to −27…−17 LUFS before ducking. Measured under speech after the gentle duck: 0.15 ≈ 15 dB and
       // 0.25 ≈ 12 dB under the voice, so the music is clearly there but never competes with the words.
-      const bed = (-27 + ((fx.music.volume - 0.05) / 0.35) * 10).toFixed(1);
+      // With no voice the music is the soundtrack itself: volume 0.05–1 maps to −26…−14 LUFS.
+      const bed = (voiceless ? -26 + fx.music.volume * 12 : Math.min(-12, -27 + ((fx.music.volume - 0.05) / 0.35) * 10)).toFixed(1);
       mix.push(`[${m}:a]aresample=48000,aformat=channel_layouts=stereo,atrim=0:${total.toFixed(2)},asetpts=N/SR/TB,loudnorm=I=${bed}:TP=-3:LRA=11,aresample=48000,afade=t=in:d=1,afade=t=out:st=${Math.max(0, total - 1.5).toFixed(2)}:d=1.5[music]`);
       mix.push("[music][side]sidechaincompress=threshold=0.05:ratio=2.5:attack=20:release=400[ducked]");
       layers.push("[ducked]");

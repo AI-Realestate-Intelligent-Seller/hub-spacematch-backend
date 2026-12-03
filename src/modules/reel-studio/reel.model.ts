@@ -1,6 +1,7 @@
 import { bigint, index, integer, jsonb, pgTable, text, timestamp } from "drizzle-orm/pg-core";
 
-export type Clip = { id: string; name: string; role?: string; keys?: string[]; driveId?: string };
+/** audio: keep or mute this clip's own sound; volume 0–2 (1 = as recorded); trim = the part of the clip to use (seconds). */
+export type Clip = { id: string; name: string; role?: string; keys?: string[]; driveId?: string; audio?: "keep" | "mute"; volume?: number; trim?: { start: number; end: number } };
 export type Payment = { code: string; amount: number; kind: "order" | "revision"; status: "awaiting" | "sent" | "confirmed"; sentAt?: number; confirmedAt?: number; confirmedBy?: string; note?: string; test?: boolean };
 export type Caption = { i: number; start: number; end: number; text: string };
 export type Revision = { note: string; at?: number; paid: boolean; kind?: "captions" | "effects"; edits?: { i: number; text: string }[]; effects?: EditEffects };
@@ -40,6 +41,8 @@ export type EditEffects = {
   sfx: ({ clip: number; at: number; sound: string; volume?: number } & Provenance)[];
   /** Automatic color balance + voice noise reduction. */
   cleanup: boolean;
+  /** The agent's own photos or clips shown full-screen over the reel (the speaker keeps talking underneath). */
+  media?: ({ clip: number; start: number; end: number; asset: string; fit: "cover" | "contain"; motion: "kenburns" | "none"; label: string } & Provenance)[];
 };
 
 /** Where an agent wants a picked effect: times are SOURCE clip seconds for "custom". */
@@ -49,7 +52,9 @@ export type EffectPick =
   | { kind: "transition"; style: Transition; placement: Placement; sound?: string; duration?: number }
   | { kind: "zoom"; style: "push" | "punch"; strength: ZoomStrength; placement: Placement; seconds?: number; focus?: ZoomFocus }
   | { kind: "graphic"; template: string; animation: GraphicAnimation; fields: Record<string, string>; placement: Placement; seconds?: number; sound?: string; style?: CardStyle }
-  | { kind: "sfx"; sound: string; placement: Placement; volume?: number };
+  | { kind: "sfx"; sound: string; placement: Placement; volume?: number }
+  /** An uploaded photo or clip ("hub:<id>") shown full-screen; hint tells the AI when it fits ("when I talk about the parks"). */
+  | { kind: "media"; asset: string; placement: Placement; seconds?: number; fit?: "cover" | "contain"; motion?: "kenburns" | "none"; hint?: string };
 
 export const reelAssets = pgTable("reel_assets", {
   id: text().primaryKey(),
