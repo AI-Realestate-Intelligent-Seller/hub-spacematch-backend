@@ -4,7 +4,7 @@ import { catalog, GRAPHIC_TEMPLATES, templateHtml, TRANSITION_GROUPS, ZOOM_SCALE
 import { parseEffects } from "../../src/modules/reel-studio/reel-effects.js";
 import { TRANSITIONS } from "../../src/modules/reel-studio/reel.model.js";
 
-const KIT = new Set("card light lower-third name role title big body small accent pill row steps arrow icon bar in-up in-left in-right pop d1 d2 d3 d4".split(" "));
+const KIT = new Set("card light lower-third name role title big body small accent pill row steps arrow icon bar in-up in-left in-right pop d1 d2 d3 d4 kinetic kw shine-wrap shine stat count avatar likes badge bounce".split(" "));
 
 test("every template renders its sample with only kit classes and no script", () => {
   for (const t of GRAPHIC_TEMPLATES) {

@@ -23,17 +23,21 @@ export type Transition = (typeof TRANSITIONS)[number];
 type Provenance = { source?: "pick" | "ai" };
 export type GraphicAnimation = "in-up" | "in-left" | "in-right" | "pop";
 export type ZoomStrength = "subtle" | "medium" | "strong";
+export type ZoomFocus = "center" | "top" | "bottom" | "left" | "right";
+export type CardFont = "sans" | "serif" | "mono" | "caps" | "elegant";
+/** The agent's look for one card; anything left out uses the reel's Look & branding. */
+export type CardStyle = { font?: CardFont; bg?: string; accent?: string; text?: string; position?: "top" | "middle" | "bottom"; exit?: "fade" | "slide" | "pop" | "none" };
 export type EditEffects = {
   /** Push-in (gradual) or punch-in (instant) zoom over a stretch of one clip. scale 1.05–1.5. */
-  zooms: ({ clip: number; start: number; end: number; scale: number; style: "push" | "punch" } & Provenance)[];
+  zooms: ({ clip: number; start: number; end: number; scale: number; style: "push" | "punch"; focus?: ZoomFocus } & Provenance)[];
   /** Transition into the next segment: `after` is the output index of the segment it leaves. */
   transitions: ({ after: number; type: Transition; duration: number } & Provenance)[];
   /** Animated graphic: a self-contained HTML/CSS scene (1080x1920, transparent) shown from start to end. Template graphics keep their inputs. */
-  graphics: ({ clip: number; start: number; end: number; label: string; html: string; template?: string; animation?: GraphicAnimation; fields?: Record<string, string> } & Provenance)[];
+  graphics: ({ clip: number; start: number; end: number; label: string; html: string; template?: string; animation?: GraphicAnimation; fields?: Record<string, string>; style?: CardStyle } & Provenance)[];
   /** Background music from the bundled library ("none" = no music); volume 0.05–0.4 under the voice. */
   music: { mood: string; volume: number };
   /** Sound effect from the bundled pack at a source moment. */
-  sfx: ({ clip: number; at: number; sound: string } & Provenance)[];
+  sfx: ({ clip: number; at: number; sound: string; volume?: number } & Provenance)[];
   /** Automatic color balance + voice noise reduction. */
   cleanup: boolean;
 };
@@ -43,9 +47,9 @@ export type Placement = { at: "start" } | { at: "end" } | { at: "between" } | { 
 /** An effect the agent chose in the order form (options.effectPicks). */
 export type EffectPick =
   | { kind: "transition"; style: Transition; placement: Placement; sound?: string; duration?: number }
-  | { kind: "zoom"; style: "push" | "punch"; strength: ZoomStrength; placement: Placement; seconds?: number }
-  | { kind: "graphic"; template: string; animation: GraphicAnimation; fields: Record<string, string>; placement: Placement; seconds?: number; sound?: string }
-  | { kind: "sfx"; sound: string; placement: Placement };
+  | { kind: "zoom"; style: "push" | "punch"; strength: ZoomStrength; placement: Placement; seconds?: number; focus?: ZoomFocus }
+  | { kind: "graphic"; template: string; animation: GraphicAnimation; fields: Record<string, string>; placement: Placement; seconds?: number; sound?: string; style?: CardStyle }
+  | { kind: "sfx"; sound: string; placement: Placement; volume?: number };
 
 export const reelAssets = pgTable("reel_assets", {
   id: text().primaryKey(),

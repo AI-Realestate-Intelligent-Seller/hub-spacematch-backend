@@ -2,8 +2,8 @@
 // the cut. Picks are placed by code, not by the AI, so what the agent chose is what renders. Everything here works in
 // SOURCE clip time ({ clip, seconds }), like the planner's effects, so it stays attached to the words.
 import { z } from "zod";
-import { GRAPHIC_TEMPLATES, templateHtml, TRANSITION_GROUPS, ZOOM_SCALE } from "./reel-catalog.js";
-import { mapEffects, NO_EFFECTS, SOUNDS } from "./reel-effects.js";
+import { cardStyleSchema, GRAPHIC_TEMPLATES, templateHtml, TRANSITION_GROUPS, ZOOM_SCALE } from "./reel-catalog.js";
+import { mapEffects, NO_EFFECTS, SOUNDS, ZOOM_FOCUS } from "./reel-effects.js";
 import { sceneJoins } from "./reel-scenes.js";
 import { type EditEffects, type EditSegment, type EffectPick, type Placement, type ReelOrder, TRANSITIONS } from "./reel.model.js";
 
@@ -29,10 +29,10 @@ const seconds = z.number().finite().min(0.8).max(8).optional();
 
 export const effectPicksSchema = z.array(z.discriminatedUnion("kind", [
   z.object({ kind: z.literal("transition"), style: z.enum(TRANSITIONS), placement: placementSchema, sound: sound.optional(), duration: z.number().finite().min(0.2).max(1.2).optional() }),
-  z.object({ kind: z.literal("zoom"), style: z.enum(["push", "punch"]), strength: z.enum(["subtle", "medium", "strong"]), placement: placementSchema, seconds }),
+  z.object({ kind: z.literal("zoom"), style: z.enum(["push", "punch"]), strength: z.enum(["subtle", "medium", "strong"]), placement: placementSchema, seconds, focus: z.enum(ZOOM_FOCUS).optional() }),
   z.object({
     kind: z.literal("graphic"), template: z.string(), animation: z.enum(["in-up", "in-left", "in-right", "pop"]),
-    fields: z.record(z.string(), z.string()), placement: placementSchema, seconds, sound: sound.optional(),
+    fields: z.record(z.string(), z.string()), placement: placementSchema, seconds, sound: sound.optional(), style: cardStyleSchema.optional(),
   }).superRefine((g, ctx) => {
     const t = GRAPHIC_TEMPLATES.find(x => x.id === g.template);
     if (!t) return ctx.addIssue({ code: "custom", message: "Unknown graphic template" });
@@ -46,7 +46,7 @@ export const effectPicksSchema = z.array(z.discriminatedUnion("kind", [
       else if (value.length > def.maxLength) ctx.addIssue({ code: "custom", message: `${def.label} is too long (max ${def.maxLength})` });
     }
   }),
-  z.object({ kind: z.literal("sfx"), sound, placement: placementSchema }),
+  z.object({ kind: z.literal("sfx"), sound, placement: placementSchema, volume: z.number().finite().min(0.1).max(2).optional() }),
 ])).max(MAX_PICKS).refine(p => p.filter(x => x.kind === "graphic").length <= MAX_GRAPHICS, `Up to ${MAX_GRAPHICS} graphics`) as unknown as z.ZodType<EffectPick[]>;
 
 /** The planner places this one: index i here = `pick` in AiPlacement. */
@@ -155,8 +155,8 @@ export function resolvePicks(picks: EffectPick[], segments: EditSegment[], aiPla
     }
   };
 
-  const addSound = (name: string | undefined, k: number, t: number) => {
-    if (name) out.sfx.push({ clip: segments[k]!.clip, at: r2(t), sound: name, source: "pick" });
+  const addSound = (name: string | undefined, k: number, t: number, volume?: number) => {
+    if (name) out.sfx.push({ clip: segments[k]!.clip, at: r2(t), sound: name, ...(volume !== undefined ? { volume } : {}), source: "pick" });
   };
   /** The join (transition `after`) nearest a source moment. */
   const joinNear = (clip: number, t: number) => {
@@ -196,12 +196,12 @@ export function resolvePicks(picks: EffectPick[], segments: EditSegment[], aiPla
       const len = p.seconds ?? ZOOM_SECONDS;
       for (const m of moments(p, len)) {
         const s = segments[m.k]!;
-        out.zooms.push({ clip: s.clip, start: r2(m.t), end: r2(Math.min(s.end, m.t + len)), scale: ZOOM_SCALE[p.strength], style: p.style, source: "pick" });
+        out.zooms.push({ clip: s.clip, start: r2(m.t), end: r2(Math.min(s.end, m.t + len)), scale: ZOOM_SCALE[p.strength], style: p.style, ...(p.focus ? { focus: p.focus } : {}), source: "pick" });
       }
       continue;
     }
     if (p.kind === "sfx") {
-      for (const m of moments(p, 0)) addSound(p.sound, m.k, m.t);
+      for (const m of moments(p, 0)) addSound(p.sound, m.k, m.t, p.volume);
       continue;
     }
     const tpl = GRAPHIC_TEMPLATES.find(t => t.id === p.template);
@@ -215,7 +215,7 @@ export function resolvePicks(picks: EffectPick[], segments: EditSegment[], aiPla
     const p = item.pick;
     out.graphics.push({
       clip: src.clip, start: r2(src.t), end: r2(src.t + item.len), label: GRAPHIC_TEMPLATES.find(t => t.id === p.template)!.name,
-      html: templateHtml(p.template, p.fields, p.animation), template: p.template, animation: p.animation, fields: p.fields, source: "pick",
+      html: templateHtml(p.template, p.fields, p.animation, p.style), template: p.template, animation: p.animation, fields: p.fields, ...(p.style ? { style: p.style } : {}), source: "pick",
     });
   }
   const spaced = spaceGraphics(out.graphics, segments);
@@ -362,10 +362,10 @@ export const editedEffectsSchema = z.object({
   transitions: z.array(z.object({ after: z.number().int().min(0), type: z.enum(TRANSITIONS), duration: z.number().finite().optional() })).max(40).optional(),
   graphics: z.array(z.object({
     ref: z.number().int().min(0).optional(), template: z.string().max(40).optional(), animation: z.enum(["in-up", "in-left", "in-right", "pop"]).optional(),
-    fields: z.record(z.string().max(20), z.string().max(80)).optional(), ...when,
+    fields: z.record(z.string().max(20), z.string().max(80)).optional(), style: cardStyleSchema.optional(), ...when,
   })).max(MAX_GRAPHICS).optional(),
-  zooms: z.array(z.object({ style: z.enum(["push", "punch"]), strength: z.enum(["subtle", "medium", "strong"]).optional(), scale: z.number().finite().optional(), ...when })).max(20).optional(),
-  sfx: z.array(z.object({ sound: z.string().max(20), at: z.number().finite().min(0).optional(), clip: when.clip, outStart: when.outStart })).max(30).optional(),
+  zooms: z.array(z.object({ style: z.enum(["push", "punch"]), strength: z.enum(["subtle", "medium", "strong"]).optional(), scale: z.number().finite().optional(), focus: z.enum(ZOOM_FOCUS).optional(), ...when })).max(20).optional(),
+  sfx: z.array(z.object({ sound: z.string().max(20), at: z.number().finite().min(0).optional(), clip: when.clip, outStart: when.outStart, volume: z.number().finite().min(0.1).max(2).optional() })).max(30).optional(),
 });
 export type EditedEffects = z.infer<typeof editedEffectsSchema>;
 
@@ -396,7 +396,7 @@ export function acceptEditedEffects(submitted: unknown, previous: EditEffects, t
       const animation = g.animation && tpl.animations.includes(g.animation) ? g.animation : tpl.animations[0]!;
       const at = span(g, tpl.seconds);
       if (!at) continue;
-      out.graphics.push({ ...at, label: tpl.name, html: templateHtml(tpl.id, fields, animation), template: tpl.id, animation, fields, source: "pick" });
+      out.graphics.push({ ...at, label: tpl.name, html: templateHtml(tpl.id, fields, animation, g.style), template: tpl.id, animation, fields, ...(g.style ? { style: g.style } : {}), source: "pick" });
     } else if (g.ref !== undefined) {
       const prev = previous.graphics[g.ref];
       if (!prev || prev.template) continue; // only the AI's own graphics are referenced; templates are always rebuilt
@@ -408,12 +408,12 @@ export function acceptEditedEffects(submitted: unknown, previous: EditEffects, t
     const at = span(z0, ZOOM_SECONDS);
     if (!at) continue;
     const scale = z0.strength ? ZOOM_SCALE[z0.strength] : Math.min(Math.max(z0.scale ?? ZOOM_SCALE.medium, 1.03), 1.5);
-    out.zooms.push({ ...at, scale, style: z0.style, source: "pick" });
+    out.zooms.push({ ...at, scale, style: z0.style, ...(z0.focus ? { focus: z0.focus } : {}), source: "pick" });
   }
   for (const e of input.sfx ?? []) {
     if (!(e.sound in SOUNDS)) continue;
     const at = e.outStart !== undefined ? outToSource(timeline, previous, e.outStart) : e.clip !== undefined && e.at !== undefined ? { clip: e.clip, t: e.at } : null;
-    if (at) out.sfx.push({ clip: at.clip, at: r2(at.t), sound: e.sound, source: "pick" });
+    if (at) out.sfx.push({ clip: at.clip, at: r2(at.t), sound: e.sound, ...(e.volume !== undefined ? { volume: e.volume } : {}), source: "pick" });
   }
   out.graphics = spaceGraphics(out.graphics, timeline).graphics;
   return out;

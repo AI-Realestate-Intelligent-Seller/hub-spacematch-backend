@@ -653,7 +653,7 @@ export async function render(order: ReelOrder, signal: AbortSignal, stage: (name
     for (const [n, e] of fx.sfx.entries()) {
       inputs.push("-i", fileURLToPath(new URL(`../../../reel-assets/sfx/${e.sound}.wav`, import.meta.url)));
       const ms = Math.round(e.at * 1000);
-      mix.push(`[${imageIndex++}:a]aresample=48000,aformat=channel_layouts=stereo,adelay=${ms}|${ms},volume=0.7[sfx${n}]`);
+      mix.push(`[${imageIndex++}:a]aresample=48000,aformat=channel_layouts=stereo,adelay=${ms}|${ms},volume=${(0.7 * (e.volume ?? 1)).toFixed(2)}[sfx${n}]`);
       layers.push(`[sfx${n}]`);
     }
     const audioGraph = layers.length > 1
@@ -671,9 +671,9 @@ export async function render(order: ReelOrder, signal: AbortSignal, stage: (name
     const exported = new Map<string, { key: string; size: number }>();
     for (const format of order.options.formats as string[]) {
       let file = "master.mp4";
-      if (format === "fb_feed" || format === "youtube") {
+      if (format === "fb_feed" || format === "square" || format === "youtube") {
         file = `${format}.mp4`;
-        const filter = format === "fb_feed" ? "crop=1080:1350:0:285" : "split[wide][front];[wide]scale=1920:1080:force_original_aspect_ratio=increase,crop=1920:1080,boxblur=24[bg];[front]scale=-2:1080[fg];[bg][fg]overlay=(W-w)/2:0";
+        const filter = format === "fb_feed" ? "crop=1080:1350:0:285" : format === "square" ? "crop=1080:1080:0:420" : "split[wide][front];[wide]scale=1920:1080:force_original_aspect_ratio=increase,crop=1920:1080,boxblur=24[bg];[front]scale=-2:1080[fg];[bg][fg]overlay=(W-w)/2:0";
         await ff(["-i", "master.mp4", "-vf", filter, ...videoCodec, ...sizeCap(total), "-c:a", "copy", "-movflags", "+faststart", file]);
       }
       const prior = exported.get(file);
@@ -683,7 +683,7 @@ export async function render(order: ReelOrder, signal: AbortSignal, stage: (name
       }
       const { stdout } = await call("ffprobe", ["-v", "error", "-select_streams", "v:0", "-show_entries", "stream=width,height:format=duration", "-of", "json", file]);
       const shape = z.object({ format: z.object({ duration: z.coerce.number().positive() }), streams: z.array(z.object({ width: z.number(), height: z.number() })).min(1) }).parse(JSON.parse(stdout));
-      const expected = format === "youtube" ? [1920, 1080] : [1080, format === "fb_feed" ? 1350 : 1920];
+      const expected = format === "youtube" ? [1920, 1080] : [1080, format === "fb_feed" ? 1350 : format === "square" ? 1080 : 1920];
       const [video] = shape.streams;
       const maxDuration = requested > 0 ? requested : runningTime + (withEndCard ? 2 : 0);
       if (shape.format.duration > maxDuration + 0.5 || video!.width !== expected[0] || video!.height !== expected[1]) {

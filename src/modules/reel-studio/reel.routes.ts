@@ -1,7 +1,7 @@
 import { Router } from "express";
 import { z } from "zod";
 import { requireAuth } from "../../middlewares/auth.js";
-import { catalog } from "./reel-catalog.js";
+import { cardStyleSchema, catalog, GRAPHIC_TEMPLATES, templateHtml } from "./reel-catalog.js";
 import * as service from "./reel.service.js";
 
 export const reelStudioRoutes = Router();
@@ -10,6 +10,21 @@ export const reelStudioRoutes = Router();
 const catalogJson = JSON.stringify(catalog());
 reelStudioRoutes.get("/catalog", (_req, res) => {
   res.set("Cache-Control", "public, max-age=600").type("application/json").send(catalogJson);
+});
+// A card's real markup for the order form's preview (same function the renderer uses). No session: it only formats text.
+const json = (s: string | undefined): unknown => { try { return s ? JSON.parse(s) : undefined; } catch { return null; } };
+const graphicQuery = z.object({
+  template: z.string().max(40), animation: z.enum(["in-up", "in-left", "in-right", "pop"]),
+  fields: z.string().max(2000).transform(json).pipe(z.record(z.string().max(20), z.string().max(120))),
+  style: z.string().max(400).optional().transform(json).pipe(cardStyleSchema.optional()),
+});
+reelStudioRoutes.get("/catalog/graphic", (req, res) => {
+  const q = graphicQuery.safeParse(req.query);
+  if (!q.success || !GRAPHIC_TEMPLATES.some(t => t.id === q.data.template)) {
+    res.status(400).json({ error: "Unknown card or bad fields." });
+    return;
+  }
+  res.set("Cache-Control", "public, max-age=300").json({ html: templateHtml(q.data.template, q.data.fields, q.data.animation, q.data.style) });
 });
 reelStudioRoutes.use(requireAuth);
 const id = z.string().regex(/^[\w-]+$/).max(128);

@@ -8,7 +8,7 @@ import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { z } from "zod";
 import { withBrowserPage } from "../cma-builder/providers/browser/browser-pool.js";
-import { type EditEffects, type EditSegment, type Transition, TRANSITIONS } from "./reel.model.js";
+import { type CardStyle, type EditEffects, type EditSegment, type Transition, TRANSITIONS, type ZoomFocus } from "./reel.model.js";
 
 export const FPS = 30;
 const assets = (rel: string) => fileURLToPath(new URL(`../../../reel-assets/${rel}`, import.meta.url));
@@ -66,15 +66,16 @@ export function effectsJsonSchema(moods: string[]) {
 export function parseEffects(raw: unknown): EditEffects {
   const source = { source: z.enum(["pick", "ai"]).optional().catch(undefined) };
   const r = z.object({
-    zooms: z.array(z.object({ clip: z.number().int(), start: z.number(), end: z.number(), scale: z.number(), style: z.enum(["push", "punch"]), ...source })).catch([]),
+    zooms: z.array(z.object({ clip: z.number().int(), start: z.number(), end: z.number(), scale: z.number(), style: z.enum(["push", "punch"]), focus: z.enum(ZOOM_FOCUS).optional().catch(undefined), ...source })).catch([]),
     transitions: z.array(z.object({ after: z.number().int(), type: z.enum(TRANSITIONS), duration: z.number(), ...source })).catch([]),
     graphics: z.array(z.object({
       clip: z.number().int(), start: z.number(), end: z.number(), label: z.string(), html: z.string(), ...source,
       template: z.string().optional(), animation: z.enum(["in-up", "in-left", "in-right", "pop"]).optional().catch(undefined),
       fields: z.record(z.string(), z.string()).optional().catch(undefined),
+      style: z.object({ font: z.string(), bg: z.string(), accent: z.string(), text: z.string(), position: z.string(), exit: z.string() }).partial().optional().catch(undefined) as z.ZodType<CardStyle | undefined>,
     })).catch([]),
     music: z.object({ mood: z.string(), volume: z.number() }).catch(NO_EFFECTS.music),
-    sfx: z.array(z.object({ clip: z.number().int(), at: z.number(), sound: z.string(), ...source })).catch([]),
+    sfx: z.array(z.object({ clip: z.number().int(), at: z.number(), sound: z.string(), volume: z.number().optional().catch(undefined), ...source })).catch([]),
     cleanup: z.boolean().catch(false),
   }).safeParse(raw ?? {});
   return r.success ? r.data : NO_EFFECTS;
@@ -99,9 +100,9 @@ export type MappedEffects = {
   /** Where each segment starts in the finished cut (transitions overlap, so later segments start earlier). */
   outStarts: number[];
   runningTime: number;
-  zooms: Map<number, { a: number; b: number; scale: number; style: "push" | "punch" }[]>;
+  zooms: Map<number, { a: number; b: number; scale: number; style: "push" | "punch"; focus?: ZoomFocus }[]>;
   graphics: { start: number; end: number; label: string; html: string }[];
-  sfx: { at: number; sound: string }[];
+  sfx: { at: number; sound: string; volume?: number }[];
   music: { file: string; volume: number; mood: string } | null;
   cleanup: boolean;
   notes: string[];
@@ -115,8 +116,16 @@ export function mapEffects(effects: EditEffects, segments: EditSegment[]): Mappe
   for (const t of effects.transitions) {
     if (t.after < 0 || t.after >= segments.length - 1 || joins[t.after]) continue;
     const room = Math.min(lens[t.after]!, lens[t.after + 1]!) * 0.45;
-    const duration = Math.min(Math.max(t.duration, 0.2), 1, room);
-    if (duration >= 0.15) joins[t.after] = { type: t.type, duration: Math.round(duration * 100) / 100 };
+    const wanted = Math.min(Math.max(t.duration, 0.2), 1.2);
+    const duration = Math.min(wanted, room);
+    // Only the agent's picks get a note; the AI's own transitions adapt silently.
+    const said = t.source === "pick";
+    if (duration < 0.15) {
+      if (said) notes.push(`A ${t.type} transition was skipped: a part next to it is too short (${Math.min(lens[t.after]!, lens[t.after + 1]!).toFixed(1)} s).`);
+      continue;
+    }
+    if (said && wanted - duration > 0.05) notes.push(`A ${t.type} transition was shortened to ${duration.toFixed(1)} s because a part next to it is only ${Math.min(lens[t.after]!, lens[t.after + 1]!).toFixed(1)} s long.`);
+    joins[t.after] = { type: t.type, duration: Math.round(duration * 100) / 100 };
   }
   const outStarts: number[] = [];
   let at = 0;
@@ -139,7 +148,7 @@ export function mapEffects(effects: EditEffects, segments: EditSegment[]): Mappe
     const a = Math.max(0, z0.start - s.start);
     const b = Math.min(lens[hit.k]!, Math.max(a + 0.2, z0.end - s.start));
     const list = zooms.get(hit.k) ?? [];
-    list.push({ a, b, scale: Math.min(Math.max(z0.scale, 1.03), 1.5), style: z0.style });
+    list.push({ a, b, scale: Math.min(Math.max(z0.scale, 1.03), 1.5), style: z0.style, ...(z0.focus ? { focus: z0.focus } : {}) });
     zooms.set(hit.k, list);
   }
 
@@ -155,7 +164,7 @@ export function mapEffects(effects: EditEffects, segments: EditSegment[]): Mappe
   const sfx: MappedEffects["sfx"] = [];
   for (const e of effects.sfx.slice(0, 30)) {
     const hit = toOut(e.clip, e.at);
-    if (hit && SOUNDS[e.sound]) sfx.push({ at: Math.round(hit.out * 100) / 100, sound: e.sound });
+    if (hit && SOUNDS[e.sound]) sfx.push({ at: Math.round(hit.out * 100) / 100, sound: e.sound, ...(e.volume !== undefined ? { volume: Math.min(Math.max(e.volume, 0.1), 2) } : {}) });
   }
 
   let music: MappedEffects["music"] = null;
@@ -173,7 +182,13 @@ export function mapEffects(effects: EditEffects, segments: EditSegment[]): Mappe
  * Zoom for one segment (after framing to 1080x1920): upscaled 2x first so slow push-ins don't jitter.
  * push = eases from 1 to scale over [a, b] and holds; punch = jumps to scale for [a, b].
  */
-export function zoomFilter(list: { a: number; b: number; scale: number; style: "push" | "punch" }[] | undefined): string {
+export const ZOOM_FOCUS = ["center", "top", "bottom", "left", "right"] as const;
+/** zoompan x/y for a focus point: where the zoom closes in (center = middle of the frame). */
+const FOCUS_XY: Record<ZoomFocus, [string, string]> = {
+  center: ["iw/2-(iw/zoom/2)", "ih/2-(ih/zoom/2)"], top: ["iw/2-(iw/zoom/2)", "0"], bottom: ["iw/2-(iw/zoom/2)", "ih-ih/zoom"],
+  left: ["0", "ih/2-(ih/zoom/2)"], right: ["iw-iw/zoom", "ih/2-(ih/zoom/2)"],
+};
+export function zoomFilter(list: { a: number; b: number; scale: number; style: "push" | "punch"; focus?: ZoomFocus }[] | undefined): string {
   if (!list?.length) return "";
   let z = "1";
   for (const { a, b, scale, style } of [...list].sort((x, y) => x.a - y.a)) {
@@ -181,7 +196,9 @@ export function zoomFilter(list: { a: number; b: number; scale: number; style: "
     const until = style === "push" ? "1e9" : b.toFixed(2);
     z = `if(between(it,${a.toFixed(2)},${until}),${ramp},${z})`;
   }
-  return `,scale=2160:3840:flags=bicubic,zoompan=z='${z}':d=1:x='iw/2-(iw/zoom/2)':y='ih/2-(ih/zoom/2)':s=1080x1920:fps=${FPS}`;
+  // One focus per part: the first zoom's (a part rarely has two zooms).
+  const [x, y] = FOCUS_XY[[...list].sort((p, q) => p.a - q.a)[0]!.focus ?? "center"];
+  return `,scale=2160:3840:flags=bicubic,zoompan=z='${z}':d=1:x='${x}':y='${y}':s=1080x1920:fps=${FPS}`;
 }
 
 /**
@@ -253,10 +270,29 @@ body{font-family:'DejaVu Sans',Arial,sans-serif;color:var(--text);position:relat
 @keyframes inRight{from{opacity:0;transform:translateX(120px)}to{opacity:1;transform:none}}
 @keyframes pop{0%{opacity:0;transform:scale(.6)}70%{opacity:1;transform:scale(1.06)}100%{transform:scale(1)}}
 @keyframes outFade{to{opacity:0;transform:translateY(-30px)}}
-.in-up{animation:inUp .55s cubic-bezier(.2,.9,.3,1.2) both,outFade .4s ease-in var(--out) both}
-.in-left{animation:inLeft .5s cubic-bezier(.2,.9,.3,1) both,outFade .4s ease-in var(--out) both}
-.in-right{animation:inRight .5s cubic-bezier(.2,.9,.3,1) both,outFade .4s ease-in var(--out) both}
-.pop{animation:pop .5s cubic-bezier(.2,.9,.3,1.3) both,outFade .4s ease-in var(--out) both}
+@keyframes outSlide{to{opacity:0;transform:translateY(90px)}}
+@keyframes outPop{to{opacity:0;transform:scale(.5)}}
+@keyframes outNone{to{}}
+@property --num{syntax:'<integer>';initial-value:0;inherits:false}
+@keyframes countUp{from{--num:0}to{--num:var(--target)}}
+.stat{font-size:120px;font-weight:900;line-height:1}
+.count{animation:countUp 1.4s cubic-bezier(.2,.8,.3,1) .2s both;counter-reset:num var(--num)}
+.count::after{content:counter(num)}
+.kinetic{font-size:96px;font-weight:900;line-height:1.1;text-shadow:0 6px 24px rgba(0,0,0,.55)}
+.kw{display:inline-block}
+.shine-wrap{position:relative;display:inline-block;overflow:hidden}
+.shine{position:absolute;inset:0;background:linear-gradient(100deg,transparent 30%,rgba(255,255,255,.75) 50%,transparent 70%);animation:shine 1.2s ease-in-out .5s both}
+@keyframes shine{from{transform:translateX(-120%)}to{transform:translateX(120%)}}
+.avatar{width:96px;height:96px;border-radius:50%;background:var(--accent);color:var(--bg);display:flex;align-items:center;justify-content:center;font-size:40px;font-weight:900;flex:none}
+.likes{display:inline-block;font-size:40px;font-weight:800;color:#e0245e}
+.badge{font-size:52px;padding:20px 48px;animation:pulse 1.1s ease-in-out infinite}
+.bounce{font-size:80px;color:var(--accent);margin-top:10px;animation:bounce .9s ease-in-out infinite}
+@keyframes pulse{50%{transform:scale(1.07)}}
+@keyframes bounce{50%{transform:translateY(18px)}}
+.in-up{animation:inUp .55s cubic-bezier(.2,.9,.3,1.2) both,var(--exit,outFade) .4s ease-in var(--out) both}
+.in-left{animation:inLeft .5s cubic-bezier(.2,.9,.3,1) both,var(--exit,outFade) .4s ease-in var(--out) both}
+.in-right{animation:inRight .5s cubic-bezier(.2,.9,.3,1) both,var(--exit,outFade) .4s ease-in var(--out) both}
+.pop{animation:pop .5s cubic-bezier(.2,.9,.3,1.3) both,var(--exit,outFade) .4s ease-in var(--out) both}
 .d1{animation-delay:.25s,var(--out)}.d2{animation-delay:.5s,var(--out)}.d3{animation-delay:.75s,var(--out)}.d4{animation-delay:1s,var(--out)}`;
 }
 

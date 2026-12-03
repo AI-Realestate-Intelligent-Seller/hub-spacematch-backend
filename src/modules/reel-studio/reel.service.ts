@@ -25,7 +25,7 @@ const tiers: Record<"quick" | "signature", { price: number; maxClips: number; se
   quick: { price: 1200, maxClips: 3, seconds: 60, revisions: 1, name: "Short" },
   signature: { price: 2500, maxClips: 10, seconds: null, revisions: 2, name: "Full length" },
 };
-const formats = ["instagram", "tiktok", "shorts", "fb_reel", "fb_feed", "youtube"];
+const formats = ["instagram", "tiktok", "shorts", "fb_reel", "fb_feed", "square", "youtube"];
 export const staff = (actor: AuthUser) => actor.role === "admin" || actor.role === "ops";
 const canTest = (actor: AuthUser) => config.reelStudio.testPayments &&
   (staff(actor) || actor.role === "agent");
@@ -144,7 +144,7 @@ export const placeBody = z.object({
     ctaText: z.string().max(80).optional(),
     broll: z.array(z.string().max(20)).max(7),
     autoOrder: z.boolean().optional(),
-    formats: z.array(z.enum(formats as [string, ...string[]])).min(1).max(6),
+    formats: z.array(z.enum(formats as [string, ...string[]])).min(1).max(7),
     /** Seconds (15–60), or 0 for full length (only with the Full length package). */
     lengthSec: z.number().finite().refine(n => n === 0 || (n >= 15 && n <= 60), "Choose 15–60 seconds or full length"),
     /** Effects the agent picked (placed exactly after the cut; see reel-picks.ts). */

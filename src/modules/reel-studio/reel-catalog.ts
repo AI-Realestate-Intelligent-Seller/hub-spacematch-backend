@@ -1,8 +1,31 @@
 // The effects agents can pick in Reel Studio: graphic templates, transitions, zooms and sounds. This is the single
 // source of truth for the order form, its previews and the renderer. Graphic templates are built only from the
 // design kit's classes (reel-effects.ts designKit) and escaped field text, so agents never supply markup.
+import { readFileSync } from "node:fs";
+import { z } from "zod";
 import { designKit, SOUNDS } from "./reel-effects.js";
-import type { GraphicAnimation, Transition, ZoomStrength } from "./reel.model.js";
+import type { CardFont, CardStyle, GraphicAnimation, Transition, ZoomStrength } from "./reel.model.js";
+
+const hex = z.string().regex(/^#[0-9a-f]{6}$/i);
+/** One card's look (all optional: the reel's Look & branding fills the rest). */
+export const cardStyleSchema: z.ZodType<CardStyle> = z.object({
+  font: z.enum(["sans", "serif", "mono", "caps", "elegant"]).optional(),
+  bg: hex.optional(), accent: hex.optional(), text: hex.optional(),
+  position: z.enum(["top", "middle", "bottom"]).optional(),
+  exit: z.enum(["fade", "slide", "pop", "none"]).optional(),
+}).strict();
+/** Fonts every worker has (the reel worker image ships DejaVu); each "font" is a family plus a treatment. */
+export const CARD_FONTS: Record<CardFont, { name: string; css: string }> = {
+  sans: { name: "Bold sans", css: "font-family:'DejaVu Sans',Arial,sans-serif" },
+  serif: { name: "Classic serif", css: "font-family:'DejaVu Serif',Georgia,serif" },
+  mono: { name: "Typewriter", css: "font-family:'DejaVu Sans Mono',monospace" },
+  caps: { name: "All caps", css: "font-family:'DejaVu Sans',Arial,sans-serif;text-transform:uppercase;letter-spacing:3px" },
+  elegant: { name: "Elegant italic", css: "font-family:'DejaVu Serif',Georgia,serif;font-style:italic" },
+};
+/** Cards sit in the bottom band (y ~1060); top and middle move the whole layer up. */
+const BAND_SHIFT = { top: -860, middle: -360, bottom: 0 } as const;
+const EXIT_ANIMATION = { fade: "outFade", slide: "outSlide", pop: "outPop", none: "outNone" } as const;
+const LOGO = `data:image/png;base64,${readFileSync(new URL("../../../reel-assets/logo-white.png", import.meta.url)).toString("base64")}`;
 
 export type FieldDef = {
   key: string;
@@ -58,6 +81,32 @@ export const GRAPHIC_TEMPLATES: GraphicTemplate[] = [
     fields: [{ key: "text", label: "Text", maxLength: 40 }],
     sample: { text: "No editing needed" },
   },
+  {
+    id: "kinetic-text", name: "Kinetic text", description: "Big words that pop in one by one", animations: ["pop", "in-up"], seconds: 3.5, sound: "pop",
+    fields: [{ key: "text", label: "Text (up to 8 words)", maxLength: 60 }],
+    sample: { text: "So much greenery here" },
+  },
+  {
+    id: "logo-card", name: "Logo reveal", description: "The SpaceMatch logo with a light sweep", animations: ["pop", "in-up"], seconds: 3, sound: "chime",
+    fields: [{ key: "tagline", label: "Line under the logo", maxLength: 40, optional: true }],
+    sample: { tagline: "Your home team" },
+  },
+  {
+    id: "stat-counter", name: "Number counter", description: "A number that counts up, with a label", animations: ["pop", "in-up"], seconds: 3.5, sound: "riser",
+    fields: [{ key: "number", label: "Number (digits only)", maxLength: 7 }, { key: "prefix", label: "Before it (e.g. $)", maxLength: 3, optional: true },
+      { key: "suffix", label: "After it (e.g. K, +)", maxLength: 4, optional: true }, { key: "label", label: "Label", maxLength: 40, optional: true }],
+    sample: { number: "489", prefix: "$", suffix: "K", label: "List price" },
+  },
+  {
+    id: "social-post", name: "Social post", description: "A post card with your name and a like count", animations: ["pop", "in-up", "in-left"], seconds: 4, sound: "tap",
+    fields: [{ key: "name", label: "Name", maxLength: 30, source: "agentName" }, { key: "text", label: "Post text", maxLength: 80 }, { key: "likes", label: "Likes", maxLength: 6, optional: true }],
+    sample: { name: "Michael Ebook", text: "Just closed on this beauty!", likes: "248" },
+  },
+  {
+    id: "loop-badge", name: "Pulsing badge", description: "A badge that pulses with a bouncing arrow", animations: ["pop", "in-up"], seconds: 4, sound: "ding",
+    fields: [{ key: "text", label: "Badge text", maxLength: 24 }],
+    sample: { text: "Link in bio" },
+  },
 ];
 
 export const ZOOM_SCALE: Record<ZoomStrength, number> = { subtle: 1.08, medium: 1.15, strong: 1.25 };
@@ -77,7 +126,15 @@ export function escapeHtml(s: string): string {
 const CHECK_SVG = '<svg width="56" height="56" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"><path d="M5 12l5 5L20 7"/></svg>';
 
 /** HTML fragment for a template, positioned in the card band (y 1000–1380) clear of the face and the captions. */
-export function templateHtml(id: string, fields: Record<string, string>, animation: GraphicAnimation): string {
+export function templateHtml(id: string, fields: Record<string, string>, animation: GraphicAnimation, style: CardStyle = {}): string {
+  const inner = cardHtml(id, fields, animation);
+  const vars = [style.bg && `--bg:${style.bg}`, style.accent && `--accent:${style.accent}`, style.text && `--text:${style.text}`,
+    style.exit && style.exit !== "fade" && `--exit:${EXIT_ANIMATION[style.exit]}`, style.font && CARD_FONTS[style.font].css,
+    style.position && style.position !== "bottom" && `transform:translateY(${BAND_SHIFT[style.position]}px)`].filter(Boolean);
+  return vars.length ? `<div style="position:absolute;inset:0;${vars.join(";")}">${inner}</div>` : inner;
+}
+
+function cardHtml(id: string, fields: Record<string, string>, animation: GraphicAnimation): string {
   const t = GRAPHIC_TEMPLATES.find(g => g.id === id);
   if (!t) throw new Error("Unknown graphic template");
   const anim = ANIMATIONS.includes(animation) ? animation : t.animations[0]!;
@@ -102,6 +159,23 @@ export function templateHtml(id: string, fields: Record<string, string>, animati
     }
     case "check-callout":
       return `<div class="card ${anim}" style="${box}"><div class="row"><div class="icon">${CHECK_SVG}</div><div class="big">${f("text")}</div></div></div>`;
+    case "kinetic-text": {
+      const words = f("text").split(/\s+/).filter(Boolean).slice(0, 8);
+      const spans = words.map((w, i) => `<span class="kw ${anim}" style="animation-delay:${(i * 0.16).toFixed(2)}s,var(--out)">${w}</span>`).join(" ");
+      return `<div class="kinetic" style="${box};text-align:center">${spans}</div>`;
+    }
+    case "logo-card":
+      return `<div class="card ${anim}" style="${box};text-align:center"><div class="shine-wrap"><img src="${LOGO}" alt="" style="height:150px"><i class="shine"></i></div>${f("tagline") ? `<div class="body accent d1 ${anim}" style="margin-top:18px">${f("tagline")}</div>` : ""}</div>`;
+    case "stat-counter": {
+      const target = Math.min(9_999_999, Number.parseInt(f("number").replace(/\D/g, ""), 10) || 0);
+      return `<div class="card ${anim}" style="${box};text-align:center"><div class="stat"><span class="accent">${f("prefix")}</span><span class="count" style="--target:${target}"></span><span class="accent">${f("suffix")}</span></div>${f("label") ? `<div class="body d1 ${anim}" style="margin-top:10px">${f("label")}</div>` : ""}</div>`;
+    }
+    case "social-post": {
+      const initials = f("name").split(/\s+/).map(w => w[0] ?? "").join("").slice(0, 2).toUpperCase();
+      return `<div class="card light ${anim}" style="${box}"><div class="row"><div class="avatar">${initials}</div><div><div class="body" style="font-weight:800">${f("name")}</div><div class="small">Just now</div></div></div><div class="body" style="margin:22px 0 18px">${f("text")}</div><div class="likes d2 pop">&#10084; ${f("likes") || "1"}</div></div>`;
+    }
+    case "loop-badge":
+      return `<div class="${anim}" style="position:absolute;left:0;top:1120px;width:1080px;text-align:center"><span class="pill badge">${f("text")}</span><div class="bounce">&#8595;</div></div>`;
     default:
       throw new Error("Unknown graphic template");
   }
