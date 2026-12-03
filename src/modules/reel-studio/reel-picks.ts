@@ -251,3 +251,70 @@ export function effectsForEditor(effects: EditEffects, timeline: EditSegment[]):
   });
   return rows.sort((a, b) => a.outStart - b.outStart);
 }
+
+// ---------- Revision modal: the agent's edited effects ----------
+
+const when = {
+  clip: z.number().int().min(0).max(50).optional(), start: z.number().finite().min(0).optional(), end: z.number().finite().min(0).optional(),
+  /** Reel time from the modal's player; converted to source time on the saved cut. */
+  outStart: z.number().finite().min(0).optional(), outEnd: z.number().finite().min(0).optional(),
+};
+/** What the modal sends. HTML is never accepted: template graphics are rebuilt, AI graphics are referenced by index. */
+export const editedEffectsSchema = z.object({
+  transitions: z.array(z.object({ after: z.number().int().min(0), type: z.enum(TRANSITIONS), duration: z.number().finite().optional() })).max(40).optional(),
+  graphics: z.array(z.object({
+    ref: z.number().int().min(0).optional(), template: z.string().max(40).optional(), animation: z.enum(["in-up", "in-left", "in-right", "pop"]).optional(),
+    fields: z.record(z.string().max(20), z.string().max(80)).optional(), ...when,
+  })).max(MAX_GRAPHICS).optional(),
+  zooms: z.array(z.object({ style: z.enum(["push", "punch"]), strength: z.enum(["subtle", "medium", "strong"]).optional(), scale: z.number().finite().optional(), ...when })).max(20).optional(),
+  sfx: z.array(z.object({ sound: z.string().max(20), at: z.number().finite().min(0).optional(), clip: when.clip, outStart: when.outStart })).max(30).optional(),
+});
+export type EditedEffects = z.infer<typeof editedEffectsSchema>;
+
+/** Validates the modal's effects against the saved cut and effects; anything that doesn't check out is dropped. */
+export function acceptEditedEffects(submitted: unknown, previous: EditEffects, timeline: EditSegment[]): EditEffects {
+  const parsed = editedEffectsSchema.safeParse(submitted ?? {});
+  const input = parsed.success ? parsed.data : {};
+  const span = (x: { clip?: number; start?: number; end?: number; outStart?: number; outEnd?: number }, fallback: number) => {
+    if (x.outStart !== undefined) {
+      const src = outToSource(timeline, previous, x.outStart);
+      const len = x.outEnd !== undefined && x.outEnd > x.outStart ? x.outEnd - x.outStart : fallback;
+      return { clip: src.clip, start: src.t, end: r2(src.t + len) };
+    }
+    if (x.clip === undefined || x.start === undefined) return null;
+    return { clip: x.clip, start: r2(x.start), end: r2(x.end !== undefined && x.end > x.start ? x.end : x.start + fallback) };
+  };
+  const out: EditEffects = { ...NO_EFFECTS, music: previous.music, cleanup: previous.cleanup, zooms: [], transitions: [], graphics: [], sfx: [] };
+  for (const t of input.transitions ?? []) {
+    if (t.after > timeline.length - 2 || out.transitions.some(x => x.after === t.after)) continue;
+    out.transitions.push({ after: t.after, type: t.type, duration: Math.min(Math.max(t.duration ?? TRANSITION_SECONDS, 0.2), 1), source: "pick" });
+  }
+  for (const g of input.graphics ?? []) {
+    if (g.template) {
+      const tpl = GRAPHIC_TEMPLATES.find(x => x.id === g.template);
+      if (!tpl) continue;
+      const fields = Object.fromEntries(Object.entries(g.fields ?? {}).filter(([k]) => tpl.fields.some(d => d.key === k)));
+      const animation = g.animation && tpl.animations.includes(g.animation) ? g.animation : tpl.animations[0]!;
+      const at = span(g, tpl.seconds);
+      if (!at) continue;
+      out.graphics.push({ ...at, label: tpl.name, html: templateHtml(tpl.id, fields, animation), template: tpl.id, animation, fields, source: "pick" });
+    } else if (g.ref !== undefined) {
+      const prev = previous.graphics[g.ref];
+      if (!prev || prev.template) continue; // only the AI's own graphics are referenced; templates are always rebuilt
+      const at = span(g, prev.end - prev.start) ?? { clip: prev.clip, start: prev.start, end: prev.end };
+      out.graphics.push({ ...prev, ...at, source: "ai" });
+    }
+  }
+  for (const z0 of input.zooms ?? []) {
+    const at = span(z0, ZOOM_SECONDS);
+    if (!at) continue;
+    const scale = z0.strength ? ZOOM_SCALE[z0.strength] : Math.min(Math.max(z0.scale ?? ZOOM_SCALE.medium, 1.03), 1.5);
+    out.zooms.push({ ...at, scale, style: z0.style, source: "pick" });
+  }
+  for (const e of input.sfx ?? []) {
+    if (!(e.sound in SOUNDS)) continue;
+    const at = e.outStart !== undefined ? outToSource(timeline, previous, e.outStart) : e.clip !== undefined && e.at !== undefined ? { clip: e.clip, t: e.at } : null;
+    if (at) out.sfx.push({ clip: at.clip, at: r2(at.t), sound: e.sound, source: "pick" });
+  }
+  return out;
+}

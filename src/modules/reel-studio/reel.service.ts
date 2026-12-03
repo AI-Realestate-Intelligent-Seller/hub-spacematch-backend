@@ -11,8 +11,8 @@ import { enqueue } from "../jobs/job.service.js";
 import { users } from "../users/user.model.js";
 import { driveClips } from "./reel-drive.js";
 import { NO_EFFECTS } from "./reel-effects.js";
-import { effectPicksSchema, effectsForEditor } from "./reel-picks.js";
-import { type Clip, type Payment, type ReelOrder, reelAssets, reelOrders } from "./reel.model.js";
+import { acceptEditedEffects, editedEffectsSchema, effectPicksSchema, effectsForEditor } from "./reel-picks.js";
+import { type Clip, type Payment, type ReelOrder, type Revision, reelAssets, reelOrders } from "./reel.model.js";
 
 export const REEL_RENDER = "reelStudio.render";
 export const REEL_NOTIFY = "reelStudio.notify";
@@ -301,13 +301,31 @@ export async function ledger(actor: AuthUser) {
 export const actionBody = z.discriminatedUnion("action", [
   z.object({ action: z.literal("sent") }),
   z.object({ action: z.literal("confirm"), code: z.string(), received: z.boolean() }),
-  z.object({ action: z.literal("revision"), note: z.string().trim().min(3).max(1500) }),
+  z.object({ action: z.literal("revision"), note: z.string().trim().min(3).max(1500).optional(), effects: editedEffectsSchema.optional() })
+    .refine(r => r.note || r.effects, "Describe the change or edit the effects."),
   z.object({ action: z.literal("captions"), edits: z.array(z.object({ i: z.number().int().nonnegative(), text: z.string().trim().min(1).max(200) })).min(1).max(200) }),
   z.object({ action: z.literal("answer"), text: z.string().trim().min(1).max(1500) }),
   z.object({ action: z.literal("cancel") }),
   z.object({ action: z.literal("done") }),
   z.object({ action: z.literal("retry") }),
 ]);
+
+/**
+ * A revision from the modal: a written note (the AI re-cuts), edited effects (re-rendered on the same cut), or both.
+ * Uses one revision either way; beyond the tier's free ones it waits for the $4 payment, keeping the edits.
+ */
+export function revisionPatch(order: ReelOrder, input: Extract<z.infer<typeof actionBody>, { action: "revision" }>, now: Date): { patch: Partial<ReelOrder>; queue: boolean } {
+  const effects = input.effects && order.timeline ? acceptEditedEffects(input.effects, order.effects ?? NO_EFFECTS, order.timeline) : undefined;
+  const free = freeRevisions(order) > 0;
+  const revision: Revision = { note: input.note ?? "Effect changes", at: +now, paid: !free, ...(input.note ? {} : { kind: "effects" as const }), ...(effects ? { effects } : {}) };
+  if (!input.note && !effects) throw badRequest("Describe the change or edit the effects.");
+  const patch: Partial<ReelOrder> = { revisions: [...order.revisions, revision] };
+  if (!free) {
+    patch.payments = [...order.payments, makePayment("revision", 400, order.payments.some(p => p.test))];
+    patch.status = "revision_payment";
+  }
+  return { patch, queue: free };
+}
 
 export async function transition(actor: AuthUser, id: string, input: z.infer<typeof actionBody>) {
   return getOrm().transaction(async tx => {
@@ -347,15 +365,13 @@ export async function transition(actor: AuthUser, id: string, input: z.infer<typ
           await enqueue(REEL_NOTIFY, { id, code: payment.code, event: "payment_missing" }, now, tx);
         }
         break;
-      case "revision":
+      case "revision": {
         if (!rendered) throw conflict("Wait for the current reel to finish.");
-        patch.revisions = [...order.revisions, { note: input.note, at: +now, paid: freeRevisions(order) === 0 }];
-        if (freeRevisions(order)) await queueRender();
-        else {
-          patch.payments = [...order.payments, makePayment("revision", 400, order.payments.some(p => p.test))];
-          patch.status = "revision_payment";
-        }
+        const r = revisionPatch(order, input, now);
+        Object.assign(patch, r.patch);
+        if (r.queue) await queueRender();
         break;
+      }
       case "captions":
         if (!rendered || !order.timeline) throw conflict("Caption editing is unavailable for this version.");
         if (input.edits.some(edit => !order.captionLines.some(line => line.i === edit.i))) throw badRequest("Unknown caption line.");
