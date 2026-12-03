@@ -165,7 +165,7 @@ export async function place(actor: AuthUser, input: z.infer<typeof placeBody>) {
   const { owner, name, phone, photoKey, driveFolderId } = await account(actor, input.as);
   const tier = tiers[input.tier];
   if (input.clips.length > tier.maxClips) throw badRequest(`This package allows up to ${tier.maxClips} clips.`);
-  if (input.options.effectPicks?.some(p => p.placement.at === "custom" && p.placement.clip >= input.clips.length)) {
+  if (input.options.effectPicks?.some(p => p.placement.at === "custom" && [p.placement, ...(p.placement.also ?? [])].some(x => x.clip >= input.clips.length))) {
     throw badRequest("A picked effect points at a clip that isn't in this order.");
   }
   if (!config.storage.isConfigured) throw serviceUnavailable("Reel file storage is not configured.");
