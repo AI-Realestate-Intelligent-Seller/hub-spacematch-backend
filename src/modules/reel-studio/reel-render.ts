@@ -338,6 +338,9 @@ function assTime(seconds: number) {
   return `${Math.floor(cs / 360000)}:${String(Math.floor(cs / 6000) % 60).padStart(2, "0")}:${String(Math.floor(cs / 100) % 60).padStart(2, "0")}.${String(cs % 100).padStart(2, "0")}`;
 }
 
+/** The automatic headline (first 2 s) is left out when a card is already on screen then: it would sit on top of it. */
+export const headlineFits = (graphics: { start: number; end: number }[]) => !graphics.some(g => g.start < 2 && g.end > 0);
+
 export const renderIo = {
   readObject: async (key: string, signal: AbortSignal) => fetch(await signedDownloadUrl(key), { signal }),
   downloadDriveClip,
@@ -520,7 +523,7 @@ export async function render(order: ReelOrder, signal: AbortSignal, stage: (name
     const line = (start: number, end: number, sty: string, text: string) => `Dialogue: 0,${assTime(start)},${assTime(end)},${sty},,0,0,0,,${text}`;
     const dialogues = order.options.captions === false ? [] : captions.map(c => line(c.start, c.end, "Default", safe(profile.upper ? c.text.toUpperCase() : c.text)));
     const title = safe(order.options.title || order.options.address);
-    if (title) dialogues.push(line(0, Math.min(2, runningTime), "Brand", captionPosition === 8 ? `{\\pos(540,515)}${title}` : title));
+    if (title && headlineFits(fx.graphics)) dialogues.push(line(0, Math.min(2, runningTime), "Brand", captionPosition === 8 ? `{\\pos(540,515)}${title}` : title));
     if (order.options.nameBar) dialogues.push(line(0, Math.min(3, runningTime), "Brand", `{\\an2\\pos(540,1510)}${safe(order.agentName)}`));
     const office = "(773) 985-7153";
     const cta = order.options.cta === "custom" ? safe(order.options.ctaText)

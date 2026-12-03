@@ -101,3 +101,10 @@ test("a transition too long for its parts is shortened with a note; one with no 
   const long = mapEffects({ ...NO_EFFECTS, transitions: [{ after: 0, type: "fade", duration: 1.2 }] }, [{ clip: 0, start: 0, end: 5 }, { clip: 0, start: 6, end: 11 }]);
   assert.equal(long.joins[0]!.duration, 1.2);
 });
+
+test("the order's automatic headline steps aside when a card opens the reel", async () => {
+  const { headlineFits } = await import("../../src/modules/reel-studio/reel-render.js");
+  assert.equal(headlineFits([{ start: 0.3, end: 3.3 }]), false);
+  assert.equal(headlineFits([{ start: 5, end: 8 }]), true);
+  assert.equal(headlineFits([]), true);
+});
