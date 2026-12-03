@@ -104,3 +104,45 @@ export function marketTrend(comps: Pick<CmaComparableRow, "status" | "soldDate" 
   const side = (xs: typeof rows, m: number) => ({ count: xs.length, median: Math.round(m), from: xs[0]!.soldDate!.slice(0, 10), to: xs.at(-1)!.soldDate!.slice(0, 10) });
   return { direction: Math.abs(changePct) < 3 ? "flat" : changePct > 0 ? "rising" : "falling", changePct, basis: usePpsf ? "price per sq ft" : "price", earlier: side(earlier, a), later: side(later, b) };
 }
+
+/** "Kitchen (2021): new cabinets" → { item: "Kitchen", year: "2021", notes: "new cabinets" } (how the CMA request form sends upgrades). */
+export function splitFeature(feature: string): { item: string; year?: string; notes?: string } {
+  const m = feature.match(/^(.+?)\s*\(([^)]{1,20})\)(?::\s*(.+))?$/);
+  if (m) return { item: m[1]!.trim(), year: m[2]!.trim(), ...(m[3] ? { notes: m[3].trim() } : {}) };
+  return { item: feature.trim() };
+}
+
+/** A labelled line ("Known issues: …") from the request's instructions text. */
+export function instructionLine(instructions: string | null | undefined, label: string): string | undefined {
+  const re = new RegExp(`^${label}:\\s*(.+)$`, "im");
+  return instructions?.match(re)?.[1]?.trim() || undefined;
+}
+
+// Buyer-reaction allowances for known issues (planning figures, not contractor bids), as in the sample report.
+const ALLOWANCES: [RegExp, string, number][] = [
+  [/kitchen/i, "Kitchen needs work", 15_000],
+  [/bath/i, "Bathroom needs work", 10_000],
+  [/roof/i, "Roof", 12_000],
+  [/furnace|hvac|\bac\b|air condition|boiler/i, "Heating / cooling", 6_000],
+  [/water heater/i, "Water heater", 1_500],
+  [/window/i, "Windows", 8_000],
+  [/paint|floor|carpet|refinish/i, "Paint and floors", 8_000],
+  [/basement|water|leak|moisture/i, "Basement water / leaks", 7_500],
+  [/electric|panel|wiring/i, "Electrical", 5_000],
+  [/plumb|pipe/i, "Plumbing", 5_000],
+  [/foundation|crack|structural/i, "Foundation / structure", 15_000],
+];
+
+/** Known issues split into items, each with the allowance buyers are likely to deduct (null when unknown). */
+export function issueAllowances(knownIssues?: string): { issue: string; label: string; allowance: number | null }[] {
+  if (!knownIssues) return [];
+  const items = knownIssues.split(/[;\n]|,(?![^(]*\))|\.\s+/).map(x => x.trim().replace(/\.$/, "")).filter(x => x.length > 2);
+  const seen = new Set<string>();
+  return items.map(issue => {
+    const hit = ALLOWANCES.find(([re]) => re.test(issue));
+    const label = hit?.[1] ?? "Other";
+    const allowance = hit && !seen.has(label) ? hit[2] : null;
+    if (hit) seen.add(label);
+    return { issue, label, allowance };
+  });
+}

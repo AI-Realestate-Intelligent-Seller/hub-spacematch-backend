@@ -9,7 +9,7 @@ import { providerById } from "./providers/index.js";
 import { savedComparableDetails } from "./comparable-details.js";
 import { mapPoint, streetMap, tiledStreetMap, type ReportMapPoint } from "./report-map.js";
 import { canShareComparablePhotos, comparablePhotoKey, type ReportAgent } from "./report-images.js";
-import { factDifferences, isAttachedHome, listingState, marketTrend, remarksHeadline, settingSentences } from "./report-checks.js";
+import { factDifferences, instructionLine, isAttachedHome, issueAllowances, listingState, marketTrend, remarksHeadline, settingSentences, splitFeature } from "./report-checks.js";
 import { estimatesChapter, factsChapter, hBars, historyChapter, locationChapter, marketChapter, photosChapter, PORTAL_CSS } from "./report-portals.js";
 
 const money = (n?: number | null) => n == null ? "–" : `$${Math.round(n).toLocaleString("en-US")}`;
@@ -307,6 +307,21 @@ export async function renderReportHtml(opts: { report: CmaReportRow; comps: CmaC
     marketState === "off_market" ? "The home isn't listed on any website yet: agree the launch date and photography first." : "",
     "Check the MLS for active and pending competition right before launch.",
   ].filter(Boolean);
+  // Upgrades (with the year the request form sends as "Item (2021)") and known issues with buyer-reaction allowances.
+  const improvements = (subject.features ?? []).filter(f => !/^(basement|garage|hoa):/i.test(f)).map(splitFeature);
+  const knownIssues = instructionLine(r.params.instructions, "Known issues");
+  const otherUpgrades = instructionLine(r.params.instructions, "Other upgrades");
+  const issues = issueAllowances(knownIssues);
+  const issueTotal = issues.reduce((sum, x) => sum + (x.allowance ?? 0), 0);
+  const conditionBody = (improvements.length
+    ? "<p>The request reports these improvements. They are the agent’s facts, not inspection findings.</p>" + table(["Improvement", "Year"], improvements.map(u => [esc(u.item) + (u.notes ? `<br><span class="small">${esc(u.notes)}</span>` : ""), display(u.year)]))
+    : "<p>No improvements were reported on the request.</p>")
+    + (otherUpgrades ? `<p>Other upgrades: ${esc(otherUpgrades)}</p>` : "")
+    + block("What buyers will price in", (issues.length
+      ? `<p>The request lists these known issues. The amounts are buyer-reaction allowances against move-in-ready homes, not contractor bids.</p>${table(["Known issue", "Allowance"], issues.map(x => [esc(x.issue), x.allowance == null ? (x.label === "Other" ? "Confirm" : "Included above") : money(x.allowance)]))}${issueTotal ? `<p>Together about <strong>${money(issueTotal)}</strong> that buyers may deduct compared with a move-in-ready home. Fixing the cheaper items before photos can remove part of it.</p>` : ""}`
+      : "<p>No known issues were reported on the request.</p>")
+      + para(content.propertyObservations))
+  ;
   const sourceNotes = showSources ? [...sources].map(s => `<li>${esc(s)}</li>`).join("") : "";
 
   return `<!doctype html><html lang="en"><head><meta charset="utf-8"><title>CMA · ${esc(subject.address)}</title><style>
@@ -335,7 +350,7 @@ ${r.override && audience === "agent" ? `<p>Agent override ${money(r.override.val
 ${chapter("A note from your agent", "Where your home fits.", (para(content.executiveSummary) || "<p>Agent summary unavailable.</p>") + block(agentName, `<p>${contact}</p>`))}
 ${chapter("Your agent and team", agentName, `<div class="two-columns agent"><div>${agent?.portrait ? `<img class="portrait" src="${esc(agent.portrait)}" alt="Listing agent">` : '<div class="portrait media-empty">Agent photograph unavailable</div>'}<p>${contact}</p></div><div>${para(content.agentIntroduction?.trim() || agent?.bio)}</div></div>` + block("Pricing, preparation and negotiation", para(content.agentServiceNote?.trim()) || "<p>Your agent reviews comparable sales and current competition, helps prioritize preparation before launch, and evaluates offers and terms as they come in.</p>"))}
 ${sections.overview ? chapter(showSources ? "Subject facts and sources" : "Subject facts", "Working subject facts.", table(["Item", "Working fact", ...(showSources ? ["Source"] : [])], propertyFacts.map(([label, field, source]) => [esc(label), display(field) + (differences[label] ? `<br><span class="small">${esc(differences[label])}</span>` : ""), ...(showSources ? [field === "–" ? "Unavailable" : esc(source)] : [])]), showSources ? "facts-table" : "") + block("The agent’s facts take precedence.", `<p>The working facts reflect the information saved for this CMA. County or portal figures may use different definitions or dates. Confirm any material differences before setting the price.</p>${Object.keys(differences).length ? `<p>The sources differ on ${esc(Object.keys(differences).map(k => k.toLowerCase()).join(", ").replace(/, ([^,]*)$/, " and $1"))}. The figures under each working fact show what the websites and the county record say.</p>` : ""}${marketState === "off_market" ? "<p>The home is not listed for sale on Zillow, Redfin or Realtor.com today. Their prices are estimates, not asking prices.</p>" : ""}${saleHistory}`)) : ""}
-${sections.overview ? chapter("Agent-reported condition", "Updates and known issues.", (subject.features?.length ? table(["Reported feature or improvement", "Year"], subject.features.map(feature => [esc(feature), "–"])) : "<p>No structured improvements supplied.</p>") + block("What buyers will price in", (para(content.propertyObservations) || "<p>No agent observations about condition or needed work were supplied.</p>") + "<p>Buyers may compare the cost and effort of needed work with the price of a better-prepared home. Review the applied adjustments for the specific differences reflected in the valuation.</p>")) : ""}
+${sections.overview ? chapter("Agent-reported condition", "Updates and known issues.", conditionBody) : ""}
 ${sections.overview ? chapter("Location and assigned schools", "Setting and assigned schools.", `<p>${display(location)}</p>${setting ? `<p>From the listing: ${esc(setting)}</p>` : ""}${district.length ? block("Recorded school district boundaries", `<p>${district.map(f => `${esc(f.label)} · ${display(f.value)}`).join("<br>")}</p>`) : ""}${schools.length ? table(["Nearby school", "Grades", ...(showSources ? ["Source"] : [])], schools.map(s => [esc(s.name), display(s.grades), ...(showSources ? [esc(SITE_LABEL[s.site])] : [])])) + "<p class=\"small\">Confirm assigned schools with the district.</p>" : "<p>Assigned school names are unavailable.</p>"}` + block(attached ? "Two buyer-pool notes" : "Buyer notes", attached ? buyerNotes : houseNotes)) : ""}
 ${sections.comparables ? chapter("Closed-sale evidence", sold.length ? `${num(sold.length)} selected closed sales.` : "Closed sales.", sold.length ? table(["Address / MLS", "Closed", "Sold", "DOM", ...(audience === "agent" ? ["Match"] : [])], soldRows, "sales-table") + trendText + para(content.comparableNotes) : "<p>No closed sales were selected.</p>") + profiles.join("") : ""}
 ${sections.adjustments ? grids.join("") : ""}

@@ -51,3 +51,15 @@ test("market trend compares the older and newer halves of the sales", () => {
   assert.equal(up?.changePct, 10);
   assert.equal(marketTrend([sale("2026-01-01", 300000), sale("2026-02-01", 300000), sale("2026-07-01", 330000), sale("2026-08-01", 330000), sale("2026-09-01", 330000), sale("2026-10-01", 330000)]), null, "6 sales are too few");
 });
+
+test("request upgrades keep their year; known issues get buyer-reaction allowances", async () => {
+  const { splitFeature, instructionLine, issueAllowances } = await import("../../src/modules/cma-builder/report-checks.js");
+  assert.deepEqual(splitFeature("Kitchen (2021): new cabinets"), { item: "Kitchen", year: "2021", notes: "new cabinets" });
+  assert.deepEqual(splitFeature("Roof (2019)"), { item: "Roof", year: "2019" });
+  assert.deepEqual(splitFeature("Central air"), { item: "Central air" });
+  const instr = "Other upgrades: new deck\nKnown issues: Kitchen needs work, floors need refinishing; whole house needs paint\nPurpose: Listing";
+  assert.equal(instructionLine(instr, "Known issues"), "Kitchen needs work, floors need refinishing; whole house needs paint");
+  assert.equal(instructionLine(instr, "Other upgrades"), "new deck");
+  const a = issueAllowances(instructionLine(instr, "Known issues"));
+  assert.deepEqual(a.map(x => [x.label, x.allowance]), [["Kitchen needs work", 15000], ["Paint and floors", 8000], ["Paint and floors", null]]);
+});

@@ -25,6 +25,7 @@
     "test:cma:e2e": "node tests/cma.e2e.mjs",
     "test:connectors": "tsx --test tests/connectors/*.test.ts",
     "reel-worker": "node dist/reel-worker.js",
+    "reel-worker:dev": "tsx watch --include .env src/reel-worker.ts",
     "reel-import": "node dist/cli/import-reel-studio.js",
     "test:reels": "node --import tsx --test tests/reels/*.test.ts",
     "test:zillow": "tsx --test tests/listings/zillow.test.ts",
