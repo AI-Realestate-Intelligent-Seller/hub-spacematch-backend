@@ -24,6 +24,8 @@ const placementSchema = z.discriminatedUnion("at", [
     also: z.array(z.object({ clip: z.number().int().min(0).max(50), t: z.number().finite().min(0).max(7200) })).max(10).optional(),
   }),
   z.object({ at: z.literal("ai") }),
+  /** The n-th scene of the reel (1 = the opening; each new clip or shot change starts the next). */
+  z.object({ at: z.literal("scene"), n: z.number().int().min(1).max(50) }),
 ]);
 const sound = z.string().refine(s => s in SOUNDS, "Unknown sound");
 const seconds = z.number().finite().min(0.8).max(8).optional();
@@ -163,6 +165,12 @@ export function resolvePicks(picks: EffectPick[], segments: EditSegment[], aiPla
     return [{ k: pick.k, t: r2(s.start + Math.max(LEAD_IN, (pick.len - len) / 2)) }];
   };
 
+  /** The part where scene n begins (scene 1 = the start); past the last scene → the last one, with a note. */
+  const sceneStart = (p: EffectPick, n: number) => {
+    const starts = [0, ...changes];
+    if (n > starts.length) notes.push(`Your ${label(p)} for scene ${n} went in scene ${starts.length}: the reel only has ${starts.length} scene${starts.length === 1 ? "" : "s"}.`);
+    return starts[Math.min(n, starts.length) - 1]!;
+  };
   /** Source moments (segment index + source t) where a non-transition pick goes. */
   const moments = (p: EffectPick, len: number): { k: number; t: number }[] => {
     const pl: Placement = p.placement;
@@ -187,6 +195,7 @@ export function resolvePicks(picks: EffectPick[], segments: EditSegment[], aiPla
         const placed = aiPlacements.find(a => a.pick === ai.indexOf(p));
         return placed ? [at(placed.clip, placed.at)] : fallback(p, len);
       }
+      case "scene": return [startOf(sceneStart(p, pl.n))];
     }
   };
 
@@ -212,7 +221,10 @@ export function resolvePicks(picks: EffectPick[], segments: EditSegment[], aiPla
       const pl = p.placement;
       if (pl.at === "between") afters = between;
       else if (pl.at === "start" || pl.at === "end") notes.push(`Transitions go between clips, so ${transitionName(p.style).toLowerCase()} at the ${pl.at} was skipped.`);
-      else if (pl.at === "custom") afters = [{ clip: pl.clip, t: pl.t }, ...(pl.also ?? [])].map(x => joinNear(x.clip, x.t));
+      else if (pl.at === "scene") {
+        if (pl.n === 1) notes.push(`A transition can't go into the first scene, so ${transitionName(p.style).toLowerCase()} was skipped.`);
+        else afters = [sceneStart(p, pl.n) - 1];
+      } else if (pl.at === "custom") afters = [{ clip: pl.clip, t: pl.t }, ...(pl.also ?? [])].map(x => joinNear(x.clip, x.t));
       else {
         // AI decides: every new clip or scene when the footage has them (what an editor does); otherwise the
         // planner's spot among the jump cuts, or all of them.

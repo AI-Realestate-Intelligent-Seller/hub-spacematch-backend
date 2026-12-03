@@ -46,7 +46,7 @@ export type EditEffects = {
 };
 
 /** Where an agent wants a picked effect: times are SOURCE clip seconds for "custom". */
-export type Placement = { at: "start" } | { at: "end" } | { at: "between" } | { at: "custom"; clip: number; t: number; also?: { clip: number; t: number }[] } | { at: "ai" };
+export type Placement = { at: "start" } | { at: "end" } | { at: "between" } | { at: "custom"; clip: number; t: number; also?: { clip: number; t: number }[] } | { at: "ai" } | { at: "scene"; n: number };
 /** An effect the agent chose in the order form (options.effectPicks). */
 export type EffectPick =
   | { kind: "transition"; style: Transition; placement: Placement; sound?: string; duration?: number; mix?: Transition[]; mixOrder?: "order" | "shuffle" }

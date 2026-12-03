@@ -136,3 +136,26 @@ test("set times with a mix: each time takes the next style", () => {
   const picks = effectPicksSchema.parse([{ kind: "transition", style: "burn", mix: ["heart"], placement: { at: "custom", clip: 2, t: 0.2, also: [{ clip: 5, t: 0.2 }] } }]);
   assert.deepEqual(resolvePicks(picks, tenParts).effects.transitions.map(t => [t.after, t.type]), [[1, "burn"], [4, "heart"]]);
 });
+
+test("graphics placed by scene number: name card in scene 1, kinetic text in scene 2, social post in scene 3", () => {
+  const picks = effectPicksSchema.parse([
+    { kind: "graphic", template: "name-card", animation: "in-left", fields: { name: "Michael" }, placement: { at: "scene", n: 1 } },
+    { kind: "graphic", template: "kinetic-text", animation: "pop", fields: { text: "So much greenery" }, placement: { at: "scene", n: 2 } },
+    { kind: "graphic", template: "social-post", animation: "pop", fields: { name: "Michael", text: "Just listed!" }, placement: { at: "scene", n: 3 } },
+  ]);
+  const r = resolvePicks(picks, split, [], scenes);
+  assert.deepEqual(r.effects.graphics.map(g => [g.template, g.start]), [["name-card", 0.3], ["kinetic-text", 6.5], ["social-post", 13.8]]);
+  assert.equal(r.notes.length, 0, r.notes.join(" | "));
+});
+
+test("a scene number past the last scene uses the last scene, with a note; a transition 'into scene n' sits on that join", () => {
+  const picks = effectPicksSchema.parse([
+    { kind: "zoom", style: "push", strength: "medium", placement: { at: "scene", n: 9 } },
+    { kind: "transition", style: "burn", placement: { at: "scene", n: 3 } },
+  ]);
+  const r = resolvePicks(picks, split, [], scenes);
+  assert.equal(r.effects.zooms[0]!.start, 13.8);
+  assert.ok(r.notes.some(n => /only has 3 scenes/.test(n)), r.notes.join(" | "));
+  assert.deepEqual(r.effects.transitions.map(t => t.after), [1]);
+  assert.ok(!effectPicksSchema.safeParse([{ kind: "zoom", style: "push", strength: "medium", placement: { at: "scene", n: 0 } }]).success);
+});
