@@ -31,7 +31,29 @@ export async function pingStorage(): Promise<number> {
 
 /** Saves a file (private bucket). `key` is the path inside the bucket, e.g. "feedback/<user>/<id>.png". */
 export async function putObject(key: string, body: Buffer, contentType: string, signal?: AbortSignal): Promise<void> {
-  await getStorage().send(new PutObjectCommand({ Bucket: config.storage.bucket, Key: key, Body: body, ContentType: contentType }), { abortSignal: signal });
+  await withStorageRetry(() => getStorage().send(new PutObjectCommand({ Bucket: config.storage.bucket, Key: key, Body: body, ContentType: contentType }), { abortSignal: signal }));
+}
+
+/**
+ * Supabase Storage sometimes answers with an HTML/JSON error page (a gateway hiccup) that the AWS SDK can't read
+ * ("XML parse error"). Those are retried twice; the final error says what storage actually answered.
+ */
+export async function withStorageRetry<T>(call: () => Promise<T>, delayMs = 1500): Promise<T> {
+  for (let attempt = 1; ; attempt++) {
+    try {
+      return await call();
+    } catch (error) {
+      const e = error as Error & { $response?: { statusCode?: number; body?: unknown } };
+      if (!/XML parse error|Deserialization error/i.test(e.message ?? "")) throw error;
+      if (attempt < 3) {
+        await new Promise(resolve => setTimeout(resolve, delayMs * attempt));
+        continue;
+      }
+      const status = e.$response?.statusCode ?? "an unreadable reply";
+      const body = typeof e.$response?.body === "string" ? ` (${e.$response.body.replace(/\s+/g, " ").slice(0, 120)})` : "";
+      throw new Error(`Storage answered ${status}${body} three times; it may be briefly unavailable.`, { cause: error });
+    }
+  }
 }
 
 export async function readReportObject(key: string): Promise<Buffer | null> {

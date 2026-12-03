@@ -1,5 +1,196 @@
 {
   "tracks": [
-    { "id": "test-upbeat-bed", "file": "test-upbeat-bed.mp3", "mood": "upbeat", "title": "Test bed (placeholder)", "source": "Synthesized in-house with ffmpeg (reel-assets/music: test placeholder)", "license": "Ours, no third-party rights. Replace with real licensed tracks before going live." }
+    {
+      "id": "upbeat-1",
+      "file": "upbeat-1.mp3",
+      "mood": "upbeat",
+      "title": "Upbeat Happy Corporate — kornevmusic",
+      "source": "https://pixabay.com/music/487426/ (downloaded 2026-12-03)",
+      "license": "Pixabay Content License: free for commercial use, no attribution required; never offered for download on its own."
+    },
+    {
+      "id": "upbeat-2",
+      "file": "upbeat-2.mp3",
+      "mood": "upbeat",
+      "title": "Upbeat Corporate — AtlasAudio",
+      "source": "https://pixabay.com/music/632760/ (downloaded 2026-12-03)",
+      "license": "Pixabay Content License: free for commercial use, no attribution required; never offered for download on its own."
+    },
+    {
+      "id": "upbeat-3",
+      "file": "upbeat-3.mp3",
+      "mood": "upbeat",
+      "title": "Upbeat Corporate — AtlasAudio",
+      "source": "https://pixabay.com/music/617614/ (downloaded 2026-12-03)",
+      "license": "Pixabay Content License: free for commercial use, no attribution required; never offered for download on its own."
+    },
+    {
+      "id": "upbeat-4",
+      "file": "upbeat-4.mp3",
+      "mood": "upbeat",
+      "title": "Corporate Upbeat — AtlasAudio",
+      "source": "https://pixabay.com/music/639619/ (downloaded 2026-12-03)",
+      "license": "Pixabay Content License: free for commercial use, no attribution required; never offered for download on its own."
+    },
+    {
+      "id": "calm-1",
+      "file": "calm-1.mp3",
+      "mood": "calm",
+      "title": "Calm Piano — leberch",
+      "source": "https://pixabay.com/music/586711/ (downloaded 2026-12-03)",
+      "license": "Pixabay Content License: free for commercial use, no attribution required; never offered for download on its own."
+    },
+    {
+      "id": "calm-2",
+      "file": "calm-2.mp3",
+      "mood": "calm",
+      "title": "Calm Piano — VelarioMusic",
+      "source": "https://pixabay.com/music/589688/ (downloaded 2026-12-03)",
+      "license": "Pixabay Content License: free for commercial use, no attribution required; never offered for download on its own."
+    },
+    {
+      "id": "calm-3",
+      "file": "calm-3.mp3",
+      "mood": "calm",
+      "title": "Piano Calm — leberch",
+      "source": "https://pixabay.com/music/525211/ (downloaded 2026-12-03)",
+      "license": "Pixabay Content License: free for commercial use, no attribution required; never offered for download on its own."
+    },
+    {
+      "id": "calm-4",
+      "file": "calm-4.mp3",
+      "mood": "calm",
+      "title": "White Clouds (Calm Piano) — leberch",
+      "source": "https://pixabay.com/music/615220/ (downloaded 2026-12-03)",
+      "license": "Pixabay Content License: free for commercial use, no attribution required; never offered for download on its own."
+    },
+    {
+      "id": "cinematic-1",
+      "file": "cinematic-1.mp3",
+      "mood": "cinematic",
+      "title": "Inspiring Cinematic Music — Tunetank",
+      "source": "https://pixabay.com/music/409347/ (downloaded 2026-12-03)",
+      "license": "Pixabay Content License: free for commercial use, no attribution required; never offered for download on its own."
+    },
+    {
+      "id": "cinematic-2",
+      "file": "cinematic-2.mp3",
+      "mood": "cinematic",
+      "title": "Cinematic Inspiring — Kulakovka",
+      "source": "https://pixabay.com/music/304329/ (downloaded 2026-12-03)",
+      "license": "Pixabay Content License: free for commercial use, no attribution required; never offered for download on its own."
+    },
+    {
+      "id": "cinematic-3",
+      "file": "cinematic-3.mp3",
+      "mood": "cinematic",
+      "title": "Inspiring Cinematic — Kulakovka",
+      "source": "https://pixabay.com/music/272565/ (downloaded 2026-12-03)",
+      "license": "Pixabay Content License: free for commercial use, no attribution required; never offered for download on its own."
+    },
+    {
+      "id": "cinematic-4",
+      "file": "cinematic-4.mp3",
+      "mood": "cinematic",
+      "title": "Cinematic - Cinematic Music — NastelBom",
+      "source": "https://pixabay.com/music/623748/ (downloaded 2026-12-03)",
+      "license": "Pixabay Content License: free for commercial use, no attribution required; never offered for download on its own."
+    },
+    {
+      "id": "corporate-1",
+      "file": "corporate-1.mp3",
+      "mood": "corporate",
+      "title": "Corporate Background — The_Mountain",
+      "source": "https://pixabay.com/music/576564/ (downloaded 2026-12-03)",
+      "license": "Pixabay Content License: free for commercial use, no attribution required; never offered for download on its own."
+    },
+    {
+      "id": "corporate-2",
+      "file": "corporate-2.mp3",
+      "mood": "corporate",
+      "title": "Corporate - Corporate Music — lNPLUSMUSIC",
+      "source": "https://pixabay.com/music/638990/ (downloaded 2026-12-03)",
+      "license": "Pixabay Content License: free for commercial use, no attribution required; never offered for download on its own."
+    },
+    {
+      "id": "corporate-3",
+      "file": "corporate-3.mp3",
+      "mood": "corporate",
+      "title": "Corporate Background — NastelBom",
+      "source": "https://pixabay.com/music/636115/ (downloaded 2026-12-03)",
+      "license": "Pixabay Content License: free for commercial use, no attribution required; never offered for download on its own."
+    },
+    {
+      "id": "corporate-4",
+      "file": "corporate-4.mp3",
+      "mood": "corporate",
+      "title": "Corporate Background — AtlasAudio",
+      "source": "https://pixabay.com/music/587329/ (downloaded 2026-12-03)",
+      "license": "Pixabay Content License: free for commercial use, no attribution required; never offered for download on its own."
+    },
+    {
+      "id": "inspiring-1",
+      "file": "inspiring-1.mp3",
+      "mood": "inspiring",
+      "title": "Motivational Inspiring — leberch",
+      "source": "https://pixabay.com/music/255713/ (downloaded 2026-12-03)",
+      "license": "Pixabay Content License: free for commercial use, no attribution required; never offered for download on its own."
+    },
+    {
+      "id": "inspiring-2",
+      "file": "inspiring-2.mp3",
+      "mood": "inspiring",
+      "title": "Motivational - Motivational Background — NastelBom",
+      "source": "https://pixabay.com/music/623747/ (downloaded 2026-12-03)",
+      "license": "Pixabay Content License: free for commercial use, no attribution required; never offered for download on its own."
+    },
+    {
+      "id": "inspiring-3",
+      "file": "inspiring-3.mp3",
+      "mood": "inspiring",
+      "title": "Inspiring Sunrise Motivational Journey — alex-morgan",
+      "source": "https://pixabay.com/music/573935/ (downloaded 2026-12-03)",
+      "license": "Pixabay Content License: free for commercial use, no attribution required; never offered for download on its own."
+    },
+    {
+      "id": "inspiring-4",
+      "file": "inspiring-4.mp3",
+      "mood": "inspiring",
+      "title": "Inspiring Motivation — leberch",
+      "source": "https://pixabay.com/music/578723/ (downloaded 2026-12-03)",
+      "license": "Pixabay Content License: free for commercial use, no attribution required; never offered for download on its own."
+    },
+    {
+      "id": "chill-1",
+      "file": "chill-1.mp3",
+      "mood": "chill",
+      "title": "Chill Lofi — ZephiraMusic",
+      "source": "https://pixabay.com/music/585360/ (downloaded 2026-12-03)",
+      "license": "Pixabay Content License: free for commercial use, no attribution required; never offered for download on its own."
+    },
+    {
+      "id": "chill-2",
+      "file": "chill-2.mp3",
+      "mood": "chill",
+      "title": "Lofi Chill — ZephiraMusic",
+      "source": "https://pixabay.com/music/612445/ (downloaded 2026-12-03)",
+      "license": "Pixabay Content License: free for commercial use, no attribution required; never offered for download on its own."
+    },
+    {
+      "id": "chill-3",
+      "file": "chill-3.mp3",
+      "mood": "chill",
+      "title": "Lofi Chill — danyvin",
+      "source": "https://pixabay.com/music/638526/ (downloaded 2026-12-03)",
+      "license": "Pixabay Content License: free for commercial use, no attribution required; never offered for download on its own."
+    },
+    {
+      "id": "chill-4",
+      "file": "chill-4.mp3",
+      "mood": "chill",
+      "title": "Chill Lofi — VelarioMusic",
+      "source": "https://pixabay.com/music/616929/ (downloaded 2026-12-03)",
+      "license": "Pixabay Content License: free for commercial use, no attribution required; never offered for download on its own."
+    }
   ]
 }

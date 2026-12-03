@@ -24,9 +24,10 @@ export function getDb(): postgres.Sql {
     // answer (5 parallel queries on a pool of 3 hung forever). One query per connection at a time.
     max_pipeline: 1,
     ssl: "require",
-    // Small pool: on Vercel each function instance holds its own connections,
-    // and the Supabase pooler multiplexes them.
-    max: config.isProduction ? 5 : 3,
+    // Small pool on Vercel: each function instance holds its own connections, and the Supabase pooler
+    // multiplexes them. Locally one process serves every request, and each query is a ~200 ms round trip,
+    // so 3 connections made a page's parallel requests (each starts with a session lookup) wait in line.
+    max: config.isProduction ? 5 : 10,
     idle_timeout: 20,
     connect_timeout: 15,
   });

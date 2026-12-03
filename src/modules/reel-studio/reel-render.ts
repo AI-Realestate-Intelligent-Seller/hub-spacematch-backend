@@ -1,6 +1,6 @@
 import { execFile } from "node:child_process";
 import { createWriteStream } from "node:fs";
-import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { mkdtemp, readFile, rename, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { fileURLToPath } from "node:url";
 import { join } from "node:path";
@@ -13,8 +13,11 @@ import { config } from "../../config/index.js";
 import { putObject, signedDownloadUrl } from "../../integrations/storage/storage.client.js";
 import { downloadDriveClip } from "./reel-drive.js";
 import { fishSpeak } from "./reel-voice.js";
-import { effectsJsonSchema, FPS, joinGraph, type MappedEffects, mapEffects, musicLibrary, NO_EFFECTS, parseEffects, renderGraphic, SOUNDS, zoomFilter } from "./reel-effects.js";
-import { type Caption, type EditEffects, type EditSegment, type Output, type ReelOrder, TRANSITIONS } from "./reel.model.js";
+import { type AiPlacement, agentEffects, aiOnly, aiPicks, effectPicksSchema, mergeEffects, shiftForTrims } from "./reel-picks.js";
+import { parseSceneLog, sceneArgs, sceneTimes, splitAtScenes } from "./reel-scenes.js";
+import { isStudioTransition, renderStudioTransition } from "./reel-studio-transitions.js";
+import { effectsJsonSchema, FPS, joinGraph, studioSeconds, type MappedEffects, mapEffects, musicLibrary, NO_EFFECTS, parseEffects, renderGraphic, SOUNDS, zoomFilter } from "./reel-effects.js";
+import { type Caption, type EditEffects, type EditSegment, type EffectPick, type Output, type ReelOrder, TRANSITIONS } from "./reel.model.js";
 
 const run = promisify(execFile);
 const wordSchema = z.object({ text: z.string(), start: z.number(), end: z.number(), type: z.string().optional() });
@@ -95,10 +98,11 @@ const callsToAction: Record<string, string> = {
 
 const planSchema = z.object({
   segments: z.array(z.object({ clip: z.number().int().nonnegative(), start: z.number().nonnegative(), end: z.number().positive() })).min(1).max(150),
+  placements: z.array(z.object({ pick: z.number().int().nonnegative(), clip: z.number().int().nonnegative(), at: z.number().nonnegative() })).max(40).catch([]).default([]),
 });
 
 type Frame = { time: number; jpeg: string };
-type PlannerClip = { duration: number; words: Word[]; frames: Frame[]; hasAudio: boolean };
+type PlannerClip = { duration: number; words: Word[]; frames: Frame[]; hasAudio: boolean; scenes?: number[] };
 
 const plannerInstructions = [
   "Edit a short real-estate video. Return only JSON with segments: [{clip,start,end}] in output order. Clip indexes start at 0 and times are seconds in the source clip.",
@@ -115,18 +119,25 @@ const plannerInstructions = [
   "graphics: custom animated graphics (title cards, lower thirds, callouts, step lists, app-style cards). Each html is a self-contained HTML fragment on a 1080x1920 TRANSPARENT canvas (the video shows through). No <script>, no external images/fonts/URLs; inline SVG is fine. A design kit is preloaded, use it: containers .card (dark, accent border; add .light for white) or .lower-third (with .name and .role inside); text .title (84px) .big (64px) .body (44px) .small, .accent for brand colour, .pill, .row, .steps with <span class=arrow>→</span>, .icon (an accent tile for an inline SVG icon), .bar><i></i> (animated progress bar). Animation: put ONE of .in-up .in-left .in-right .pop on each element; it enters and exits automatically at the right times; stagger with .d1 .d2 .d3 .d4. Position every container with inline style position:absolute and left/top/width in px.",
   "Graphic placement (mandatory): the canvas is 1080 wide; keep x between 60 and 1020. Never cover the speaker's face: in a talking-head or selfie shot the face sits roughly y 150-950, so put cards in the band y 1000-1380, or as a slim banner at y 60-200. Never use the caption band (captionSpot low: y 1440-1700; mid: y 1050-1350, then use y 1400-1650 instead; high: y 250-700, then use y 1000-1380) and never put two graphics on screen at once. Cards at most 960 wide and 420 tall. Duration 1.5-5 s (end - start).",
   "Graphic content: use the real words and facts from the transcript and the notes (names, tools, steps); NEVER placeholder text like 'caption goes here' or 'lorem ipsum'. Short: 2-8 words per line, at most 3 lines. Don't repeat the order's headline (options.title), it is already shown. Draw generic look-alike UI (an AI chat card, a phone upload screen, a social post), never real logos or trademarks.",
+  "requiredEffects are effects the agent picked with \"AI decides\" timing: place EVERY one by returning placements [{pick, clip, at}] (pick = its index, at = source seconds inside a kept segment). Choose the moment that makes the reel look edited by a pro: a transition at a scene change (code adds it at every scene change; your spot is used when there are none) (clips[].sceneChanges, where the footage changes to a new shot), a zoom on the key action or the most important line, a title or name card in the first seconds, a call-to-action card near the end, a sound on a scene change or reveal. In footage without speech, use the labeled frames and sceneChanges to find those moments. Do not also add them to effects. reservedMoments are where the agent's other picks already sit: don't put your own graphics, zooms or transitions there.",
+  "A required effect that is a photo or clip shown full-screen has showWhen: the agent's description of when it belongs (e.g. \"when I talk about the parks\"); place it at the moment the speaker says that (use the transcript words), not anywhere else.",
+  "clips[].sceneChanges are the source seconds where the footage cuts to a different shot. The cut is split at them automatically (so transitions can go there); keep the scenes in order and don't drop a whole scene unless asked.",
   "music: a mood from the library (or \"none\"), volume 0.1-0.25 (0.15 is a typical background bed, 0.25 for an energetic beat); it is ducked under the voice automatically. sfx: sounds from the pack at the moment they should hit (a whoosh on a wipe, a pop or click when a card appears, a chime on a reveal, a tap on a tap). cleanup: true when asked to balance exposure/color or reduce noise.",
 ].join(" ");
 
 /** The planner's JSON: the cut (segments) plus the effects the notes asked for. */
-const planJsonSchema = (moods: string[]) => ({
-  type: "object", additionalProperties: false, required: ["segments", "effects"],
+export const planJsonSchema = (moods: string[]) => ({
+  type: "object", additionalProperties: false, required: ["segments", "effects", "placements"],
   properties: {
     segments: { type: "array", items: {
       type: "object", additionalProperties: false, required: ["clip", "start", "end"],
       properties: { clip: { type: "integer" }, start: { type: "number" }, end: { type: "number" } },
     } },
     effects: effectsJsonSchema(moods),
+    placements: { type: "array", items: {
+      type: "object", additionalProperties: false, required: ["pick", "clip", "at"],
+      properties: { pick: { type: "integer" }, clip: { type: "integer" }, at: { type: "number" } },
+    } },
   },
 });
 
@@ -212,13 +223,31 @@ export function checkPlan(raw: EditSegment[], clips: { duration: number; words: 
   return segments.length ? { segments } : { problem: "the plan was empty after fitting it to the length limit" };
 }
 
-async function plan(order: ReelOrder, clips: PlannerClip[], length: number, referenceFrames: Frame[], signal: AbortSignal): Promise<{ segments: EditSegment[]; effects: EditEffects }> {
+/** Agent picks on the order (invalid or missing = none). */
+function orderPicks(order: ReelOrder): EffectPick[] {
+  const parsed = effectPicksSchema.safeParse(order.options.effectPicks ?? []);
+  if (!parsed.success) logger.warn("Ignoring invalid effect picks", { orderId: order.id });
+  return parsed.success ? parsed.data : [];
+}
+
+type Planned = { segments: EditSegment[]; effects: EditEffects; placements: AiPlacement[] };
+
+async function plan(order: ReelOrder, clips: PlannerClip[], length: number, referenceFrames: Frame[], signal: AbortSignal): Promise<Planned> {
+  const picks = orderPicks(order);
+  const describe = (p: EffectPick) => p.kind === "graphic" ? { kind: p.kind, template: p.template, fields: p.fields, seconds: p.seconds }
+    : p.kind === "transition" ? { kind: p.kind, style: p.style } : p.kind === "zoom" ? { kind: p.kind, style: p.style, strength: p.strength }
+    : p.kind === "media" ? { kind: "photo or clip shown full-screen over the speaker", file: (order.options.media as Record<string, { name?: string }> | undefined)?.[p.asset]?.name, showWhen: p.hint, seconds: p.seconds ?? 3 }
+    : { kind: p.kind, sound: p.sound };
   const fullLength = !(Number(order.options.lengthSec) > 0);
   const moods = [...new Set(musicLibrary().tracks.map(t => t.mood))];
   const style = (order.options.renderStyle ?? {}) as { bg?: string; accent?: string; text?: string };
   const brief = {
     options: { ...order.options, photoKey: undefined, sampleKeys: undefined, agentPhone: undefined, sample: order.options.sample ? { match: (order.options.sample as { match?: string[] }).match } : undefined },
-    operatorInstructions: order.notes, answer: order.answer, revision: order.revisions.at(-1), previousSegments: order.timeline, previousEffects: order.effects ?? undefined,
+    requiredEffects: aiPicks(picks).map((p, pick) => ({ pick, ...describe(p) })),
+    reservedMoments: picks.filter(p => p.placement.at !== "ai").map(p => ({ ...describe(p), placement: p.placement })),
+    operatorInstructions: order.notes, answer: order.answer, revision: order.revisions.at(-1), previousSegments: order.timeline,
+    // Only the AI's own earlier effects (code places the agent's); after modal edits, the edited version.
+    previousEffects: (order.revisions.at(-1)?.effects ?? order.effects) ? aiOnly((order.revisions.at(-1)?.effects ?? order.effects)!) : undefined,
     limitSeconds: Math.floor(length * 10) / 10,
     fullLength,
     available: {
@@ -226,8 +255,8 @@ async function plan(order: ReelOrder, clips: PlannerClip[], length: number, refe
       palette: { background: style.bg ?? "#0A0A0A", accent: style.accent ?? "#C9A15A", text: style.text ?? "#FFFFFF" },
       captionSpot: order.options.captionSpot ?? "low", captionsOn: order.options.captions !== false,
     },
-    clips: clips.map(({ duration, words, hasAudio }, i) => ({
-      clip: i, duration: Math.round(duration * 100) / 100, hasAudio, role: order.clips[i]?.role,
+    clips: clips.map(({ duration, words, hasAudio, scenes }, i) => ({
+      clip: i, duration: Math.round(duration * 100) / 100, hasAudio, role: order.clips[i]?.role, sceneChanges: scenes ?? [],
       words: words.slice(0, 4000).map(w => [w.text, Math.round(w.start * 100) / 100, Math.round(w.end * 100) / 100]),
     })),
   };
@@ -248,7 +277,7 @@ async function plan(order: ReelOrder, clips: PlannerClip[], length: number, refe
     }
     const parsed = planSchema.safeParse(json);
     const checked = parsed.success ? checkPlan(parsed.data.segments, clips, length, !!order.options.autoOrder) : { problem: "the answer was not valid JSON with segments [{clip,start,end}]" };
-    if ("segments" in checked) return { segments: checked.segments, effects: parseEffects((json as { effects?: unknown })?.effects) };
+    if ("segments" in checked) return { segments: checked.segments, effects: parseEffects((json as { effects?: unknown })?.effects), placements: parsed.success ? parsed.data.placements : [] };
     problem = checked.problem;
     feedback = `Your previous plan was rejected: ${problem}. Return a corrected plan. limitSeconds is ${brief.limitSeconds}.`;
     logger.warn("Reel edit plan rejected", { orderId: order.id, attempt: attempt + 1, problem });
@@ -309,6 +338,27 @@ function assTime(seconds: number) {
   return `${Math.floor(cs / 360000)}:${String(Math.floor(cs / 6000) % 60).padStart(2, "0")}:${String(Math.floor(cs / 100) % 60).padStart(2, "0")}.${String(cs % 100).padStart(2, "0")}`;
 }
 
+/** [start, end] still stretches from an ffmpeg freezedetect log (no end = still until the end of the video). */
+export function freezes(log: string): [number, number][] {
+  const out: [number, number][] = [];
+  for (const m of log.matchAll(/freeze_(start|end): ([\d.]+)/g)) {
+    if (m[1] === "start") out.push([Number(m[2]), Infinity]);
+    else if (out.length) out[out.length - 1]![1] = Number(m[2]);
+  }
+  return out;
+}
+/** Still stretches in the render that the source footage doesn't explain (less than 80% of it is still in the cut). */
+export function unexplainedFreezes(render: [number, number][], cut: [number, number][]): [number, number][] {
+  return render.filter(([a, b]) => {
+    const end = Number.isFinite(b) ? b : a + 3;
+    const covered = cut.reduce((sum, [c, d]) => sum + Math.max(0, Math.min(end, (Number.isFinite(d) ? d : Infinity) + 0.5) - Math.max(a, c - 0.5)), 0);
+    return covered < 0.8 * (end - a);
+  });
+}
+
+/** The automatic headline (first 2 s) is left out when a card is already on screen then: it would sit on top of it. */
+export const headlineFits = (graphics: { start: number; end: number }[]) => !graphics.some(g => g.start < 2 && g.end > 0);
+
 export const renderIo = {
   readObject: async (key: string, signal: AbortSignal) => fetch(await signedDownloadUrl(key), { signal }),
   downloadDriveClip,
@@ -333,7 +383,7 @@ export const testRenderIo: typeof renderIo = {
       remaining -= end;
     }
     if (!segments.length) throw new ReelNeedsInfo("Add at least one clip longer than 0.15 seconds.");
-    return { segments, effects: NO_EFFECTS };
+    return { segments, effects: NO_EFFECTS, placements: [] };
   },
 };
 
@@ -350,15 +400,28 @@ export async function render(order: ReelOrder, signal: AbortSignal, stage: (name
       await streamTo(join(dir, target), await io.readObject(key, signal), part > 0, signal);
     }
   };
+  // Set times were typed against whole clips; trimmed clips start later, so the times move with the trim.
+  if (order.clips.some(c => c.trim) && Array.isArray(order.options.effectPicks)) {
+    order = { ...order, options: { ...order.options, effectPicks: shiftForTrims(orderPicks(order), order.clips) } };
+  }
   try {
     const last = order.revisions.at(-1);
     const captionOnly = last?.kind === "captions" && order.timeline;
+    // Effect edits from the revision modal: same cut, the agent's edited effects, no planner (captions are re-timed).
+    const effectsOnly = last?.kind === "effects" && !!last.effects && !!order.timeline;
+    const reuseCut = captionOnly || effectsOnly;
     await stage("clips");
     const clips: (PlannerClip & { hdr: boolean; landscape: boolean })[] = [];
     for (const [i, clip] of order.clips.entries()) {
       const source = `source-${i}.video`;
       if (clip.driveId) await streamTo(join(dir, source), await io.downloadDriveClip(clip.driveId), false, signal);
       else await fetchParts(clip.keys ?? [], source);
+      if (clip.trim) {
+        // Only the part of the clip the agent kept; everything after this sees the trimmed clip.
+        await ff(["-ss", clip.trim.start.toFixed(3), "-to", clip.trim.end.toFixed(3), "-i", source, "-map", "0:v:0", "-map", "0:a?",
+          "-c:v", "libx264", "-preset", "veryfast", "-crf", "17", "-c:a", "aac", "-b:a", "192k", `trimmed-${i}.mp4`]);
+        await rename(join(dir, `trimmed-${i}.mp4`), join(dir, source));
+      }
       const probe = await call("ffprobe", ["-v", "error", "-show_entries", "stream=codec_type,color_transfer,width,height:stream_side_data=rotation:format=duration", "-of", "json", source])
         .catch(error => { if (signal.aborted) throw error; throw new ReelNeedsInfo(`Could you upload a playable copy of ${clip.name}?`); });
       const info = z.object({
@@ -373,11 +436,12 @@ export async function render(order: ReelOrder, signal: AbortSignal, stage: (name
       const rotation = video.side_data_list?.find(item => item.rotation !== undefined)?.rotation ?? 0;
       const rotated = Math.abs(rotation) % 180 === 90;
       const landscape = !!video.width && !!video.height && (rotated ? video.height > video.width : video.width > video.height);
-      const hasAudio = info.streams.some(s => s.codec_type === "audio");
+      // A muted clip is treated as silent: not transcribed, no captions, silence in the cut.
+      const hasAudio = clip.audio !== "mute" && info.streams.some(s => s.codec_type === "audio");
       let words: Word[] = [];
       const frames: Frame[] = [];
       if (!captionOnly) {
-        if (io !== testRenderIo) {
+        if (io !== testRenderIo && !reuseCut) {
           const ratios = info.format.duration < 10 ? [0.12, 0.5, 0.85] : [0.08, 0.27, 0.5, 0.73, 0.92];
           for (const [index, ratio] of ratios.entries()) {
             frames.push(await image(source, info.format.duration * ratio, `frame-${i}-${index}.jpg`));
@@ -388,11 +452,20 @@ export async function render(order: ReelOrder, signal: AbortSignal, stage: (name
           words = await io.transcribe(join(dir, `audio-${i}.mp3`), signal);
         }
       }
-      clips.push({ duration: info.format.duration, words, frames, hasAudio, landscape, hdr: info.streams.some(s => ["arib-std-b67", "smpte2084"].includes(s.color_transfer ?? "")) });
+      // Scene changes inside the clip (a new shot in one file); the planner also sees a frame from each scene.
+      let scenes: number[] = [];
+      if (!reuseCut) {
+        const log = await run("ffmpeg", sceneArgs(source), { cwd: dir, signal, maxBuffer: 16 * 1024 * 1024 }).then(r => r.stderr, error => { if (signal.aborted) throw error; return ""; });
+        scenes = sceneTimes(parseSceneLog(log), info.format.duration);
+        if (io !== testRenderIo) {
+          for (const [index, t] of scenes.slice(0, 6).entries()) frames.push(await image(source, Math.min(t + 0.4, info.format.duration - 0.1), `scene-${i}-${index}.jpg`));
+        }
+      }
+      clips.push({ duration: info.format.duration, words, frames, hasAudio, landscape, scenes, hdr: info.streams.some(s => ["arib-std-b67", "smpte2084"].includes(s.color_transfer ?? "")) });
     }
     await stage("watch");
     const referenceFrames: Frame[] = [];
-    if (!captionOnly && io !== testRenderIo && Array.isArray(order.options.sampleKeys) && order.options.sampleKeys.length) {
+    if (!reuseCut && io !== testRenderIo && Array.isArray(order.options.sampleKeys) && order.options.sampleKeys.length) {
       await fetchParts(order.options.sampleKeys as string[], "reference.video");
       const { stdout } = await call("ffprobe", ["-v", "error", "-show_entries", "format=duration", "-of", "csv=p=0", "reference.video"]);
       const duration = Number(stdout.trim());
@@ -405,15 +478,48 @@ export async function render(order: ReelOrder, signal: AbortSignal, stage: (name
     // lengthSec 0 = full length: the cap is all the footage (the edit only removes what isn't needed).
     const requested = Number(order.options.lengthSec);
     const cap = requested > 0 ? requested - (withEndCard ? 2 : 0) : clips.reduce((sum, c) => sum + c.duration, 0);
-    const planned = captionOnly ? { segments: order.timeline!, effects: order.effects ?? NO_EFFECTS } : await io.plan(order, clips, cap, referenceFrames, signal);
+    const planned: Planned = reuseCut
+      ? { segments: order.timeline!, effects: (effectsOnly ? last!.effects : order.effects) ?? NO_EFFECTS, placements: [] }
+      : await io.plan(order, clips, cap, referenceFrames, signal);
+    const scenes = clips.map(c => c.scenes ?? []);
+    if (!reuseCut) {
+      // Split the cut at scene changes so each new shot is its own part; the AI's transitions follow their part.
+      const split = splitAtScenes(planned.segments, scenes, clips.map(c => c.words));
+      planned.segments = split.segments;
+      planned.effects = { ...planned.effects, transitions: planned.effects.transitions.map(t => ({ ...t, after: split.lastPiece[t.after] ?? t.after })) };
+    }
     const timeline = planned.segments;
+    const pickNotes: string[] = [];
+    if (!reuseCut) {
+      // The agent's picks are placed exactly (resolvePicks) and win over the AI's notes-driven extras. On a written
+      // revision that also carried edited effects, those edits are the agent's picks.
+      const agent = agentEffects(order, orderPicks(order), timeline, planned.placements, scenes);
+      pickNotes.push(...agent.notes);
+      if (agent.effects) planned.effects = mergeEffects(agent.effects, planned.effects);
+    }
     // Effects the notes asked for, mapped onto the cut (transitions overlap neighbours, so they shorten the running time).
     const fx: MappedEffects = mapEffects(planned.effects, timeline);
-    const notes = [...fx.notes];
+    // The agent's music choice (library track or their own upload) replaces whatever the AI picked.
+    const soundtrack = order.options.soundtrack as { source: "library"; track: string; volume: number } | { source: "upload"; asset: string; volume: number } | undefined;
+    const mediaFiles = (order.options.media ?? {}) as Record<string, { keys: string[]; mimeType: string; name?: string }>;
+    if (soundtrack?.source === "library") {
+      const library = musicLibrary();
+      const track = library.tracks.find(t => t.id === soundtrack.track);
+      if (track) fx.music = { file: join(library.dir, track.file), volume: soundtrack.volume, mood: track.mood };
+      else fx.notes.push("The music track you picked is no longer in the library, so the reel has no music.");
+    } else if (soundtrack?.source === "upload" && mediaFiles[soundtrack.asset]) {
+      await fetchParts(mediaFiles[soundtrack.asset]!.keys, "soundtrack.audio");
+      fx.music = { file: join(dir, "soundtrack.audio"), volume: soundtrack.volume, mood: "custom" };
+    }
+    /** No clip has sound of its own (all muted or silent): the music is the soundtrack, not a bed under a voice. */
+    const voiceless = clips.every(c => !c.hasAudio);
+    const notes = [...pickNotes, ...fx.notes];
     const runningTime = fx.runningTime;
-    const captions = captionOnly
+    let captions = captionOnly
       ? order.captionLines.map(line => ({ ...line, text: last?.edits?.find(edit => edit.i === line.i)?.text ?? line.text }))
       : timedCaptions(timeline, clips, fx.outStarts);
+    // Effect edits re-time captions (transitions shift them); keep earlier caption fixes when the lines still match up.
+    if (effectsOnly && captions.length === order.captionLines.length) captions = captions.map((line, i) => ({ ...line, text: order.captionLines[i]!.text }));
     await stage("cut");
     const captionPosition = order.options.captionSpot === "high" ? 8 : 2;
     const captionMargin = order.options.captionSpot === "mid" ? 650 : 320;
@@ -435,7 +541,7 @@ export async function render(order: ReelOrder, signal: AbortSignal, stage: (name
     const line = (start: number, end: number, sty: string, text: string) => `Dialogue: 0,${assTime(start)},${assTime(end)},${sty},,0,0,0,,${text}`;
     const dialogues = order.options.captions === false ? [] : captions.map(c => line(c.start, c.end, "Default", safe(profile.upper ? c.text.toUpperCase() : c.text)));
     const title = safe(order.options.title || order.options.address);
-    if (title) dialogues.push(line(0, Math.min(2, runningTime), "Brand", captionPosition === 8 ? `{\\pos(540,515)}${title}` : title));
+    if (title && headlineFits(fx.graphics)) dialogues.push(line(0, Math.min(2, runningTime), "Brand", captionPosition === 8 ? `{\\pos(540,515)}${title}` : title));
     if (order.options.nameBar) dialogues.push(line(0, Math.min(3, runningTime), "Brand", `{\\an2\\pos(540,1510)}${safe(order.agentName)}`));
     const office = "(773) 985-7153";
     const cta = order.options.cta === "custom" ? safe(order.options.ctaText)
@@ -459,7 +565,9 @@ export async function render(order: ReelOrder, signal: AbortSignal, stage: (name
       const color = clip.hdr ? "zscale=t=linear:npl=100,format=gbrpf32le,zscale=p=bt709,tonemap=hable,zscale=t=bt709:m=bt709:r=tv," : "";
       const zoom = zoomFilter(fx.zooms.get(i));
       const grade = fx.cleanup ? ",eq=contrast=1.04:saturation=1.08:gamma=1.02,unsharp=5:5:0.35" : "";
-      const denoise = fx.cleanup ? ["-af", "highpass=f=80,afftdn=nf=-25"] : [];
+      const gain = order.clips[s.clip]?.volume;
+      const audioFilters = [fx.cleanup && "highpass=f=80,afftdn=nf=-25", clip.hasAudio && gain !== undefined && gain !== 1 && `volume=${gain.toFixed(2)}`].filter(Boolean);
+      const denoise = audioFilters.length ? ["-af", audioFilters.join(",")] : [];
       await ff(["-ss", String(s.start), "-i", `source-${s.clip}.video`, ...silent, "-t", String(s.end - s.start),
         "-map", "0:v:0", "-map", silent.length ? "1:a:0" : "0:a:0", "-vf", `${color}${framing}${zoom}${grade},${frameFormat}`, ...denoise,
         ...videoCodec, "-c:a", "aac", "-ar", "48000", "-ac", "2", `segment-${i}.mp4`]);
@@ -472,8 +580,28 @@ export async function render(order: ReelOrder, signal: AbortSignal, stage: (name
         const { stdout } = await call("ffprobe", ["-v", "error", "-show_entries", "format=duration", "-of", "csv=p=0", f]);
         durations.push(Number(stdout.trim()));
       }
-      const { graph, video, audio } = joinGraph(durations, fx.joins);
-      await ff([...cutFiles.flatMap(f => ["-i", f]), "-filter_complex", graph, "-map", video, "-map", audio,
+      // Studio transitions (burn, page turn, spin…): the overlap is drawn in the browser from both parts' frames.
+      const studio = new Map<number, number>();
+      const extra: string[] = [];
+      for (const [k, tj] of fx.joins.entries()) {
+        if (!tj || !isStudioTransition(tj.type)) continue;
+        const d = studioSeconds(tj.duration);
+        const n = Math.round(d * FPS);
+        const grab = async (file: string, from: number, prefix: string) => {
+          await ff(["-ss", Math.max(0, from).toFixed(3), "-i", file, "-vf", `fps=${FPS},scale=1080:1920`, "-frames:v", String(n), "-q:v", "3", `${prefix}-%03d.jpg`]);
+          const frames: Buffer[] = [];
+          for (let f = 1; f <= n; f++) frames.push(await readFile(join(dir, `${prefix}-${String(f).padStart(3, "0")}.jpg`)).catch(() => frames.at(-1)!));
+          if (!frames[0]) throw new Error(`No frames for the ${tj.type} transition.`);
+          return frames.map(x => x ?? frames[0]!);
+        };
+        const mixed = await renderStudioTransition(tj.type, await grab(cutFiles[k]!, durations[k]! - d, `ta${k}`), await grab(cutFiles[k + 1]!, 0, `tb${k}`), { width: 1080, height: 1920 }, signal);
+        for (const [f, frame] of mixed.entries()) await writeFile(join(dir, `tx${k}-${String(f + 1).padStart(3, "0")}.jpg`), frame);
+        await ff(["-framerate", String(FPS), "-i", `tx${k}-%03d.jpg`, "-vf", "format=yuv420p", ...videoCodec, `transition-${k}.mp4`]);
+        studio.set(k, cutFiles.length + extra.length);
+        extra.push(`transition-${k}.mp4`);
+      }
+      const { graph, video, audio } = joinGraph(durations, fx.joins, studio);
+      await ff([...[...cutFiles, ...extra].flatMap(f => ["-i", f]), "-filter_complex", graph, "-map", video, "-map", audio,
         ...videoCodec, "-pix_fmt", "yuv420p", "-c:a", "aac", "-ar", "48000", "-ac", "2", "cut-joined.mp4"]);
       cutFiles = ["cut-joined.mp4"];
     }
@@ -530,6 +658,35 @@ export async function render(order: ReelOrder, signal: AbortSignal, stage: (name
     const overlay: string[] = [];
     let lastVideo = "0:v";
     let imageIndex = 1;
+    // The agent's photos and clips, full-screen over the reel (the voice carries on underneath); cards go on top.
+    for (const [n, m] of fx.media.entries()) {
+      const file = mediaFiles[m.asset];
+      if (!file) continue;
+      const seconds = m.end - m.start;
+      try {
+        await fetchParts(file.keys, `media-${n}.src`);
+        const image = file.mimeType.startsWith("image/");
+        const frames = Math.round(seconds * FPS);
+        // Photos always drift a little (a still frame would fail the frozen-shot check); "kenburns" is a clear push-in.
+        const push = m.motion === "kenburns" ? 0.1 : 0.02;
+        const motion = image ? `,scale=2160:3840,zoompan=z='1+${push}*on/${frames}':d=1:x='iw/2-(iw/zoom/2)':y='ih/2-(ih/zoom/2)':s=1080x1920:fps=${FPS}` : "";
+        const fit = m.fit === "contain"
+          ? `split[a][b];[a]scale=1080:1920:force_original_aspect_ratio=increase,crop=1080:1920,boxblur=30[bg];[b]scale=1080:1920:force_original_aspect_ratio=decrease[fg];[bg][fg]overlay=(W-w)/2:(H-h)/2`
+          : "scale=1080:1920:force_original_aspect_ratio=increase,crop=1080:1920";
+        await ff([...(image ? ["-loop", "1", "-framerate", String(FPS)] : []), "-t", seconds.toFixed(3), "-i", `media-${n}.src`, "-an",
+          "-filter_complex", `[0:v]${fit},setsar=1${motion},fps=${FPS},format=yuv420p[out]`, "-map", "[out]", "-t", seconds.toFixed(3), ...videoCodec, `media-${n}.mp4`]);
+      } catch (error) {
+        signal.throwIfAborted();
+        logger.warn("Reel media failed", { orderId: order.id, error: String(error) });
+        notes.push(`Your ${file.name ?? "photo or clip"} couldn't be used and was left out.`);
+        continue;
+      }
+      const fade = Math.min(0.25, seconds / 4);
+      inputs.push("-i", `media-${n}.mp4`);
+      overlay.push(`[${imageIndex++}:v]format=yuva420p,fade=t=in:st=0:d=${fade.toFixed(2)}:alpha=1,fade=t=out:st=${(seconds - fade).toFixed(2)}:d=${fade.toFixed(2)}:alpha=1,setpts=PTS-STARTPTS+${m.start.toFixed(3)}/TB[m${n}];`
+        + `[${lastVideo}][m${n}]overlay=0:0:eof_action=pass:enable='between(t,${m.start.toFixed(3)},${m.end.toFixed(3)})'[vm${n}]`);
+      lastVideo = `vm${n}`;
+    }
     // Custom animated graphics, filmed from the AI's HTML scenes; a scene that fails is left out, never the whole reel.
     for (const [n, g] of fx.graphics.entries()) {
       try {
@@ -568,7 +725,8 @@ export async function render(order: ReelOrder, signal: AbortSignal, stage: (name
       // Tracks are mastered at very different loudness, so normalise each to a bed level first: the planner's volume
       // (0.05–0.4) maps to −27…−17 LUFS before ducking. Measured under speech after the gentle duck: 0.15 ≈ 15 dB and
       // 0.25 ≈ 12 dB under the voice, so the music is clearly there but never competes with the words.
-      const bed = (-27 + ((fx.music.volume - 0.05) / 0.35) * 10).toFixed(1);
+      // With no voice the music is the soundtrack itself: volume 0.05–1 maps to −26…−14 LUFS.
+      const bed = (voiceless ? -26 + fx.music.volume * 12 : Math.min(-12, -27 + ((fx.music.volume - 0.05) / 0.35) * 10)).toFixed(1);
       mix.push(`[${m}:a]aresample=48000,aformat=channel_layouts=stereo,atrim=0:${total.toFixed(2)},asetpts=N/SR/TB,loudnorm=I=${bed}:TP=-3:LRA=11,aresample=48000,afade=t=in:d=1,afade=t=out:st=${Math.max(0, total - 1.5).toFixed(2)}:d=1.5[music]`);
       mix.push("[music][side]sidechaincompress=threshold=0.05:ratio=2.5:attack=20:release=400[ducked]");
       layers.push("[ducked]");
@@ -576,7 +734,7 @@ export async function render(order: ReelOrder, signal: AbortSignal, stage: (name
     for (const [n, e] of fx.sfx.entries()) {
       inputs.push("-i", fileURLToPath(new URL(`../../../reel-assets/sfx/${e.sound}.wav`, import.meta.url)));
       const ms = Math.round(e.at * 1000);
-      mix.push(`[${imageIndex++}:a]aresample=48000,aformat=channel_layouts=stereo,adelay=${ms}|${ms},volume=0.7[sfx${n}]`);
+      mix.push(`[${imageIndex++}:a]aresample=48000,aformat=channel_layouts=stereo,adelay=${ms}|${ms},volume=${(0.7 * (e.volume ?? 1)).toFixed(2)}[sfx${n}]`);
       layers.push(`[sfx${n}]`);
     }
     const audioGraph = layers.length > 1
@@ -587,16 +745,25 @@ export async function render(order: ReelOrder, signal: AbortSignal, stage: (name
     const qc = await call("ffmpeg", ["-nostdin", "-hide_banner", "-v", "info", "-i", "master.mp4", "-t", String(runningTime),
       "-vf", "blackdetect=d=0.75:pix_th=0.08,freezedetect=n=-50dB:d=3", "-an", "-f", "null", "-"]);
     if (/black_start:/.test(qc.stderr)) throw new Error("The render contains a prolonged black frame.");
-    if (/freeze_start:/.test(qc.stderr)) throw new Error("The render contains a frozen shot.");
+    // Still stretches are only a render fault when the cut (the agent's footage, before effects) wasn't already still
+    // there: a locked-off tripod shot of a room is normal footage, not a frozen render.
+    const frozen = freezes(qc.stderr);
+    if (frozen.length) {
+      const cut = await call("ffmpeg", ["-nostdin", "-hide_banner", "-v", "info", "-f", "concat", "-safe", "0", "-i", "concat.txt", "-t", String(runningTime),
+        "-vf", "freezedetect=n=-50dB:d=2", "-an", "-f", "null", "-"]);
+      const added = unexplainedFreezes(frozen, freezes(cut.stderr));
+      if (added.length) throw new Error("The render contains a frozen shot.");
+      logger.info("Still footage kept (it is still in the source too)", { orderId: order.id, stills: frozen });
+    }
     await stage("export");
     const outputs: Output[] = [];
     const version = order.version + 1;
     const exported = new Map<string, { key: string; size: number }>();
     for (const format of order.options.formats as string[]) {
       let file = "master.mp4";
-      if (format === "fb_feed" || format === "youtube") {
+      if (format === "fb_feed" || format === "square" || format === "youtube") {
         file = `${format}.mp4`;
-        const filter = format === "fb_feed" ? "crop=1080:1350:0:285" : "split[wide][front];[wide]scale=1920:1080:force_original_aspect_ratio=increase,crop=1920:1080,boxblur=24[bg];[front]scale=-2:1080[fg];[bg][fg]overlay=(W-w)/2:0";
+        const filter = format === "fb_feed" ? "crop=1080:1350:0:285" : format === "square" ? "crop=1080:1080:0:420" : "split[wide][front];[wide]scale=1920:1080:force_original_aspect_ratio=increase,crop=1920:1080,boxblur=24[bg];[front]scale=-2:1080[fg];[bg][fg]overlay=(W-w)/2:0";
         await ff(["-i", "master.mp4", "-vf", filter, ...videoCodec, ...sizeCap(total), "-c:a", "copy", "-movflags", "+faststart", file]);
       }
       const prior = exported.get(file);
@@ -606,7 +773,7 @@ export async function render(order: ReelOrder, signal: AbortSignal, stage: (name
       }
       const { stdout } = await call("ffprobe", ["-v", "error", "-select_streams", "v:0", "-show_entries", "stream=width,height:format=duration", "-of", "json", file]);
       const shape = z.object({ format: z.object({ duration: z.coerce.number().positive() }), streams: z.array(z.object({ width: z.number(), height: z.number() })).min(1) }).parse(JSON.parse(stdout));
-      const expected = format === "youtube" ? [1920, 1080] : [1080, format === "fb_feed" ? 1350 : 1920];
+      const expected = format === "youtube" ? [1920, 1080] : [1080, format === "fb_feed" ? 1350 : format === "square" ? 1080 : 1920];
       const [video] = shape.streams;
       const maxDuration = requested > 0 ? requested : runningTime + (withEndCard ? 2 : 0);
       if (shape.format.duration > maxDuration + 0.5 || video!.width !== expected[0] || video!.height !== expected[1]) {

@@ -11,6 +11,12 @@
         ],
         "createdAt": "2026-11-30T13:52:50.422Z",
         "reason": "Claude: broadcast-style video lower third (accent bar beside name/role) is the domain convention for on-video name graphics, not a web UI card"
+      },
+      {
+        "rule": "overused-font",
+        "value": "montserrat",
+        "createdAt": "2026-12-03T13:07:20.564Z",
+        "reason": "Agent-selectable font option for reel cards, not this app's UI typeface; user approved adding Montserrat among the brand fonts (2026-12-03)"
       }
     ]
   }
