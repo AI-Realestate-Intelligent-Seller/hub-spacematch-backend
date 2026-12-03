@@ -107,7 +107,8 @@ export function templateHtml(id: string, fields: Record<string, string>, animati
   }
 }
 
-const PREVIEW_BASE = "/reel-studio/previews";
+/** Static files in the frontend (frontend/public/reel-previews), built by reel-assets/previews/make-previews.sh. */
+const PREVIEW_BASE = "/reel-previews";
 
 /** Everything the order form and revision modal need to show and preview the options. */
 export function catalog() {
