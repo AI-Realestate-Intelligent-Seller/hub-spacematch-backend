@@ -31,3 +31,10 @@ test("clip order is enforced unless autoOrder", () => {
   assert.ok("problem" in checkPlan(plan, clips, 30, false));
   assert.ok("segments" in checkPlan(plan, clips, 30, true));
 });
+
+test("planner schema asks for ai placements", async () => {
+  const { planJsonSchema } = await import("../../src/modules/reel-studio/reel-render.js");
+  const schema = planJsonSchema([]) as { required: string[]; properties: Record<string, unknown> };
+  assert.ok(schema.required.includes("placements"));
+  assert.ok(schema.properties.placements);
+});

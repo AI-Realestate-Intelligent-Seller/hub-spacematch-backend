@@ -13,8 +13,9 @@ import { config } from "../../config/index.js";
 import { putObject, signedDownloadUrl } from "../../integrations/storage/storage.client.js";
 import { downloadDriveClip } from "./reel-drive.js";
 import { fishSpeak } from "./reel-voice.js";
+import { type AiPlacement, aiPicks, effectPicksSchema, mergeEffects, resolvePicks } from "./reel-picks.js";
 import { effectsJsonSchema, FPS, joinGraph, type MappedEffects, mapEffects, musicLibrary, NO_EFFECTS, parseEffects, renderGraphic, SOUNDS, zoomFilter } from "./reel-effects.js";
-import { type Caption, type EditEffects, type EditSegment, type Output, type ReelOrder, TRANSITIONS } from "./reel.model.js";
+import { type Caption, type EditEffects, type EditSegment, type EffectPick, type Output, type ReelOrder, TRANSITIONS } from "./reel.model.js";
 
 const run = promisify(execFile);
 const wordSchema = z.object({ text: z.string(), start: z.number(), end: z.number(), type: z.string().optional() });
@@ -95,6 +96,7 @@ const callsToAction: Record<string, string> = {
 
 const planSchema = z.object({
   segments: z.array(z.object({ clip: z.number().int().nonnegative(), start: z.number().nonnegative(), end: z.number().positive() })).min(1).max(150),
+  placements: z.array(z.object({ pick: z.number().int().nonnegative(), clip: z.number().int().nonnegative(), at: z.number().nonnegative() })).max(40).catch([]).default([]),
 });
 
 type Frame = { time: number; jpeg: string };
@@ -115,18 +117,23 @@ const plannerInstructions = [
   "graphics: custom animated graphics (title cards, lower thirds, callouts, step lists, app-style cards). Each html is a self-contained HTML fragment on a 1080x1920 TRANSPARENT canvas (the video shows through). No <script>, no external images/fonts/URLs; inline SVG is fine. A design kit is preloaded, use it: containers .card (dark, accent border; add .light for white) or .lower-third (with .name and .role inside); text .title (84px) .big (64px) .body (44px) .small, .accent for brand colour, .pill, .row, .steps with <span class=arrow>→</span>, .icon (an accent tile for an inline SVG icon), .bar><i></i> (animated progress bar). Animation: put ONE of .in-up .in-left .in-right .pop on each element; it enters and exits automatically at the right times; stagger with .d1 .d2 .d3 .d4. Position every container with inline style position:absolute and left/top/width in px.",
   "Graphic placement (mandatory): the canvas is 1080 wide; keep x between 60 and 1020. Never cover the speaker's face: in a talking-head or selfie shot the face sits roughly y 150-950, so put cards in the band y 1000-1380, or as a slim banner at y 60-200. Never use the caption band (captionSpot low: y 1440-1700; mid: y 1050-1350, then use y 1400-1650 instead; high: y 250-700, then use y 1000-1380) and never put two graphics on screen at once. Cards at most 960 wide and 420 tall. Duration 1.5-5 s (end - start).",
   "Graphic content: use the real words and facts from the transcript and the notes (names, tools, steps); NEVER placeholder text like 'caption goes here' or 'lorem ipsum'. Short: 2-8 words per line, at most 3 lines. Don't repeat the order's headline (options.title), it is already shown. Draw generic look-alike UI (an AI chat card, a phone upload screen, a social post), never real logos or trademarks.",
+  "requiredEffects are effects the agent picked with \"AI decides\" timing: place EVERY one by returning placements [{pick, clip, at}] (pick = its index, at = source seconds on a kept word where it fits the speech). Do not also add them to effects. reservedMoments are where the agent's other picks already sit: don't put your own graphics, zooms or transitions there.",
   "music: a mood from the library (or \"none\"), volume 0.1-0.25 (0.15 is a typical background bed, 0.25 for an energetic beat); it is ducked under the voice automatically. sfx: sounds from the pack at the moment they should hit (a whoosh on a wipe, a pop or click when a card appears, a chime on a reveal, a tap on a tap). cleanup: true when asked to balance exposure/color or reduce noise.",
 ].join(" ");
 
 /** The planner's JSON: the cut (segments) plus the effects the notes asked for. */
-const planJsonSchema = (moods: string[]) => ({
-  type: "object", additionalProperties: false, required: ["segments", "effects"],
+export const planJsonSchema = (moods: string[]) => ({
+  type: "object", additionalProperties: false, required: ["segments", "effects", "placements"],
   properties: {
     segments: { type: "array", items: {
       type: "object", additionalProperties: false, required: ["clip", "start", "end"],
       properties: { clip: { type: "integer" }, start: { type: "number" }, end: { type: "number" } },
     } },
     effects: effectsJsonSchema(moods),
+    placements: { type: "array", items: {
+      type: "object", additionalProperties: false, required: ["pick", "clip", "at"],
+      properties: { pick: { type: "integer" }, clip: { type: "integer" }, at: { type: "number" } },
+    } },
   },
 });
 
@@ -212,12 +219,26 @@ export function checkPlan(raw: EditSegment[], clips: { duration: number; words: 
   return segments.length ? { segments } : { problem: "the plan was empty after fitting it to the length limit" };
 }
 
-async function plan(order: ReelOrder, clips: PlannerClip[], length: number, referenceFrames: Frame[], signal: AbortSignal): Promise<{ segments: EditSegment[]; effects: EditEffects }> {
+/** Agent picks on the order (invalid or missing = none). */
+function orderPicks(order: ReelOrder): EffectPick[] {
+  const parsed = effectPicksSchema.safeParse(order.options.effectPicks ?? []);
+  if (!parsed.success) logger.warn("Ignoring invalid effect picks", { orderId: order.id });
+  return parsed.success ? parsed.data : [];
+}
+
+type Planned = { segments: EditSegment[]; effects: EditEffects; placements: AiPlacement[] };
+
+async function plan(order: ReelOrder, clips: PlannerClip[], length: number, referenceFrames: Frame[], signal: AbortSignal): Promise<Planned> {
+  const picks = orderPicks(order);
+  const describe = (p: EffectPick) => p.kind === "graphic" ? { kind: p.kind, template: p.template, fields: p.fields, seconds: p.seconds }
+    : p.kind === "transition" ? { kind: p.kind, style: p.style } : p.kind === "zoom" ? { kind: p.kind, style: p.style, strength: p.strength } : { kind: p.kind, sound: p.sound };
   const fullLength = !(Number(order.options.lengthSec) > 0);
   const moods = [...new Set(musicLibrary().tracks.map(t => t.mood))];
   const style = (order.options.renderStyle ?? {}) as { bg?: string; accent?: string; text?: string };
   const brief = {
     options: { ...order.options, photoKey: undefined, sampleKeys: undefined, agentPhone: undefined, sample: order.options.sample ? { match: (order.options.sample as { match?: string[] }).match } : undefined },
+    requiredEffects: aiPicks(picks).map((p, pick) => ({ pick, ...describe(p) })),
+    reservedMoments: picks.filter(p => p.placement.at !== "ai").map(p => ({ ...describe(p), placement: p.placement })),
     operatorInstructions: order.notes, answer: order.answer, revision: order.revisions.at(-1), previousSegments: order.timeline, previousEffects: order.effects ?? undefined,
     limitSeconds: Math.floor(length * 10) / 10,
     fullLength,
@@ -248,7 +269,7 @@ async function plan(order: ReelOrder, clips: PlannerClip[], length: number, refe
     }
     const parsed = planSchema.safeParse(json);
     const checked = parsed.success ? checkPlan(parsed.data.segments, clips, length, !!order.options.autoOrder) : { problem: "the answer was not valid JSON with segments [{clip,start,end}]" };
-    if ("segments" in checked) return { segments: checked.segments, effects: parseEffects((json as { effects?: unknown })?.effects) };
+    if ("segments" in checked) return { segments: checked.segments, effects: parseEffects((json as { effects?: unknown })?.effects), placements: parsed.success ? parsed.data.placements : [] };
     problem = checked.problem;
     feedback = `Your previous plan was rejected: ${problem}. Return a corrected plan. limitSeconds is ${brief.limitSeconds}.`;
     logger.warn("Reel edit plan rejected", { orderId: order.id, attempt: attempt + 1, problem });
@@ -333,7 +354,7 @@ export const testRenderIo: typeof renderIo = {
       remaining -= end;
     }
     if (!segments.length) throw new ReelNeedsInfo("Add at least one clip longer than 0.15 seconds.");
-    return { segments, effects: NO_EFFECTS };
+    return { segments, effects: NO_EFFECTS, placements: [] };
   },
 };
 
@@ -353,6 +374,9 @@ export async function render(order: ReelOrder, signal: AbortSignal, stage: (name
   try {
     const last = order.revisions.at(-1);
     const captionOnly = last?.kind === "captions" && order.timeline;
+    // Effect edits from the revision modal: same cut, the agent's edited effects, no planner (captions are re-timed).
+    const effectsOnly = last?.kind === "effects" && !!last.effects && !!order.timeline;
+    const reuseCut = captionOnly || effectsOnly;
     await stage("clips");
     const clips: (PlannerClip & { hdr: boolean; landscape: boolean })[] = [];
     for (const [i, clip] of order.clips.entries()) {
@@ -377,7 +401,7 @@ export async function render(order: ReelOrder, signal: AbortSignal, stage: (name
       let words: Word[] = [];
       const frames: Frame[] = [];
       if (!captionOnly) {
-        if (io !== testRenderIo) {
+        if (io !== testRenderIo && !reuseCut) {
           const ratios = info.format.duration < 10 ? [0.12, 0.5, 0.85] : [0.08, 0.27, 0.5, 0.73, 0.92];
           for (const [index, ratio] of ratios.entries()) {
             frames.push(await image(source, info.format.duration * ratio, `frame-${i}-${index}.jpg`));
@@ -392,7 +416,7 @@ export async function render(order: ReelOrder, signal: AbortSignal, stage: (name
     }
     await stage("watch");
     const referenceFrames: Frame[] = [];
-    if (!captionOnly && io !== testRenderIo && Array.isArray(order.options.sampleKeys) && order.options.sampleKeys.length) {
+    if (!reuseCut && io !== testRenderIo && Array.isArray(order.options.sampleKeys) && order.options.sampleKeys.length) {
       await fetchParts(order.options.sampleKeys as string[], "reference.video");
       const { stdout } = await call("ffprobe", ["-v", "error", "-show_entries", "format=duration", "-of", "csv=p=0", "reference.video"]);
       const duration = Number(stdout.trim());
@@ -405,15 +429,29 @@ export async function render(order: ReelOrder, signal: AbortSignal, stage: (name
     // lengthSec 0 = full length: the cap is all the footage (the edit only removes what isn't needed).
     const requested = Number(order.options.lengthSec);
     const cap = requested > 0 ? requested - (withEndCard ? 2 : 0) : clips.reduce((sum, c) => sum + c.duration, 0);
-    const planned = captionOnly ? { segments: order.timeline!, effects: order.effects ?? NO_EFFECTS } : await io.plan(order, clips, cap, referenceFrames, signal);
+    const planned: Planned = reuseCut
+      ? { segments: order.timeline!, effects: (effectsOnly ? last!.effects : order.effects) ?? NO_EFFECTS, placements: [] }
+      : await io.plan(order, clips, cap, referenceFrames, signal);
     const timeline = planned.segments;
+    const pickNotes: string[] = [];
+    if (!reuseCut) {
+      // The agent's picks are placed exactly (resolvePicks) and win over the AI's notes-driven extras. On a written
+      // revision that also carried edited effects, those edits are the agent's picks.
+      const picks = orderPicks(order);
+      const resolved = picks.length && !last?.effects ? resolvePicks(picks, timeline, planned.placements) : null;
+      if (resolved) pickNotes.push(...resolved.notes);
+      const agent = last?.effects ?? resolved?.effects;
+      if (agent) planned.effects = mergeEffects(agent, planned.effects);
+    }
     // Effects the notes asked for, mapped onto the cut (transitions overlap neighbours, so they shorten the running time).
     const fx: MappedEffects = mapEffects(planned.effects, timeline);
-    const notes = [...fx.notes];
+    const notes = [...pickNotes, ...fx.notes];
     const runningTime = fx.runningTime;
-    const captions = captionOnly
+    let captions = captionOnly
       ? order.captionLines.map(line => ({ ...line, text: last?.edits?.find(edit => edit.i === line.i)?.text ?? line.text }))
       : timedCaptions(timeline, clips, fx.outStarts);
+    // Effect edits re-time captions (transitions shift them); keep earlier caption fixes when the lines still match up.
+    if (effectsOnly && captions.length === order.captionLines.length) captions = captions.map((line, i) => ({ ...line, text: order.captionLines[i]!.text }));
     await stage("cut");
     const captionPosition = order.options.captionSpot === "high" ? 8 : 2;
     const captionMargin = order.options.captionSpot === "mid" ? 650 : 320;
