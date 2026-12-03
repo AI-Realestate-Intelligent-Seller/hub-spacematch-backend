@@ -152,7 +152,7 @@ export async function cloneVoiceJob(payload: Record<string, unknown>) {
     const sample = join(dir, "sample.mp3");
     await run("ffmpeg", ["-nostdin", "-hide_banner", "-v", "error", "-y", "-i", source, "-vn", "-ac", "1", "-ar", "44100", "-t", provider === "fish" ? "90" : "240",
       "-af", "highpass=f=70,loudnorm=I=-18:TP=-2", "-b:a", "128k", sample], { maxBuffer: 4 * 1024 * 1024 })
-      .catch(() => { throw new Error("no-audio"); });
+      .catch((error: NodeJS.ErrnoException) => { throw new Error(error.code === "ENOENT" ? "no-ffmpeg" : "no-audio"); });
     const { stdout } = await run("ffprobe", ["-v", "error", "-show_entries", "format=duration", "-of", "csv=p=0", sample]);
     const minimum = provider === "fish" ? 10 : 30;
     if (!(Number(stdout.trim()) >= minimum)) return await fail(`The recording is too short. Record at least ${minimum} seconds of natural speech (a minute is better).`);
@@ -186,7 +186,10 @@ export async function cloneVoiceJob(payload: Record<string, unknown>) {
     await saveVoice(owner, { status: "ready", name: rec.name, provider, voiceId, consentAt: rec.consentAt, consentBy: rec.consentBy, updatedAt: Date.now() }, "worker");
     logger.info("Voice cloned", { owner, voiceId });
   } catch (error) {
-    await fail(String(error).includes("no-audio") ? "That file has no usable audio. Upload a recording of you speaking." : "Something went wrong creating the voice. Try again.");
+    const reason = String(error);
+    await fail(reason.includes("no-ffmpeg") ? "The reel worker can't process audio right now (ffmpeg is missing). Try again later."
+      : reason.includes("no-audio") ? "That file has no usable audio. Upload a recording of you speaking."
+      : "Something went wrong creating the voice. Try again.");
     logger.warn("Voice clone error", { owner, error: String(error) });
   } finally {
     await rm(dir, { recursive: true, force: true });
