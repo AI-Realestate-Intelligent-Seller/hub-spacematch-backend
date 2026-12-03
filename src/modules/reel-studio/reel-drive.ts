@@ -17,9 +17,11 @@ export const serviceAccountConfigured = () => !!(config.reelStudio.driveAccount 
 async function accessToken() {
   if (!serviceAccountConfigured()) {
     const { ownerAccessToken } = await import("../drive/drive.service.js");
-    const token = await ownerAccessToken().catch(() => null);
-    if (!token) throw serviceUnavailable("SpaceMatch Drive is not configured.");
-    return token;
+    // Keep the cause: "not connected", a wrong AUTH_SECRET (stored token can't be decrypted) and missing Google OAuth
+    // credentials all need different fixes on whichever worker ran the job.
+    return ownerAccessToken().catch((error: unknown) => {
+      throw serviceUnavailable(`SpaceMatch Drive is not configured on this worker (${error instanceof Error ? error.message : String(error)}).`);
+    });
   }
   return serviceAccountToken();
 }
