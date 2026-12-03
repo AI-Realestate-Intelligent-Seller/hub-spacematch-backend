@@ -140,7 +140,8 @@ export function resolvePicks(picks: EffectPick[], segments: EditSegment[], aiPla
       case "start": return [startOf(0)];
       case "end": {
         // Placed in reel time, so a short last part doesn't squeeze or drop it.
-        const end = g.srcOf(Math.max(0, g.total - len));
+        // A sound (len 0) goes half a second before the last frame so it's heard in full.
+        const end = g.srcOf(Math.max(0, g.total - (len || 0.5)));
         return [{ k: end.k, t: end.t }];
       }
       case "between":
@@ -295,7 +296,7 @@ export function mergeEffects(picked: EditEffects, ai: EditEffects): EditEffects 
     transitions: [...picked.transitions, ...ai.transitions.filter(t => !picked.transitions.some(p => p.after === t.after)).map(tag)].sort((a, b) => a.after - b.after),
     graphics: [...picked.graphics, ...ai.graphics.filter(x => !picked.graphics.some(p => overlaps(p, x))).map(tag)],
     zooms: [...picked.zooms, ...ai.zooms.filter(x => !picked.zooms.some(p => overlaps(p, x))).map(tag)],
-    sfx: [...picked.sfx, ...ai.sfx.filter(x => !picked.sfx.some(p => p.sound === x.sound && p.clip === x.clip && Math.abs(p.at - x.at) <= 0.3)).map(tag)],
+    sfx: [...picked.sfx, ...ai.sfx.filter(x => !picked.sfx.some(p => p.sound === x.sound && p.clip === x.clip && Math.abs(p.at - x.at) <= 0.6)).map(tag)],
     music: ai.music,
     cleanup: ai.cleanup || picked.cleanup,
   };

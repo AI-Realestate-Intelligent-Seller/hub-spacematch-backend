@@ -101,3 +101,8 @@ test("an AI-decides transition goes at every scene change even when the planner 
   const r = resolvePicks([{ kind: "transition", style: "slideup", placement: { at: "ai" } }], split, [{ pick: 0, clip: 0, at: 6 }], scenes);
   assert.deepEqual(r.effects.transitions.map(t => t.after), [0, 1]);
 });
+
+test("an 'end' sound lands just before the last frame, not on it", () => {
+  const r = resolvePicks([{ kind: "sfx", sound: "click", placement: { at: "end" } }], split, [], scenes);
+  assert.equal(r.effects.sfx[0]!.at, 19.5);
+});

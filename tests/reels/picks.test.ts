@@ -208,3 +208,9 @@ test("review: first render resolves the order's picks", async () => {
   assert.equal(r.effects!.graphics.length, 1);
   assert.equal(agentEffects({ timeline: null, effects: null, revisions: [] }, [], segs, []).effects, null);
 });
+
+test("mergeEffects: the AI's sound within 0.6 s of a picked sound of the same kind is dropped (no double click)", () => {
+  const picked = { ...NO_EFFECTS, sfx: [{ clip: 0, at: 19.5, sound: "click", source: "pick" as const }] };
+  const ai = { ...NO_EFFECTS, sfx: [{ clip: 0, at: 19.0, sound: "click" }, { clip: 0, at: 5, sound: "click" }] };
+  assert.deepEqual(mergeEffects(picked, ai).sfx.map(s => s.at), [19.5, 5]);
+});
