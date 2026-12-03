@@ -197,6 +197,7 @@ export function catalog() {
     zooms: { styles: ["push", "punch"] as const, strengths: ZOOM_SCALE },
     sounds: SOUNDS,
     animations: ANIMATIONS,
+    fonts: Object.entries(CARD_FONTS).map(([id, f]) => ({ id, name: f.name })),
     kitCss: designKit({ bg: "#0A0A0A", accent: "#C9A15A", text: "#FFFFFF" }, 3),
     previews: {
       transitions: Object.fromEntries(TRANSITION_GROUPS.flatMap(g => g.items).map(i => [i.type, `${PREVIEW_BASE}/${i.type}.mp4`])),
