@@ -25,7 +25,7 @@ type Provenance = { source?: "pick" | "ai" };
 export type GraphicAnimation = "in-up" | "in-left" | "in-right" | "pop";
 export type ZoomStrength = "subtle" | "medium" | "strong";
 export type ZoomFocus = "center" | "top" | "bottom" | "left" | "right";
-export type CardFont = "sans" | "serif" | "mono" | "caps" | "elegant";
+export type CardFont = "sans" | "serif" | "mono" | "caps" | "elegant" | "montserrat" | "playfair" | "bebas" | "poppins" | "oswald";
 /** The agent's look for one card; anything left out uses the reel's Look & branding. */
 export type CardStyle = { font?: CardFont; bg?: string; accent?: string; text?: string; position?: "top" | "middle" | "bottom"; exit?: "fade" | "slide" | "pop" | "none" };
 export type EditEffects = {

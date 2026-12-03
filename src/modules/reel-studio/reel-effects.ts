@@ -8,6 +8,7 @@ import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { z } from "zod";
 import { withBrowserPage } from "../cma-builder/providers/browser/browser-pool.js";
+import { fontFaceCss } from "./reel-fonts.js";
 import { type CardStyle, type EditEffects, type EditSegment, type Transition, TRANSITIONS, type ZoomFocus } from "./reel.model.js";
 
 export const FPS = 30;
@@ -315,10 +316,12 @@ body{font-family:'DejaVu Sans',Arial,sans-serif;color:var(--text);position:relat
 export async function renderGraphic(html: string, seconds: number, outDir: string, signal: AbortSignal, palette = { bg: "#0A0A0A", accent: "#C9A15A", text: "#FFFFFF" }): Promise<number> {
   await mkdir(outDir, { recursive: true });
   const frames = Math.max(1, Math.round(seconds * FPS));
-  const page = `<!doctype html><html><head><meta charset="utf-8"><style>${designKit(palette, seconds)}</style></head><body>${html}</body></html>`;
+  const page = `<!doctype html><html><head><meta charset="utf-8"><style>${fontFaceCss(html)}
+${designKit(palette, seconds)}</style></head><body>${html}</body></html>`;
   await withBrowserPage({ allowedHosts: [], timeoutMs: 180_000, signal, label: "Reel graphic" }, async ({ page: p }) => {
     await p.setViewportSize({ width: 1080, height: 1920 });
     await p.setContent(page, { waitUntil: "load" });
+    await p.evaluate(() => document.fonts.ready.then(() => undefined));
     for (let f = 0; f < frames; f++) {
       await p.evaluate(ms => {
         for (const anim of document.getAnimations()) {

@@ -1,7 +1,12 @@
 # Reel music library
 
-The AI editor adds background music only when the order's notes ask for it, picking a track by mood.
-Music is ducked under the voice automatically.
+Agents pick a track in the order form ("Music from our library", with a listen button), or the AI editor picks one by
+mood when the notes ask for music. Music is ducked under the voice automatically.
+
+Current library (2026-12-03): 24 tracks from Pixabay Music, 4 per mood (upbeat, calm, cinematic, corporate, inspiring,
+chill), re-encoded to 128 kbps. Each track's source page is in manifest.json. Pixabay Content License: free for
+commercial use, no attribution required, but tracks may never be offered for download on their own (they are only
+ever mixed into an agent's reel; the listen link is for choosing).
 
 ## Adding tracks
 

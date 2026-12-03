@@ -4,12 +4,13 @@
 import { readFileSync } from "node:fs";
 import { z } from "zod";
 import { designKit, SOUNDS } from "./reel-effects.js";
+import { FONT_FACES } from "./reel-fonts.js";
 import type { CardFont, CardStyle, GraphicAnimation, Transition, ZoomStrength } from "./reel.model.js";
 
 const hex = z.string().regex(/^#[0-9a-f]{6}$/i);
 /** One card's look (all optional: the reel's Look & branding fills the rest). */
 export const cardStyleSchema: z.ZodType<CardStyle> = z.object({
-  font: z.enum(["sans", "serif", "mono", "caps", "elegant"]).optional(),
+  font: z.enum(["sans", "serif", "mono", "caps", "elegant", "montserrat", "playfair", "bebas", "poppins", "oswald"]).optional(),
   bg: hex.optional(), accent: hex.optional(), text: hex.optional(),
   position: z.enum(["top", "middle", "bottom"]).optional(),
   exit: z.enum(["fade", "slide", "pop", "none"]).optional(),
@@ -21,6 +22,11 @@ export const CARD_FONTS: Record<CardFont, { name: string; css: string }> = {
   mono: { name: "Typewriter", css: "font-family:'DejaVu Sans Mono',monospace" },
   caps: { name: "All caps", css: "font-family:'DejaVu Sans',Arial,sans-serif;text-transform:uppercase;letter-spacing:3px" },
   elegant: { name: "Elegant italic", css: "font-family:'DejaVu Serif',Georgia,serif;font-style:italic" },
+  montserrat: { name: "Montserrat", css: "font-family:'Montserrat','DejaVu Sans',sans-serif" },
+  playfair: { name: "Playfair (luxury)", css: "font-family:'Playfair Display','DejaVu Serif',serif" },
+  bebas: { name: "Bebas (headline)", css: "font-family:'Bebas Neue','DejaVu Sans',sans-serif;letter-spacing:2px;font-weight:400" },
+  poppins: { name: "Poppins", css: "font-family:'Poppins','DejaVu Sans',sans-serif" },
+  oswald: { name: "Oswald (condensed)", css: "font-family:'Oswald','DejaVu Sans',sans-serif;text-transform:uppercase" },
 };
 /** Cards sit in the bottom band (y ~1060); top and middle move the whole layer up. */
 const BAND_SHIFT = { top: -860, middle: -360, bottom: 0 } as const;
@@ -198,6 +204,7 @@ export function catalog() {
     sounds: SOUNDS,
     animations: ANIMATIONS,
     fonts: Object.entries(CARD_FONTS).map(([id, f]) => ({ id, name: f.name })),
+    fontFaces: FONT_FACES.map(f => ({ family: f.family, weight: f.weight, url: `/reel-fonts/${f.file}` })),
     kitCss: designKit({ bg: "#0A0A0A", accent: "#C9A15A", text: "#FFFFFF" }, 3),
     previews: {
       transitions: Object.fromEntries(TRANSITION_GROUPS.flatMap(g => g.items).map(i => [i.type, `${PREVIEW_BASE}/${i.type}.mp4`])),
