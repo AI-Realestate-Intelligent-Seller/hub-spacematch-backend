@@ -63,11 +63,11 @@ export const GRAPHIC_TEMPLATES: GraphicTemplate[] = [
 export const ZOOM_SCALE: Record<ZoomStrength, number> = { subtle: 1.08, medium: 1.15, strong: 1.25 };
 
 export const TRANSITION_GROUPS: { group: string; items: { type: Transition; name: string }[] }[] = [
-  { group: "Fade", items: [{ type: "fade", name: "Fade" }, { type: "dissolve", name: "Dissolve" }, { type: "fadeblack", name: "Dip to black" }, { type: "fadewhite", name: "Dip to white" }] },
-  { group: "Slide", items: [{ type: "slideleft", name: "Slide left" }, { type: "slideright", name: "Slide right" }, { type: "slideup", name: "Slide up" }, { type: "slidedown", name: "Slide down" }, { type: "smoothleft", name: "Smooth left" }, { type: "smoothright", name: "Smooth right" }] },
-  { group: "Wipe", items: [{ type: "wipeleft", name: "Wipe left" }, { type: "wiperight", name: "Wipe right" }, { type: "wipeup", name: "Wipe up" }, { type: "wipedown", name: "Wipe down" }] },
-  { group: "Zoom & shape", items: [{ type: "zoomin", name: "Zoom in" }, { type: "circleopen", name: "Circle open" }, { type: "circleclose", name: "Circle close" }, { type: "radial", name: "Radial" }] },
-  { group: "Stylised", items: [{ type: "hblur", name: "Blur" }, { type: "pixelize", name: "Pixelate" }] },
+  { group: "Fade", items: [{ type: "fade", name: "Cross fade" }, { type: "dissolve", name: "Dissolve" }, { type: "fadeblack", name: "Fade through black" }, { type: "fadewhite", name: "Fade through white" }, { type: "hblur", name: "Cross blur" }, { type: "bloom", name: "Bloom" }] },
+  { group: "Push", items: [{ type: "slideleft", name: "Push left" }, { type: "slideright", name: "Push right" }, { type: "slideup", name: "Push up" }, { type: "slidedown", name: "Push down" }, { type: "smoothleft", name: "Smooth left" }, { type: "smoothright", name: "Smooth right" }, { type: "exchange", name: "Exchange" }] },
+  { group: "Wipe & reveal", items: [{ type: "wipeleft", name: "Wipe left" }, { type: "wiperight", name: "Wipe right" }, { type: "wipeup", name: "Wipe up" }, { type: "wipedown", name: "Wipe down" }, { type: "diagtl", name: "Diagonal soft wipe" }, { type: "diagbr", name: "Diagonal soft wipe (reverse)" }, { type: "revealleft", name: "Reveal left" }, { type: "revealright", name: "Reveal right" }, { type: "revealup", name: "Reveal up" }, { type: "revealdown", name: "Reveal down" }, { type: "blinds", name: "Blinds" }, { type: "hlslice", name: "Horizontal banding" }, { type: "hrslice", name: "Horizontal banding (reverse)" }, { type: "pageturn", name: "Page turn" }] },
+  { group: "Zoom & motion", items: [{ type: "zoomin", name: "Zoom in" }, { type: "zoomout", name: "Zoom out" }, { type: "spin", name: "Spin" }, { type: "circleopen", name: "Circle open" }, { type: "circleclose", name: "Circle close" }, { type: "radial", name: "Radial" }, { type: "heart", name: "Heart" }, { type: "collage", name: "Collage" }] },
+  { group: "Stylised", items: [{ type: "pixelize", name: "Pixelate" }, { type: "glitch", name: "Glitch" }, { type: "glitchreveal", name: "Glitch reveal" }, { type: "burn", name: "Burn" }, { type: "fire", name: "Fire" }, { type: "vdwind", name: "Liquid streaks" }, { type: "hrwind", name: "Liquid streaks (sideways)" }, { type: "drops", name: "Liquid drops" }] },
 ];
 
 export function escapeHtml(s: string): string {

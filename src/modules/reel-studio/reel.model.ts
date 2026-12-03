@@ -7,8 +7,12 @@ export type Revision = { note: string; at?: number; paid: boolean; kind?: "capti
 export type Output = { format: string; key: string; version: number; size?: number; previewKey?: string };
 export type EditSegment = { clip: number; start: number; end: number };
 
-/** Transitions the renderer supports (ffmpeg xfade names). */
-export const TRANSITIONS = ["fade", "dissolve", "fadeblack", "fadewhite", "wipeleft", "wiperight", "wipeup", "wipedown", "slideleft", "slideright", "slideup", "slidedown", "smoothleft", "smoothright", "circleopen", "circleclose", "zoomin", "radial", "hblur", "pixelize"] as const;
+/** Transitions the renderer supports: ffmpeg xfade names, plus the studio ones rendered in the browser. */
+export const TRANSITIONS = ["fade", "dissolve", "fadeblack", "fadewhite", "wipeleft", "wiperight", "wipeup", "wipedown", "slideleft", "slideright", "slideup", "slidedown", "smoothleft", "smoothright", "circleopen", "circleclose", "zoomin", "radial", "hblur", "pixelize",
+  // ffmpeg xfade presets added Dec 2026
+  "diagtl", "diagbr", "hlslice", "hrslice", "revealleft", "revealright", "revealup", "revealdown", "vdwind", "hrwind",
+  // "Studio" transitions drawn in the browser (reel-studio-transitions.ts)
+  "burn", "fire", "blinds", "bloom", "collage", "exchange", "pageturn", "drops", "glitch", "glitchreveal", "zoomout", "spin", "heart"] as const;
 export type Transition = (typeof TRANSITIONS)[number];
 
 /**

@@ -15,7 +15,8 @@ import { downloadDriveClip } from "./reel-drive.js";
 import { fishSpeak } from "./reel-voice.js";
 import { type AiPlacement, agentEffects, aiOnly, aiPicks, effectPicksSchema, mergeEffects } from "./reel-picks.js";
 import { parseSceneLog, sceneArgs, sceneTimes, splitAtScenes } from "./reel-scenes.js";
-import { effectsJsonSchema, FPS, joinGraph, type MappedEffects, mapEffects, musicLibrary, NO_EFFECTS, parseEffects, renderGraphic, SOUNDS, zoomFilter } from "./reel-effects.js";
+import { isStudioTransition, renderStudioTransition } from "./reel-studio-transitions.js";
+import { effectsJsonSchema, FPS, joinGraph, studioSeconds, type MappedEffects, mapEffects, musicLibrary, NO_EFFECTS, parseEffects, renderGraphic, SOUNDS, zoomFilter } from "./reel-effects.js";
 import { type Caption, type EditEffects, type EditSegment, type EffectPick, type Output, type ReelOrder, TRANSITIONS } from "./reel.model.js";
 
 const run = promisify(execFile);
@@ -528,8 +529,28 @@ export async function render(order: ReelOrder, signal: AbortSignal, stage: (name
         const { stdout } = await call("ffprobe", ["-v", "error", "-show_entries", "format=duration", "-of", "csv=p=0", f]);
         durations.push(Number(stdout.trim()));
       }
-      const { graph, video, audio } = joinGraph(durations, fx.joins);
-      await ff([...cutFiles.flatMap(f => ["-i", f]), "-filter_complex", graph, "-map", video, "-map", audio,
+      // Studio transitions (burn, page turn, spin…): the overlap is drawn in the browser from both parts' frames.
+      const studio = new Map<number, number>();
+      const extra: string[] = [];
+      for (const [k, tj] of fx.joins.entries()) {
+        if (!tj || !isStudioTransition(tj.type)) continue;
+        const d = studioSeconds(tj.duration);
+        const n = Math.round(d * FPS);
+        const grab = async (file: string, from: number, prefix: string) => {
+          await ff(["-ss", Math.max(0, from).toFixed(3), "-i", file, "-vf", `fps=${FPS},scale=1080:1920`, "-frames:v", String(n), "-q:v", "3", `${prefix}-%03d.jpg`]);
+          const frames: Buffer[] = [];
+          for (let f = 1; f <= n; f++) frames.push(await readFile(join(dir, `${prefix}-${String(f).padStart(3, "0")}.jpg`)).catch(() => frames.at(-1)!));
+          if (!frames[0]) throw new Error(`No frames for the ${tj.type} transition.`);
+          return frames.map(x => x ?? frames[0]!);
+        };
+        const mixed = await renderStudioTransition(tj.type, await grab(cutFiles[k]!, durations[k]! - d, `ta${k}`), await grab(cutFiles[k + 1]!, 0, `tb${k}`), { width: 1080, height: 1920 }, signal);
+        for (const [f, frame] of mixed.entries()) await writeFile(join(dir, `tx${k}-${String(f + 1).padStart(3, "0")}.jpg`), frame);
+        await ff(["-framerate", String(FPS), "-i", `tx${k}-%03d.jpg`, "-vf", "format=yuv420p", ...videoCodec, `transition-${k}.mp4`]);
+        studio.set(k, cutFiles.length + extra.length);
+        extra.push(`transition-${k}.mp4`);
+      }
+      const { graph, video, audio } = joinGraph(durations, fx.joins, studio);
+      await ff([...[...cutFiles, ...extra].flatMap(f => ["-i", f]), "-filter_complex", graph, "-map", video, "-map", audio,
         ...videoCodec, "-pix_fmt", "yuv420p", "-c:a", "aac", "-ar", "48000", "-ac", "2", "cut-joined.mp4"]);
       cutFiles = ["cut-joined.mp4"];
     }

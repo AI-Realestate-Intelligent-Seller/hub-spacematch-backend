@@ -17,10 +17,12 @@ shot() { # $1 = name, $2 = background, $3 = letter
 }
 shot a 0x9C7434 A
 shot b 0x1D4ED8 B
-for t in fade dissolve fadeblack fadewhite wipeleft wiperight wipeup wipedown slideleft slideright slideup slidedown smoothleft smoothright circleopen circleclose zoomin radial hblur pixelize; do
+for t in fade dissolve fadeblack fadewhite wipeleft wiperight wipeup wipedown slideleft slideright slideup slidedown smoothleft smoothright circleopen circleclose zoomin radial hblur pixelize diagtl diagbr hlslice hrslice revealleft revealright revealup revealdown vdwind hrwind; do
   ff -i "$tmp/a.mp4" -i "$tmp/b.mp4" -filter_complex "[0:v][1:v]xfade=transition=$t:duration=0.6:offset=0.9,format=yuv420p" \
     -an -c:v libx264 -crf 30 -preset veryfast -movflags +faststart "$out/$t.mp4"
 done
+# Studio transitions (burn, page turn, spin…) come from the browser renderer the reel itself uses.
+(cd "$here/../.." && npx tsx reel-assets/previews/make-studio-previews.ts "$tmp/a.mp4" "$tmp/b.mp4" "$out")
 ff -i "$tmp/a.mp4" -frames:v 1 -vf scale=540:960 -q:v 4 "$out/frame.jpg"
 cp "$here/../sfx/"*.wav "$out/sfx/"
 ls -la "$out" | tail -n +2

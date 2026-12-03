@@ -184,14 +184,28 @@ export function zoomFilter(list: { a: number; b: number; scale: number; style: "
   return `,scale=2160:3840:flags=bicubic,zoompan=z='${z}':d=1:x='iw/2-(iw/zoom/2)':y='ih/2-(ih/zoom/2)':s=1080x1920:fps=${FPS}`;
 }
 
-/** ffmpeg filter graph joining segment files with xfade/acrossfade where the plan asks, plain concat elsewhere. */
-export function joinGraph(durations: number[], joins: MappedEffects["joins"]): { graph: string; video: string; audio: string } {
+/**
+ * ffmpeg filter graph joining segment files with xfade/acrossfade where the plan asks, plain concat elsewhere.
+ * studio: join index → input index of a pre-rendered overlap clip (studio transitions): part 1 plays up to the
+ * overlap, then the clip, then part 2 from the end of the overlap, so the running time matches xfade.
+ */
+/** A studio transition is whole frames long. */
+export const studioSeconds = (d: number) => Math.max(2, Math.round(d * FPS)) / FPS;
+
+export function joinGraph(durations: number[], joins: MappedEffects["joins"], studio: Map<number, number> = new Map()): { graph: string; video: string; audio: string } {
   const parts = durations.map((_, k) => `[${k}:v]fps=${FPS},settb=AVTB,format=yuv420p[iv${k}];[${k}:a]aresample=48000,aformat=channel_layouts=stereo[ia${k}]`);
   let v = "[iv0]", a = "[ia0]", len = durations[0]!;
   for (let k = 0; k < durations.length - 1; k++) {
     const t = joins[k];
     const nv = `[iv${k + 1}]`, na = `[ia${k + 1}]`;
-    if (t) {
+    const clip = studio.get(k);
+    if (t && clip !== undefined) {
+      const d = studioSeconds(t.duration);
+      parts.push(`${v}trim=end=${(len - d).toFixed(3)},setpts=PTS-STARTPTS[pa${k}];${nv}trim=start=${d.toFixed(3)},setpts=PTS-STARTPTS[pb${k}];`
+        + `[${clip}:v]fps=${FPS},settb=AVTB,format=yuv420p,setpts=PTS-STARTPTS[tv${k}];[pa${k}][tv${k}][pb${k}]concat=n=3:v=1:a=0,settb=AVTB[jv${k}]`);
+      parts.push(`${a}${na}acrossfade=d=${d}[ja${k}]`);
+      len += durations[k + 1]! - d;
+    } else if (t) {
       parts.push(`${v}${nv}xfade=transition=${t.type}:duration=${t.duration}:offset=${Math.max(0, len - t.duration).toFixed(3)},settb=AVTB[jv${k}]`);
       parts.push(`${a}${na}acrossfade=d=${t.duration}[ja${k}]`);
       len += durations[k + 1]! - t.duration;
