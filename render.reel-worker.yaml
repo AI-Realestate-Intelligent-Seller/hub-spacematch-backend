@@ -28,5 +28,48 @@ services:
       # Enter true for the shared Vercel test environment and false when testing ends.
       - key: REEL_TEST_PAYMENTS
         sync: false
-      # Add ELEVEN_LABS_API_KEY and ANTHROPICS_API_KEY in the Render service
-      # environment for timed captions and frame-guided editing.
+      # ElevenLabs (paid plan): timed captions (Scribe), voice changer, and "My voice" cloning.
+      - key: ELEVEN_LABS_API_KEY
+        sync: false
+      - key: VOICE_CLONE_PROVIDER
+        value: elevenlabs
+      # Edit planner (frame-guided cuts): OpenAI.
+      - key: REEL_PLANNER
+        value: openai
+      - key: OPENAI_KEY
+        sync: false
+      # Clips picked from an agent's Google Drive use their stored Google tokens.
+      # AUTH_SECRET must be the SAME value as on Vercel (it unlocks those tokens).
+      - key: AUTH_SECRET
+        sync: false
+      - key: GOOGLE_OAUTH_CLIENT_ID
+        sync: false
+      - key: GOOGLE_OAUTH_CLIENT_SECRET
+        sync: false
+      # Reel emails (payment to review, reel ready, needs info): same SMTP values as Vercel.
+      - key: SMTP_HOST
+        sync: false
+      - key: SMTP_PORT
+        sync: false
+      - key: SMTP_SECURE
+        sync: false
+      - key: SMTP_USER
+        sync: false
+      - key: SMTP_PASS
+        sync: false
+      - key: MAIL_FROM
+        sync: false
+      - key: MAIL_MODE
+        sync: false
+      # Who is alerted when an agent marks a Zelle payment as sent.
+      - key: REEL_PAYMENT_ALERT_EMAIL
+        sync: false
+      - key: REEL_PAYMENT_CONFIRMERS
+        sync: false
+      # Browser push alongside the emails: same values as Vercel.
+      - key: VAPID_PUBLIC_KEY
+        sync: false
+      - key: VAPID_PRIVATE_KEY
+        sync: false
+      - key: VAPID_SUBJECT
+        sync: false
