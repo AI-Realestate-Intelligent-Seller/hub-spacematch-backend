@@ -100,3 +100,10 @@ test("the music library lists tracks with a listen link", async () => {
   assert.match(tracks[0]!.url, /^\/api\/v1\/reel-studio\/music\/[\w-]+$/);
   assert.ok(tracks[0]!.title && tracks[0]!.mood);
 });
+
+test("a revision from the modal keeps the agent's photos and clips (the modal doesn't edit them yet)", async () => {
+  const { acceptEditedEffects } = await import("../../src/modules/reel-studio/reel-picks.js");
+  const media = [{ clip: 0, start: 1, end: 4, asset: "hub:p", fit: "cover" as const, motion: "kenburns" as const, label: "Photo or clip", source: "pick" as const }];
+  const out = acceptEditedEffects({ sfx: [] }, { ...NO_EFFECTS, media }, [{ clip: 0, start: 0, end: 10 }]);
+  assert.deepEqual(out.media, media);
+});

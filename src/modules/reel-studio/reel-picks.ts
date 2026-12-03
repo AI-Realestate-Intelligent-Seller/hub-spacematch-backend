@@ -408,7 +408,8 @@ export function acceptEditedEffects(submitted: unknown, previous: EditEffects, t
     if (x.clip === undefined || x.start === undefined) return null;
     return { clip: x.clip, start: r2(x.start), end: r2(x.end !== undefined && x.end > x.start ? x.end : x.start + fallback) };
   };
-  const out: EditEffects = { ...NO_EFFECTS, music: previous.music, cleanup: previous.cleanup, zooms: [], transitions: [], graphics: [], sfx: [] };
+  // Photos/clips aren't edited in the modal yet: they stay as they were.
+  const out: EditEffects = { ...NO_EFFECTS, music: previous.music, cleanup: previous.cleanup, zooms: [], transitions: [], graphics: [], sfx: [], ...(previous.media?.length ? { media: previous.media } : {}) };
   for (const t of input.transitions ?? []) {
     if (t.after > timeline.length - 2 || out.transitions.some(x => x.after === t.after)) continue;
     out.transitions.push({ after: t.after, type: t.type, duration: Math.min(Math.max(t.duration ?? TRANSITION_SECONDS, 0.2), 1), source: "pick" });
