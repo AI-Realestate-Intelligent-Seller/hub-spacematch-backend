@@ -13,7 +13,7 @@ import { config } from "../../config/index.js";
 import { putObject, signedDownloadUrl } from "../../integrations/storage/storage.client.js";
 import { downloadDriveClip } from "./reel-drive.js";
 import { fishSpeak } from "./reel-voice.js";
-import { type AiPlacement, aiPicks, effectPicksSchema, mergeEffects, resolvePicks } from "./reel-picks.js";
+import { type AiPlacement, agentEffects, aiOnly, aiPicks, effectPicksSchema, mergeEffects } from "./reel-picks.js";
 import { effectsJsonSchema, FPS, joinGraph, type MappedEffects, mapEffects, musicLibrary, NO_EFFECTS, parseEffects, renderGraphic, SOUNDS, zoomFilter } from "./reel-effects.js";
 import { type Caption, type EditEffects, type EditSegment, type EffectPick, type Output, type ReelOrder, TRANSITIONS } from "./reel.model.js";
 
@@ -239,7 +239,9 @@ async function plan(order: ReelOrder, clips: PlannerClip[], length: number, refe
     options: { ...order.options, photoKey: undefined, sampleKeys: undefined, agentPhone: undefined, sample: order.options.sample ? { match: (order.options.sample as { match?: string[] }).match } : undefined },
     requiredEffects: aiPicks(picks).map((p, pick) => ({ pick, ...describe(p) })),
     reservedMoments: picks.filter(p => p.placement.at !== "ai").map(p => ({ ...describe(p), placement: p.placement })),
-    operatorInstructions: order.notes, answer: order.answer, revision: order.revisions.at(-1), previousSegments: order.timeline, previousEffects: order.effects ?? undefined,
+    operatorInstructions: order.notes, answer: order.answer, revision: order.revisions.at(-1), previousSegments: order.timeline,
+    // Only the AI's own earlier effects (code places the agent's); after modal edits, the edited version.
+    previousEffects: (order.revisions.at(-1)?.effects ?? order.effects) ? aiOnly((order.revisions.at(-1)?.effects ?? order.effects)!) : undefined,
     limitSeconds: Math.floor(length * 10) / 10,
     fullLength,
     available: {
@@ -437,11 +439,9 @@ export async function render(order: ReelOrder, signal: AbortSignal, stage: (name
     if (!reuseCut) {
       // The agent's picks are placed exactly (resolvePicks) and win over the AI's notes-driven extras. On a written
       // revision that also carried edited effects, those edits are the agent's picks.
-      const picks = orderPicks(order);
-      const resolved = picks.length && !last?.effects ? resolvePicks(picks, timeline, planned.placements) : null;
-      if (resolved) pickNotes.push(...resolved.notes);
-      const agent = last?.effects ?? resolved?.effects;
-      if (agent) planned.effects = mergeEffects(agent, planned.effects);
+      const agent = agentEffects(order, orderPicks(order), timeline, planned.placements);
+      pickNotes.push(...agent.notes);
+      if (agent.effects) planned.effects = mergeEffects(agent.effects, planned.effects);
     }
     // Effects the notes asked for, mapped onto the cut (transitions overlap neighbours, so they shorten the running time).
     const fx: MappedEffects = mapEffects(planned.effects, timeline);

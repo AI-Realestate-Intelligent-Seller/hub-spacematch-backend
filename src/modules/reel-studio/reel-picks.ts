@@ -4,7 +4,7 @@
 import { z } from "zod";
 import { GRAPHIC_TEMPLATES, templateHtml, TRANSITION_GROUPS, ZOOM_SCALE } from "./reel-catalog.js";
 import { mapEffects, NO_EFFECTS, SOUNDS } from "./reel-effects.js";
-import { type EditEffects, type EditSegment, type EffectPick, type Placement, TRANSITIONS } from "./reel.model.js";
+import { type EditEffects, type EditSegment, type EffectPick, type Placement, type ReelOrder, TRANSITIONS } from "./reel.model.js";
 
 const MAX_PICKS = 20;
 const MAX_GRAPHICS = 10;
@@ -32,6 +32,10 @@ export const effectPicksSchema = z.array(z.discriminatedUnion("kind", [
   }).superRefine((g, ctx) => {
     const t = GRAPHIC_TEMPLATES.find(x => x.id === g.template);
     if (!t) return ctx.addIssue({ code: "custom", message: "Unknown graphic template" });
+    if (!t.animations.includes(g.animation)) ctx.addIssue({ code: "custom", message: `${t.name} can't use that animation` });
+    for (const def of t.fields) {
+      if (!def.optional && !(g.fields[def.key] ?? "").trim()) ctx.addIssue({ code: "custom", message: `Fill in "${def.label}" for the ${t.name.toLowerCase()}` });
+    }
     for (const [key, value] of Object.entries(g.fields)) {
       const def = t.fields.find(d => d.key === key);
       if (!def) ctx.addIssue({ code: "custom", message: `Unknown field ${key} for ${t.name}` });
@@ -109,7 +113,11 @@ export function resolvePicks(picks: EffectPick[], segments: EditSegment[], aiPla
     };
     switch (pl.at) {
       case "start": return [{ k: 0, t: Math.min(segments[0]!.start + LEAD_IN, segments[0]!.end) }];
-      case "end": return [{ k: last, t: Math.max(segments[last]!.start, segments[last]!.end - len) }];
+      case "end": {
+        // Placed in reel time, so a short last part doesn't squeeze or drop it.
+        const at = g.srcOf(Math.max(0, g.total - len));
+        return [{ k: at.k, t: at.t }];
+      }
       case "between":
         if (!clipChanges.length) notes.push(`${cap(label(p))} "between clips" was skipped: the reel uses one continuous clip.`);
         return clipChanges.map(k => ({ k, t: Math.min(segments[k]!.start + LEAD_IN, segments[k]!.end) }));
@@ -167,26 +175,81 @@ export function resolvePicks(picks: EffectPick[], segments: EditSegment[], aiPla
     for (const m of moments(p, len)) pendingGraphics.push({ out: g.outOf(m.k, m.t), len, pick: p });
   }
 
-  // One card on screen at a time: later cards wait for the one before; a card that no longer fits is left out.
-  pendingGraphics.sort((a, b) => a.out - b.out);
-  let busyUntil = -Infinity;
   for (const item of pendingGraphics) {
-    const start = Math.max(item.out, busyUntil > -Infinity ? busyUntil + GAP : item.out);
-    if (start + item.len > g.total + 1e-6) {
-      notes.push(`Your ${label(item.pick)} was left out: there was no room for it after the card before it.`);
-      continue;
-    }
-    busyUntil = start + item.len;
-    const src = g.srcOf(start);
+    const src = g.srcOf(item.out);
     const p = item.pick;
     out.graphics.push({
       clip: src.clip, start: r2(src.t), end: r2(src.t + item.len), label: GRAPHIC_TEMPLATES.find(t => t.id === p.template)!.name,
       html: templateHtml(p.template, p.fields, p.animation), template: p.template, animation: p.animation, fields: p.fields, source: "pick",
     });
-    addSound(p.sound, src.k, src.t);
+  }
+  const spaced = spaceGraphics(out.graphics, segments);
+  out.graphics = spaced.graphics;
+  notes.push(...spaced.notes);
+  // A card's sound goes where the card ended up.
+  for (const [j, gr] of out.graphics.entries()) {
+    const sound = pendingGraphics[spaced.origins[j]!]?.pick.sound;
+    if (sound) out.sfx.push({ clip: gr.clip, at: gr.start, sound, source: "pick" });
   }
   return { effects: out, notes };
 }
+
+/**
+ * One card on screen at a time: in reel order, a card that starts while another shows waits until 0.1 s after it ends;
+ * one that would then run past the end of the reel is left out (with a note). Cards on cut-out moments pass through.
+ */
+export function spaceGraphics(graphics: EditEffects["graphics"], segments: EditSegment[]): { graphics: EditEffects["graphics"]; notes: string[]; origins: number[] } {
+  const g = geometry(segments);
+  const notes: string[] = [];
+  const placed = graphics.map((gr, i) => {
+    const k = segments.findIndex(s => s.clip === gr.clip && gr.start >= s.start - 0.05 && gr.start <= s.end + 0.05);
+    return { gr, i, out: k < 0 ? null : g.outOf(k, Math.min(Math.max(gr.start, segments[k]!.start), segments[k]!.end)) };
+  });
+  const kept: EditEffects["graphics"] = [];
+  const origins: number[] = [];
+  const keep = (gr: EditEffects["graphics"][number], i: number) => { kept.push(gr); origins.push(i); };
+  for (const x of placed) if (x.out === null) keep(x.gr, x.i);
+  let busyUntil = -Infinity;
+  for (const { gr, out, i } of placed.filter(x => x.out !== null).sort((a, b) => a.out! - b.out!)) {
+    const len = Math.min(Math.max(gr.end - gr.start, 0.8), 8);
+    const start = Math.max(out!, busyUntil + GAP);
+    if (start + len > g.total + 1e-6) {
+      notes.push(busyUntil === -Infinity
+        ? `Your ${gr.label.toLowerCase()} was left out: the reel is shorter than the card.`
+        : `Your ${gr.label.toLowerCase()} was left out: there was no room for it after the card before it.`);
+      continue;
+    }
+    busyUntil = start + len;
+    if (start === out) { keep(gr, i); continue; }
+    const src = g.srcOf(start);
+    keep({ ...gr, clip: src.clip, start: r2(src.t), end: r2(src.t + len) }, i);
+  }
+  return { graphics: kept, notes, origins };
+}
+
+/** Transitions saved against an earlier cut, moved onto a new cut by the part they follow (dropped if it was cut). */
+export function reanchorTransitions(transitions: EditEffects["transitions"], oldCut: EditSegment[], newCut: EditSegment[]) {
+  const notes: string[] = [];
+  const out: EditEffects["transitions"] = [];
+  for (const t of transitions) {
+    const leaving = oldCut[t.after];
+    const k = leaving ? newCut.findIndex((s, i) => i < newCut.length - 1 && s.clip === leaving.clip && Math.abs(s.end - leaving.end) <= 0.5) : -1;
+    if (k < 0) { notes.push(`Your ${transitionName(t.type).toLowerCase()} transition was removed because the part it followed was cut.`); continue; }
+    if (!out.some(x => x.after === k)) out.push({ ...t, after: k });
+  }
+  return { transitions: out, notes };
+}
+
+/** Only the agent's own effects (picks and modal edits); used when the cut is re-planned. */
+export const agentOnly = (e: EditEffects): EditEffects => ({
+  ...e, transitions: e.transitions.filter(x => x.source === "pick"), graphics: e.graphics.filter(x => x.source === "pick"),
+  zooms: e.zooms.filter(x => x.source === "pick"), sfx: e.sfx.filter(x => x.source === "pick"),
+});
+/** What the planner sees as "previous effects": its own, never the agent's (code places those). */
+export const aiOnly = (e: EditEffects): EditEffects => ({
+  ...e, transitions: e.transitions.filter(x => x.source !== "pick"), graphics: e.graphics.filter(x => x.source !== "pick"),
+  zooms: e.zooms.filter(x => x.source !== "pick"), sfx: e.sfx.filter(x => x.source !== "pick"),
+});
 
 const overlaps = (a: { clip: number; start: number; end: number }, b: { clip: number; start: number; end: number }) =>
   a.clip === b.clip && a.start < b.end && b.start < a.end;
@@ -198,7 +261,7 @@ export function mergeEffects(picked: EditEffects, ai: EditEffects): EditEffects 
     transitions: [...picked.transitions, ...ai.transitions.filter(t => !picked.transitions.some(p => p.after === t.after)).map(tag)].sort((a, b) => a.after - b.after),
     graphics: [...picked.graphics, ...ai.graphics.filter(x => !picked.graphics.some(p => overlaps(p, x))).map(tag)],
     zooms: [...picked.zooms, ...ai.zooms.filter(x => !picked.zooms.some(p => overlaps(p, x))).map(tag)],
-    sfx: [...picked.sfx, ...ai.sfx.map(tag)],
+    sfx: [...picked.sfx, ...ai.sfx.filter(x => !picked.sfx.some(p => p.sound === x.sound && p.clip === x.clip && Math.abs(p.at - x.at) <= 0.3)).map(tag)],
     music: ai.music,
     cleanup: ai.cleanup || picked.cleanup,
   };
@@ -294,6 +357,7 @@ export function acceptEditedEffects(submitted: unknown, previous: EditEffects, t
       const tpl = GRAPHIC_TEMPLATES.find(x => x.id === g.template);
       if (!tpl) continue;
       const fields = Object.fromEntries(Object.entries(g.fields ?? {}).filter(([k]) => tpl.fields.some(d => d.key === k)));
+      if (tpl.fields.some(d => !d.optional && !(fields[d.key] ?? "").trim())) continue; // an empty card is never rendered
       const animation = g.animation && tpl.animations.includes(g.animation) ? g.animation : tpl.animations[0]!;
       const at = span(g, tpl.seconds);
       if (!at) continue;
@@ -316,8 +380,26 @@ export function acceptEditedEffects(submitted: unknown, previous: EditEffects, t
     const at = e.outStart !== undefined ? outToSource(timeline, previous, e.outStart) : e.clip !== undefined && e.at !== undefined ? { clip: e.clip, t: e.at } : null;
     if (at) out.sfx.push({ clip: at.clip, at: r2(at.t), sound: e.sound, source: "pick" });
   }
+  out.graphics = spaceGraphics(out.graphics, timeline).graphics;
   return out;
 }
 
 /** Reel time where each join between parts starts (index = transition `after`), for adding/moving transitions. */
 export const cutJoins = (effects: EditEffects, timeline: EditSegment[]) => mapEffects(effects, timeline).outStarts.slice(1).map(r2);
+
+/**
+ * The agent's effects for a freshly planned cut:
+ * - a revision carrying modal edits → those edits;
+ * - a later written revision after any modal edits → the agent's own effects as last rendered (removals stay removed);
+ * - otherwise → the order's picks, placed on the new cut.
+ * Transitions saved against the old cut are moved to the new one by the part they follow.
+ */
+export function agentEffects(order: Pick<ReelOrder, "timeline" | "effects" | "revisions">, picks: EffectPick[], cut: EditSegment[], placements: AiPlacement[]): { effects: EditEffects | null; notes: string[] } {
+  const last = order.revisions.at(-1);
+  const carried = last?.effects ?? (order.revisions.some(r => r.effects) && order.effects ? agentOnly(order.effects) : null);
+  if (carried && order.timeline) {
+    const moved = reanchorTransitions(carried.transitions, order.timeline, cut);
+    return { effects: { ...carried, transitions: moved.transitions }, notes: moved.notes };
+  }
+  return picks.length ? resolvePicks(picks, cut, placements) : { effects: null, notes: [] };
+}

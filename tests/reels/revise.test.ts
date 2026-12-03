@@ -27,7 +27,7 @@ test("acceptEditedEffects rebuilds templates and drops unknown ai graphics", () 
   assert.equal(out.graphics[0]!.html, templateHtml("title-card", { title: "New" }, "pop"));
   assert.equal(out.graphics[0]!.source, "pick");
   assert.equal(out.graphics[1]!.html, previous.graphics[0]!.html);
-  assert.equal(out.graphics[1]!.start, 2);
+  assert.equal(out.graphics[1]!.start, 3.1); // moved to 2 s, but waits for the title card (1–3 s) to finish
   assert.equal(out.music.mood, "upbeat");
 });
 
@@ -74,4 +74,18 @@ test("effects revision beyond allowance waits for payment and keeps effects", ()
   assert.equal(rev.kind, undefined);
   assert.equal(rev.effects!.sfx.length, 1);
   assert.equal(r.patch.payments!.at(-1)!.kind, "revision");
+});
+
+test("review: modal template graphic with a blank required field is dropped", () => {
+  const out = acceptEditedEffects({ graphics: [{ template: "title-card", animation: "pop", fields: { title: " " }, clip: 0, start: 1 }] }, previous, timeline);
+  assert.equal(out.graphics.length, 0);
+});
+
+test("review: modal graphics never overlap on screen", () => {
+  const out = acceptEditedEffects({ graphics: [
+    { template: "title-card", animation: "pop", fields: { title: "A" }, clip: 0, start: 0.5, end: 3.5 },
+    { template: "title-card", animation: "pop", fields: { title: "B" }, clip: 0, start: 1, end: 4 },
+  ] }, previous, timeline);
+  assert.equal(out.graphics.length, 2);
+  assert.ok(out.graphics[1]!.start >= out.graphics[0]!.end + 0.1 - 1e-9, `second card waits for the first, got ${out.graphics[1]!.start}`);
 });

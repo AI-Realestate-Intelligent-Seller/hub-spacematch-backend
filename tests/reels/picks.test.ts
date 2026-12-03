@@ -143,3 +143,69 @@ test("cutJoins lists where each join falls in reel time", async () => {
   const timeline = [{ clip: 0, start: 0, end: 4 }, { clip: 0, start: 10, end: 14 }, { clip: 1, start: 0, end: 2 }];
   assert.deepEqual(cutJoins({ ...NO_EFFECTS, transitions: [{ after: 0, type: "fade", duration: 0.5 }] }, timeline), [3.5, 7.5]);
 });
+
+// ---------- Final review fixes ----------
+
+test("review: blank required template field is rejected; optional may be blank", () => {
+  assert.ok(!effectPicksSchema.safeParse([card({ at: "start" }, { fields: {} })]).success);
+  assert.ok(!effectPicksSchema.safeParse([card({ at: "start" }, { fields: { name: "  " } })]).success);
+  assert.ok(effectPicksSchema.safeParse([card({ at: "start" }, { fields: { name: "Mike", role: "" } })]).success);
+});
+
+test("review: animation must be one the template lists", () => {
+  assert.ok(!effectPicksSchema.safeParse([{ kind: "graphic", template: "step-list", animation: "in-right", fields: { steps: "A|B" }, placement: { at: "start" } }]).success);
+});
+
+test("review: an end card fits even when the last part is shorter than the card", () => {
+  const r = resolvePicks([card({ at: "end" }, { seconds: 3 })], [{ clip: 0, start: 0, end: 10 }, { clip: 1, start: 0, end: 2 }]);
+  assert.equal(r.effects.graphics.length, 1);
+  assert.deepEqual([r.effects.graphics[0]!.clip, r.effects.graphics[0]!.start], [0, 9]);
+  assert.equal(r.notes.length, 0);
+});
+
+test("review: ai sfx echoing a pick sfx is not doubled", () => {
+  const picked: EditEffects = { ...NO_EFFECTS, sfx: [{ clip: 0, at: 1, sound: "pop", source: "pick" }] };
+  const ai: EditEffects = { ...NO_EFFECTS, sfx: [{ clip: 0, at: 1.1, sound: "pop" }, { clip: 0, at: 5, sound: "pop" }] };
+  assert.deepEqual(mergeEffects(picked, ai).sfx.map(s => s.at), [1, 5]);
+});
+
+test("review: transitions re-anchor to the new cut by the part they leave", async () => {
+  const { reanchorTransitions } = await import("../../src/modules/reel-studio/reel-picks.js");
+  const oldCut = [{ clip: 0, start: 0, end: 4 }, { clip: 0, start: 10, end: 14 }, { clip: 1, start: 2, end: 6 }];
+  const newCut = [{ clip: 0, start: 10, end: 14 }, { clip: 1, start: 2, end: 6 }];
+  const r = reanchorTransitions([{ after: 0, type: "fade", duration: 0.5 }, { after: 1, type: "slideleft", duration: 0.5 }], oldCut, newCut);
+  assert.deepEqual(r.transitions.map(t => [t.after, t.type]), [[0, "slideleft"]]);
+  assert.equal(r.notes.length, 1);
+});
+
+test("review: spaceGraphics pushes overlapping cards and drops what doesn't fit", async () => {
+  const { spaceGraphics } = await import("../../src/modules/reel-studio/reel-picks.js");
+  const g = (start: number, label: string) => ({ clip: 0, start, end: start + 3, label, html: "<div></div>" });
+  const r = spaceGraphics([g(1, "a"), g(2, "b"), g(7.5, "c")], [{ clip: 0, start: 0, end: 10 }]);
+  assert.deepEqual(r.graphics.map(x => [x.label, x.start]), [["a", 1], ["b", 4.1]]);
+  assert.equal(r.notes.length, 1);
+});
+
+test("review: a note revision after an effects revision keeps the agent's removals", async () => {
+  const { agentEffects } = await import("../../src/modules/reel-studio/reel-picks.js");
+  const picks = [card({ at: "start" })];
+  const saved: EditEffects = { ...NO_EFFECTS, sfx: [{ clip: 0, at: 1, sound: "chime", source: "pick" }, { clip: 0, at: 2, sound: "pop", source: "ai" }] };
+  const r = agentEffects({ timeline: segs, effects: saved, revisions: [{ note: "Effect changes", paid: false, kind: "effects", effects: saved }, { note: "cut more", paid: false }] }, picks, segs, []);
+  assert.equal(r.effects!.graphics.length, 0, "the removed card doesn't come back");
+  assert.deepEqual(r.effects!.sfx.map(s => s.sound), ["chime"], "only the agent's own effects");
+});
+
+test("review: note+effects revision re-anchors the edited transitions to the new cut", async () => {
+  const { agentEffects } = await import("../../src/modules/reel-studio/reel-picks.js");
+  const edited: EditEffects = { ...NO_EFFECTS, transitions: [{ after: 1, type: "slideleft", duration: 0.5, source: "pick" }] };
+  const newCut = [{ clip: 0, start: 10, end: 14 }, { clip: 1, start: 2, end: 6 }];
+  const r = agentEffects({ timeline: segs, effects: NO_EFFECTS, revisions: [{ note: "cut the intro", paid: false, effects: edited }] }, [], newCut, []);
+  assert.deepEqual(r.effects!.transitions.map(t => t.after), [0]);
+});
+
+test("review: first render resolves the order's picks", async () => {
+  const { agentEffects } = await import("../../src/modules/reel-studio/reel-picks.js");
+  const r = agentEffects({ timeline: null, effects: null, revisions: [] }, [card({ at: "start" })], segs, []);
+  assert.equal(r.effects!.graphics.length, 1);
+  assert.equal(agentEffects({ timeline: null, effects: null, revisions: [] }, [], segs, []).effects, null);
+});
