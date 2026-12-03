@@ -64,12 +64,17 @@ export function effectsJsonSchema(moods: string[]) {
 
 /** Lenient parse of what the planner returned: anything malformed becomes "no effect" rather than failing the order. */
 export function parseEffects(raw: unknown): EditEffects {
+  const source = { source: z.enum(["pick", "ai"]).optional().catch(undefined) };
   const r = z.object({
-    zooms: z.array(z.object({ clip: z.number().int(), start: z.number(), end: z.number(), scale: z.number(), style: z.enum(["push", "punch"]) })).catch([]),
-    transitions: z.array(z.object({ after: z.number().int(), type: z.enum(TRANSITIONS), duration: z.number() })).catch([]),
-    graphics: z.array(z.object({ clip: z.number().int(), start: z.number(), end: z.number(), label: z.string(), html: z.string() })).catch([]),
+    zooms: z.array(z.object({ clip: z.number().int(), start: z.number(), end: z.number(), scale: z.number(), style: z.enum(["push", "punch"]), ...source })).catch([]),
+    transitions: z.array(z.object({ after: z.number().int(), type: z.enum(TRANSITIONS), duration: z.number(), ...source })).catch([]),
+    graphics: z.array(z.object({
+      clip: z.number().int(), start: z.number(), end: z.number(), label: z.string(), html: z.string(), ...source,
+      template: z.string().optional(), animation: z.enum(["in-up", "in-left", "in-right", "pop"]).optional().catch(undefined),
+      fields: z.record(z.string(), z.string()).optional().catch(undefined),
+    })).catch([]),
     music: z.object({ mood: z.string(), volume: z.number() }).catch(NO_EFFECTS.music),
-    sfx: z.array(z.object({ clip: z.number().int(), at: z.number(), sound: z.string() })).catch([]),
+    sfx: z.array(z.object({ clip: z.number().int(), at: z.number(), sound: z.string(), ...source })).catch([]),
     cleanup: z.boolean().catch(false),
   }).safeParse(raw ?? {});
   return r.success ? r.data : NO_EFFECTS;
