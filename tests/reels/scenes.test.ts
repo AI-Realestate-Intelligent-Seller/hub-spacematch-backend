@@ -1,0 +1,103 @@
+import assert from "node:assert/strict";
+import { test } from "node:test";
+import { parseSceneLog, sceneJoins, sceneTimes, splitAtScenes } from "../../src/modules/reel-studio/reel-scenes.js";
+import { effectPicksSchema, resolvePicks } from "../../src/modules/reel-studio/reel-picks.js";
+import type { EffectPick } from "../../src/modules/reel-studio/reel.model.js";
+
+test("parseSceneLog reads showinfo pts_time values", () => {
+  const log = "[Parsed_showinfo_2 @ 0x1] n:   0 pts:  93000 pts_time:6.2     duration:..\n[Parsed_showinfo_2 @ 0x1] n:   1 pts: 202500 pts_time:13.5 dur";
+  assert.deepEqual(parseSceneLog(log), [6.2, 13.5]);
+});
+
+test("sceneTimes drops changes near the edges and ones too close together", () => {
+  assert.deepEqual(sceneTimes([0.3, 6.2, 6.6, 13.5, 19.6], 20), [6.2, 13.5]);
+});
+
+test("splitAtScenes splits a continuous part at its scene changes and maps old indexes to the last piece", () => {
+  const r = splitAtScenes([{ clip: 0, start: 0, end: 20 }, { clip: 1, start: 2, end: 5 }], [[6.2, 13.5], [2.5]]);
+  assert.deepEqual(r.segments, [
+    { clip: 0, start: 0, end: 6.2 }, { clip: 0, start: 6.2, end: 13.5 }, { clip: 0, start: 13.5, end: 20 }, { clip: 1, start: 2, end: 5 },
+  ]);
+  assert.deepEqual(r.lastPiece, [2, 3]); // clip 1's change at 2.5 would leave a 0.5 s piece: not split
+});
+
+test("sceneJoins: clip changes and scene changes count, jump cuts inside one scene don't", () => {
+  const segs = [{ clip: 0, start: 0, end: 6.2 }, { clip: 0, start: 6.2, end: 9 }, { clip: 0, start: 9.8, end: 12 }, { clip: 1, start: 0, end: 3 }];
+  assert.deepEqual(sceneJoins(segs, [[6.2]]), [1, 3]);
+});
+
+const split = [{ clip: 0, start: 0, end: 6.2 }, { clip: 0, start: 6.2, end: 13.5 }, { clip: 0, start: 13.5, end: 20 }];
+const scenes = [[6.2, 13.5]];
+
+test("one transition pick 'between' applies at every scene change of a single video", () => {
+  const picks: EffectPick[] = [{ kind: "transition", style: "slideup", placement: { at: "between" } }];
+  const r = resolvePicks(picks, split, [], scenes);
+  assert.deepEqual(r.effects.transitions.map(t => t.after), [0, 1]);
+});
+
+test("'between' skips jump cuts inside one scene when real scene changes exist", () => {
+  const segs = [{ clip: 0, start: 0, end: 4 }, { clip: 0, start: 4.6, end: 6.2 }, { clip: 0, start: 6.2, end: 12 }];
+  const r = resolvePicks([{ kind: "transition", style: "fade", placement: { at: "between" } }], segs, [], [[6.2]]);
+  assert.deepEqual(r.effects.transitions.map(t => t.after), [1]);
+});
+
+test("AI-decides picks the planner didn't place still get placed", () => {
+  const picks: EffectPick[] = [
+    { kind: "transition", style: "slideup", placement: { at: "ai" } },
+    { kind: "zoom", style: "push", strength: "medium", placement: { at: "ai" } },
+    { kind: "sfx", sound: "swipe", placement: { at: "ai" } },
+    { kind: "graphic", template: "title-card", animation: "pop", fields: { title: "Coffee Shop" }, placement: { at: "ai" } },
+  ];
+  const r = resolvePicks(picks, split, [], scenes);
+  assert.equal(r.notes.filter(n => n.includes("couldn't be placed")).length, 0, r.notes.join(" | "));
+  assert.deepEqual(r.effects.transitions.map(t => t.after), [0, 1]);
+  assert.equal(r.effects.zooms.length, 1);
+  assert.equal(r.effects.graphics.length, 1);
+  assert.ok(r.effects.sfx.some(s => s.sound === "swipe"));
+});
+
+test("the zoom fallback doesn't sit on the start card", () => {
+  const picks: EffectPick[] = [
+    { kind: "graphic", template: "title-card", animation: "pop", fields: { title: "Coffee Shop" }, placement: { at: "start" } },
+    { kind: "zoom", style: "push", strength: "medium", placement: { at: "ai" } },
+  ];
+  const r = resolvePicks(picks, split, [], scenes);
+  assert.ok(r.effects.zooms[0]!.start >= 6.2, `zoom at ${r.effects.zooms[0]!.start}`);
+});
+
+test("a start graphic is placed at the start", () => {
+  const picks: EffectPick[] = [{ kind: "graphic", template: "title-card", animation: "pop", fields: { title: "Coffee Shop", subtitle: "Walkthrough" }, placement: { at: "start" } }];
+  const r = resolvePicks(picks, [{ clip: 0, start: 0, end: 20 }], [], [[]]);
+  assert.equal(r.effects.graphics.length, 1);
+  assert.equal(r.effects.graphics[0]!.start, 0.3);
+});
+
+test("a custom placement can carry extra times", () => {
+  const picks = effectPicksSchema.parse([{ kind: "zoom", style: "punch", strength: "strong", placement: { at: "custom", clip: 0, t: 2, also: [{ clip: 0, t: 8 }, { clip: 0, t: 15 }] } }]);
+  const r = resolvePicks(picks, split, [], scenes);
+  assert.deepEqual(r.effects.zooms.map(z => z.start), [2, 8, 15]);
+});
+
+test("transition length is the agent's choice, within 0.2-1.2 s", () => {
+  const picks = effectPicksSchema.parse([{ kind: "transition", style: "fade", duration: 1, placement: { at: "between" } }]);
+  assert.equal(resolvePicks(picks, split, [], scenes).effects.transitions[0]!.duration, 1);
+  assert.ok(!effectPicksSchema.safeParse([{ kind: "transition", style: "fade", duration: 3, placement: { at: "between" } }]).success);
+});
+
+test("a transition on a reel with no joins says why it was skipped", () => {
+  const r = resolvePicks([{ kind: "transition", style: "fade", placement: { at: "between" } }], [{ clip: 0, start: 0, end: 20 }], [], [[]]);
+  assert.equal(r.effects.transitions.length, 0);
+  assert.ok(r.notes.some(n => /one continuous shot/.test(n)), r.notes.join(" | "));
+});
+
+test("a split never cuts through a spoken word: it moves to the nearer edge of the word", () => {
+  const words = [[{ text: "coffee", start: 5.9, end: 6.4 }]];
+  const r = splitAtScenes([{ clip: 0, start: 0, end: 20 }], [[6.2]], words);
+  assert.equal(r.segments[0]!.end, 6.4);
+  assert.equal(r.segments[1]!.start, 6.4);
+});
+
+test("an AI-decides transition goes at every scene change even when the planner names just one", () => {
+  const r = resolvePicks([{ kind: "transition", style: "slideup", placement: { at: "ai" } }], split, [{ pick: 0, clip: 0, at: 6 }], scenes);
+  assert.deepEqual(r.effects.transitions.map(t => t.after), [0, 1]);
+});

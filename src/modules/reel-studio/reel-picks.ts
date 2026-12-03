@@ -4,6 +4,7 @@
 import { z } from "zod";
 import { GRAPHIC_TEMPLATES, templateHtml, TRANSITION_GROUPS, ZOOM_SCALE } from "./reel-catalog.js";
 import { mapEffects, NO_EFFECTS, SOUNDS } from "./reel-effects.js";
+import { sceneJoins } from "./reel-scenes.js";
 import { type EditEffects, type EditSegment, type EffectPick, type Placement, type ReelOrder, TRANSITIONS } from "./reel.model.js";
 
 const MAX_PICKS = 20;
@@ -17,14 +18,17 @@ const placementSchema = z.discriminatedUnion("at", [
   z.object({ at: z.literal("start") }),
   z.object({ at: z.literal("end") }),
   z.object({ at: z.literal("between") }),
-  z.object({ at: z.literal("custom"), clip: z.number().int().min(0).max(50), t: z.number().finite().min(0).max(7200) }),
+  z.object({
+    at: z.literal("custom"), clip: z.number().int().min(0).max(50), t: z.number().finite().min(0).max(7200),
+    also: z.array(z.object({ clip: z.number().int().min(0).max(50), t: z.number().finite().min(0).max(7200) })).max(10).optional(),
+  }),
   z.object({ at: z.literal("ai") }),
 ]);
 const sound = z.string().refine(s => s in SOUNDS, "Unknown sound");
 const seconds = z.number().finite().min(0.8).max(8).optional();
 
 export const effectPicksSchema = z.array(z.discriminatedUnion("kind", [
-  z.object({ kind: z.literal("transition"), style: z.enum(TRANSITIONS), placement: placementSchema, sound: sound.optional() }),
+  z.object({ kind: z.literal("transition"), style: z.enum(TRANSITIONS), placement: placementSchema, sound: sound.optional(), duration: z.number().finite().min(0.2).max(1.2).optional() }),
   z.object({ kind: z.literal("zoom"), style: z.enum(["push", "punch"]), strength: z.enum(["subtle", "medium", "strong"]), placement: placementSchema, seconds }),
   z.object({
     kind: z.literal("graphic"), template: z.string(), animation: z.enum(["in-up", "in-left", "in-right", "pop"]),
@@ -92,40 +96,60 @@ function locate(segments: EditSegment[], clip: number, t: number): { k: number; 
   return { k: best, t: Math.min(Math.max(t, s.start), Math.max(s.start, s.end - 0.5)), moved: true };
 }
 
-/** Turns agent picks into effects on the cut. aiPlacements are the planner's answers for "AI decides" picks. */
-export function resolvePicks(picks: EffectPick[], segments: EditSegment[], aiPlacements: AiPlacement[] = []): { effects: EditEffects; notes: string[] } {
+/**
+ * Turns agent picks into effects on the cut. aiPlacements are the planner's answers for "AI decides" picks; a pick the
+ * planner didn't place gets a sensible spot from code, so "AI decides" never drops it. scenes[clip] = the scene-change
+ * times inside each clip: "between" means every new clip or new scene (not jump cuts inside one scene).
+ */
+export function resolvePicks(picks: EffectPick[], segments: EditSegment[], aiPlacements: AiPlacement[] = [], scenes: number[][] = []): { effects: EditEffects; notes: string[] } {
   const out: EditEffects = { ...NO_EFFECTS, zooms: [], transitions: [], graphics: [], sfx: [] };
   const notes: string[] = [];
   if (!segments.length) return { effects: out, notes };
   const g = geometry(segments);
-  const last = segments.length - 1;
-  const clipChanges = segments.map((s, k) => k > 0 && s.clip !== segments[k - 1]!.clip ? k : -1).filter(k => k >= 0);
+  const changes = sceneJoins(segments, scenes);
+  const allJoins = segments.slice(1).map((_, i) => i + 1);
   const ai = aiPicks(picks);
   const pendingGraphics: { out: number; len: number; pick: Extract<EffectPick, { kind: "graphic" }> }[] = [];
+  const startOf = (k: number) => ({ k, t: Math.min(segments[k]!.start + LEAD_IN, segments[k]!.end) });
+  const startCard = picks.some(p => p.kind === "graphic" && p.placement.at === "start");
+  // Long parts first (the first part only when it's all there is): where an AI-decides zoom or card lands by default.
+  const roomy = segments.map((s, k) => ({ k, len: s.end - s.start })).filter(x => segments.length === 1 || x.k > 0 || !startCard)
+    .sort((a, b) => b.len - a.len || a.k - b.k);
+  const used = { zoom: 0, graphic: 0, sfx: 0 };
+  const fallback = (p: EffectPick, len: number): { k: number; t: number }[] => {
+    if (p.kind === "sfx") {
+      const k = changes[used.sfx++ % Math.max(changes.length, 1)];
+      return [k === undefined ? startOf(0) : startOf(k)];
+    }
+    if (p.kind === "graphic" && !startCard && used.graphic === 0) { used.graphic++; return [startOf(0)]; }
+    const n = p.kind === "zoom" ? used.zoom++ : used.graphic++;
+    const pick = roomy[n % Math.max(roomy.length, 1)] ?? { k: 0, len: segments[0]!.end - segments[0]!.start };
+    const s = segments[pick.k]!;
+    return [{ k: pick.k, t: r2(s.start + Math.max(LEAD_IN, (pick.len - len) / 2)) }];
+  };
 
   /** Source moments (segment index + source t) where a non-transition pick goes. */
   const moments = (p: EffectPick, len: number): { k: number; t: number }[] => {
     const pl: Placement = p.placement;
-    const withMove = (clip: number, t: number) => {
+    const at = (clip: number, t: number) => {
       const hit = locate(segments, clip, t);
       if (hit.moved) notes.push(`Your ${label(p)} moved to ${mmss(g.outOf(hit.k, hit.t))} because ${mmss(t)} was trimmed.`);
-      return [{ k: hit.k, t: hit.t }];
+      return { k: hit.k, t: hit.t };
     };
     switch (pl.at) {
-      case "start": return [{ k: 0, t: Math.min(segments[0]!.start + LEAD_IN, segments[0]!.end) }];
+      case "start": return [startOf(0)];
       case "end": {
         // Placed in reel time, so a short last part doesn't squeeze or drop it.
-        const at = g.srcOf(Math.max(0, g.total - len));
-        return [{ k: at.k, t: at.t }];
+        const end = g.srcOf(Math.max(0, g.total - len));
+        return [{ k: end.k, t: end.t }];
       }
       case "between":
-        if (!clipChanges.length) notes.push(`${cap(label(p))} "between clips" was skipped: the reel uses one continuous clip.`);
-        return clipChanges.map(k => ({ k, t: Math.min(segments[k]!.start + LEAD_IN, segments[k]!.end) }));
-      case "custom": return withMove(pl.clip, pl.t);
+        if (!changes.length) notes.push(`${cap(label(p))} at each new clip or scene was skipped: the video is one continuous shot.`);
+        return changes.map(startOf);
+      case "custom": return [{ clip: pl.clip, t: pl.t }, ...(pl.also ?? [])].map(x => at(x.clip, x.t));
       case "ai": {
         const placed = aiPlacements.find(a => a.pick === ai.indexOf(p));
-        if (!placed) { notes.push(`${cap(label(p))} couldn't be placed.`); return []; }
-        return withMove(placed.clip, placed.at);
+        return placed ? [at(placed.clip, placed.at)] : fallback(p, len);
       }
     }
   };
@@ -133,27 +157,37 @@ export function resolvePicks(picks: EffectPick[], segments: EditSegment[], aiPla
   const addSound = (name: string | undefined, k: number, t: number) => {
     if (name) out.sfx.push({ clip: segments[k]!.clip, at: r2(t), sound: name, source: "pick" });
   };
+  /** The join (transition `after`) nearest a source moment. */
+  const joinNear = (clip: number, t: number) => {
+    const hit = locate(segments, clip, t);
+    const s = segments[hit.k]!;
+    return Math.min(Math.max(hit.t - s.start > (s.end - s.start) / 2 ? hit.k : hit.k - 1, 0), segments.length - 2);
+  };
 
   for (const p of picks) {
     if (p.kind === "transition") {
-      if (segments.length < 2) continue; // a single part has no joins; nothing to say
+      if (segments.length < 2) {
+        notes.push(`Your ${label(p)} was skipped: the video is one continuous shot with no scene changes to move between.`);
+        continue;
+      }
+      // Every new clip or scene; with no scene changes found, every join of the cut.
+      const between = (changes.length ? changes : allJoins).map(k => k - 1);
       let afters: number[] = [];
       const pl = p.placement;
-      if (pl.at === "between") afters = segments.slice(1).map((_, k) => k);
+      if (pl.at === "between") afters = between;
       else if (pl.at === "start" || pl.at === "end") notes.push(`Transitions go between clips, so ${transitionName(p.style).toLowerCase()} at the ${pl.at} was skipped.`);
+      else if (pl.at === "custom") afters = [{ clip: pl.clip, t: pl.t }, ...(pl.also ?? [])].map(x => joinNear(x.clip, x.t));
       else {
-        const spot = pl.at === "custom" ? { clip: pl.clip, at: pl.t } : aiPlacements.find(a => a.pick === ai.indexOf(p));
-        if (!spot) notes.push(`${cap(label(p))} couldn't be placed.`);
-        else {
-          const hit = locate(segments, spot.clip, spot.at);
-          const s = segments[hit.k]!;
-          afters = [Math.min(Math.max(hit.t - s.start > (s.end - s.start) / 2 ? hit.k : hit.k - 1, 0), segments.length - 2)];
-        }
+        // AI decides: every new clip or scene when the footage has them (what an editor does); otherwise the
+        // planner's spot among the jump cuts, or all of them.
+        const spot = aiPlacements.find(a => a.pick === ai.indexOf(p));
+        afters = changes.length || !spot ? between : [joinNear(spot.clip, spot.at)];
       }
+      const duration = p.duration ?? TRANSITION_SECONDS;
       for (const after of afters) {
         if (out.transitions.some(t => t.after === after)) continue;
-        out.transitions.push({ after, type: p.style, duration: TRANSITION_SECONDS, source: "pick" });
-        addSound(p.sound, after, Math.max(segments[after]!.start, segments[after]!.end - TRANSITION_SECONDS / 2));
+        out.transitions.push({ after, type: p.style, duration, source: "pick" });
+        addSound(p.sound, after, Math.max(segments[after]!.start, segments[after]!.end - duration / 2));
       }
       continue;
     }
@@ -394,12 +428,12 @@ export const cutJoins = (effects: EditEffects, timeline: EditSegment[]) => mapEf
  * - otherwise → the order's picks, placed on the new cut.
  * Transitions saved against the old cut are moved to the new one by the part they follow.
  */
-export function agentEffects(order: Pick<ReelOrder, "timeline" | "effects" | "revisions">, picks: EffectPick[], cut: EditSegment[], placements: AiPlacement[]): { effects: EditEffects | null; notes: string[] } {
+export function agentEffects(order: Pick<ReelOrder, "timeline" | "effects" | "revisions">, picks: EffectPick[], cut: EditSegment[], placements: AiPlacement[], scenes: number[][] = []): { effects: EditEffects | null; notes: string[] } {
   const last = order.revisions.at(-1);
   const carried = last?.effects ?? (order.revisions.some(r => r.effects) && order.effects ? agentOnly(order.effects) : null);
   if (carried && order.timeline) {
     const moved = reanchorTransitions(carried.transitions, order.timeline, cut);
     return { effects: { ...carried, transitions: moved.transitions }, notes: moved.notes };
   }
-  return picks.length ? resolvePicks(picks, cut, placements) : { effects: null, notes: [] };
+  return picks.length ? resolvePicks(picks, cut, placements, scenes) : { effects: null, notes: [] };
 }

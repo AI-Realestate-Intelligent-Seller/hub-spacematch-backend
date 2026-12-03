@@ -153,3 +153,41 @@ test("picked effects render where placed, and an effects revision reuses the cut
     await rm(dir, { recursive: true, force: true });
   }
 });
+
+test("one video with two scenes: the cut is split at the scene change and a 'between' transition lands there", async () => {
+  const dir = await mkdtemp(join(tmpdir(), "hub-reel-scenes-"));
+  try {
+    const source = join(dir, "source.mp4");
+    // 3 s of test pattern, then 3 s of solid red: one hard scene change at 3 s inside a single file.
+    execFileSync("ffmpeg", ["-hide_banner", "-loglevel", "error",
+      "-f", "lavfi", "-i", "testsrc2=size=360x640:rate=30:duration=3", "-f", "lavfi", "-i", "color=c=red:size=360x640:rate=30:duration=3",
+      "-f", "lavfi", "-i", "sine=frequency=500:sample_rate=48000:duration=6",
+      "-filter_complex", "[0:v][1:v]concat=n=2:v=1:a=0[v]", "-map", "[v]", "-map", "2:a", "-c:v", "libx264", "-pix_fmt", "yuv420p", "-c:a", "aac", source]);
+    const footage = await readFile(source);
+    const io: NonNullable<Parameters<typeof render>[4]> = {
+      readObject: async () => new Response(new Uint8Array(footage)),
+      downloadDriveClip: async () => { throw new Error("Unexpected Drive access."); },
+      transcribe: async () => [],
+      plan: testRenderIo.plan,
+      changeVoice: async () => { throw new Error("Unexpected voice change."); },
+      speak: async () => { throw new Error("Unexpected speech."); },
+      putObject: async () => {},
+    };
+    const order: ReelOrder = {
+      id: "scenes", owner: "agent@example.com", agentName: "Test Agent", tier: "quick", price: 0, free: 1,
+      status: "editing", clips: [{ id: "hub:fixture", name: "Fixture", keys: ["fixture"] }],
+      options: { captions: false, lengthSec: 0, formats: ["instagram"], effectPicks: [
+        { kind: "transition", style: "slideup", placement: { at: "between" } },
+      ] },
+      payments: [], revisions: [], outputs: [], captionLines: [], legacyCostCredits: 0, deliveryNote: null,
+      timeline: null, effects: null, version: 0, generation: 1, notes: null, stage: null, statusNote: null, question: null,
+      answer: null, queuedAt: null, pickedUpAt: null, createdAt: new Date(), updatedAt: new Date(),
+    };
+    const out = await render(order, AbortSignal.timeout(180_000), async () => {}, "scenes", io);
+    assert.equal(out.timeline.length, 2, JSON.stringify(out.timeline));
+    assert.ok(Math.abs(out.timeline[0]!.end - 3) < 0.2, JSON.stringify(out.timeline));
+    assert.deepEqual(out.effects.transitions.map(t => [t.after, t.type]), [[0, "slideup"]]);
+  } finally {
+    await rm(dir, { recursive: true, force: true });
+  }
+});

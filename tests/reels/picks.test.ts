@@ -29,10 +29,9 @@ test("between transition on every join", () => {
   assert.deepEqual(effects.transitions.map(t => [t.after, t.type, t.source]), [[0, "slideleft", "pick"], [1, "slideleft", "pick"]]);
 });
 
-test("between graphic only at clip changes", () => {
+test("between graphic at each new clip or scene (a 6 s skip counts), not at jump cuts", () => {
   const gs = resolvePicks([card({ at: "between" })], segs).effects.graphics;
-  assert.equal(gs.length, 1);
-  assert.deepEqual([gs[0]!.clip, gs[0]!.start], [1, 2.3]);
+  assert.deepEqual(gs.map(g => [g.clip, g.start]), [[0, 10.3], [1, 2.3]]);
 });
 
 test("custom pick in a cut-out moment snaps and notes", () => {
@@ -70,7 +69,7 @@ test("between on a single segment", () => {
   const r = resolvePicks([{ kind: "transition", style: "fade", placement: { at: "between" } }, card({ at: "between" })], [{ clip: 0, start: 0, end: 8 }]);
   assert.equal(r.effects.transitions.length, 0);
   assert.equal(r.effects.graphics.length, 0);
-  assert.equal(r.notes.length, 1);
+  assert.equal(r.notes.length, 2); // the transition and the card each say why
 });
 
 test("transitions at start or end are skipped with a note", () => {
@@ -79,13 +78,13 @@ test("transitions at start or end are skipped with a note", () => {
   assert.match(r.notes[0]!, /between clips/);
 });
 
-test("ai placements are used, missing ones noted", () => {
+test("ai placements are used, missing ones fall back to a spot chosen by code", () => {
   const picks: EffectPick[] = [card({ at: "ai" }), { kind: "sfx", sound: "chime", placement: { at: "ai" } }];
   assert.equal(aiPicks(picks).length, 2);
   const r = resolvePicks(picks, segs, [{ pick: 0, clip: 0, at: 11 }]);
   assert.deepEqual([r.effects.graphics[0]!.clip, r.effects.graphics[0]!.start], [0, 11]);
-  assert.equal(r.effects.sfx.length, 0);
-  assert.match(r.notes[0]!, /couldn't be placed/);
+  assert.deepEqual(r.effects.sfx.map(s => [s.clip, s.sound]), [[0, "chime"]]); // the first new scene (0:10 in clip 0)
+  assert.equal(r.notes.length, 0);
 });
 
 test("sound on a pick adds sfx at its start", () => {

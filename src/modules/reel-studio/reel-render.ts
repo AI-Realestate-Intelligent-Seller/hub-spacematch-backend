@@ -14,6 +14,7 @@ import { putObject, signedDownloadUrl } from "../../integrations/storage/storage
 import { downloadDriveClip } from "./reel-drive.js";
 import { fishSpeak } from "./reel-voice.js";
 import { type AiPlacement, agentEffects, aiOnly, aiPicks, effectPicksSchema, mergeEffects } from "./reel-picks.js";
+import { parseSceneLog, sceneArgs, sceneTimes, splitAtScenes } from "./reel-scenes.js";
 import { effectsJsonSchema, FPS, joinGraph, type MappedEffects, mapEffects, musicLibrary, NO_EFFECTS, parseEffects, renderGraphic, SOUNDS, zoomFilter } from "./reel-effects.js";
 import { type Caption, type EditEffects, type EditSegment, type EffectPick, type Output, type ReelOrder, TRANSITIONS } from "./reel.model.js";
 
@@ -100,7 +101,7 @@ const planSchema = z.object({
 });
 
 type Frame = { time: number; jpeg: string };
-type PlannerClip = { duration: number; words: Word[]; frames: Frame[]; hasAudio: boolean };
+type PlannerClip = { duration: number; words: Word[]; frames: Frame[]; hasAudio: boolean; scenes?: number[] };
 
 const plannerInstructions = [
   "Edit a short real-estate video. Return only JSON with segments: [{clip,start,end}] in output order. Clip indexes start at 0 and times are seconds in the source clip.",
@@ -117,7 +118,8 @@ const plannerInstructions = [
   "graphics: custom animated graphics (title cards, lower thirds, callouts, step lists, app-style cards). Each html is a self-contained HTML fragment on a 1080x1920 TRANSPARENT canvas (the video shows through). No <script>, no external images/fonts/URLs; inline SVG is fine. A design kit is preloaded, use it: containers .card (dark, accent border; add .light for white) or .lower-third (with .name and .role inside); text .title (84px) .big (64px) .body (44px) .small, .accent for brand colour, .pill, .row, .steps with <span class=arrow>→</span>, .icon (an accent tile for an inline SVG icon), .bar><i></i> (animated progress bar). Animation: put ONE of .in-up .in-left .in-right .pop on each element; it enters and exits automatically at the right times; stagger with .d1 .d2 .d3 .d4. Position every container with inline style position:absolute and left/top/width in px.",
   "Graphic placement (mandatory): the canvas is 1080 wide; keep x between 60 and 1020. Never cover the speaker's face: in a talking-head or selfie shot the face sits roughly y 150-950, so put cards in the band y 1000-1380, or as a slim banner at y 60-200. Never use the caption band (captionSpot low: y 1440-1700; mid: y 1050-1350, then use y 1400-1650 instead; high: y 250-700, then use y 1000-1380) and never put two graphics on screen at once. Cards at most 960 wide and 420 tall. Duration 1.5-5 s (end - start).",
   "Graphic content: use the real words and facts from the transcript and the notes (names, tools, steps); NEVER placeholder text like 'caption goes here' or 'lorem ipsum'. Short: 2-8 words per line, at most 3 lines. Don't repeat the order's headline (options.title), it is already shown. Draw generic look-alike UI (an AI chat card, a phone upload screen, a social post), never real logos or trademarks.",
-  "requiredEffects are effects the agent picked with \"AI decides\" timing: place EVERY one by returning placements [{pick, clip, at}] (pick = its index, at = source seconds on a kept word where it fits the speech). Do not also add them to effects. reservedMoments are where the agent's other picks already sit: don't put your own graphics, zooms or transitions there.",
+  "requiredEffects are effects the agent picked with \"AI decides\" timing: place EVERY one by returning placements [{pick, clip, at}] (pick = its index, at = source seconds inside a kept segment). Choose the moment that makes the reel look edited by a pro: a transition at a scene change (code adds it at every scene change; your spot is used when there are none) (clips[].sceneChanges, where the footage changes to a new shot), a zoom on the key action or the most important line, a title or name card in the first seconds, a call-to-action card near the end, a sound on a scene change or reveal. In footage without speech, use the labeled frames and sceneChanges to find those moments. Do not also add them to effects. reservedMoments are where the agent's other picks already sit: don't put your own graphics, zooms or transitions there.",
+  "clips[].sceneChanges are the source seconds where the footage cuts to a different shot. The cut is split at them automatically (so transitions can go there); keep the scenes in order and don't drop a whole scene unless asked.",
   "music: a mood from the library (or \"none\"), volume 0.1-0.25 (0.15 is a typical background bed, 0.25 for an energetic beat); it is ducked under the voice automatically. sfx: sounds from the pack at the moment they should hit (a whoosh on a wipe, a pop or click when a card appears, a chime on a reveal, a tap on a tap). cleanup: true when asked to balance exposure/color or reduce noise.",
 ].join(" ");
 
@@ -249,8 +251,8 @@ async function plan(order: ReelOrder, clips: PlannerClip[], length: number, refe
       palette: { background: style.bg ?? "#0A0A0A", accent: style.accent ?? "#C9A15A", text: style.text ?? "#FFFFFF" },
       captionSpot: order.options.captionSpot ?? "low", captionsOn: order.options.captions !== false,
     },
-    clips: clips.map(({ duration, words, hasAudio }, i) => ({
-      clip: i, duration: Math.round(duration * 100) / 100, hasAudio, role: order.clips[i]?.role,
+    clips: clips.map(({ duration, words, hasAudio, scenes }, i) => ({
+      clip: i, duration: Math.round(duration * 100) / 100, hasAudio, role: order.clips[i]?.role, sceneChanges: scenes ?? [],
       words: words.slice(0, 4000).map(w => [w.text, Math.round(w.start * 100) / 100, Math.round(w.end * 100) / 100]),
     })),
   };
@@ -414,7 +416,16 @@ export async function render(order: ReelOrder, signal: AbortSignal, stage: (name
           words = await io.transcribe(join(dir, `audio-${i}.mp3`), signal);
         }
       }
-      clips.push({ duration: info.format.duration, words, frames, hasAudio, landscape, hdr: info.streams.some(s => ["arib-std-b67", "smpte2084"].includes(s.color_transfer ?? "")) });
+      // Scene changes inside the clip (a new shot in one file); the planner also sees a frame from each scene.
+      let scenes: number[] = [];
+      if (!reuseCut) {
+        const log = await run("ffmpeg", sceneArgs(source), { cwd: dir, signal, maxBuffer: 16 * 1024 * 1024 }).then(r => r.stderr, error => { if (signal.aborted) throw error; return ""; });
+        scenes = sceneTimes(parseSceneLog(log), info.format.duration);
+        if (io !== testRenderIo) {
+          for (const [index, t] of scenes.slice(0, 6).entries()) frames.push(await image(source, Math.min(t + 0.4, info.format.duration - 0.1), `scene-${i}-${index}.jpg`));
+        }
+      }
+      clips.push({ duration: info.format.duration, words, frames, hasAudio, landscape, scenes, hdr: info.streams.some(s => ["arib-std-b67", "smpte2084"].includes(s.color_transfer ?? "")) });
     }
     await stage("watch");
     const referenceFrames: Frame[] = [];
@@ -434,12 +445,19 @@ export async function render(order: ReelOrder, signal: AbortSignal, stage: (name
     const planned: Planned = reuseCut
       ? { segments: order.timeline!, effects: (effectsOnly ? last!.effects : order.effects) ?? NO_EFFECTS, placements: [] }
       : await io.plan(order, clips, cap, referenceFrames, signal);
+    const scenes = clips.map(c => c.scenes ?? []);
+    if (!reuseCut) {
+      // Split the cut at scene changes so each new shot is its own part; the AI's transitions follow their part.
+      const split = splitAtScenes(planned.segments, scenes, clips.map(c => c.words));
+      planned.segments = split.segments;
+      planned.effects = { ...planned.effects, transitions: planned.effects.transitions.map(t => ({ ...t, after: split.lastPiece[t.after] ?? t.after })) };
+    }
     const timeline = planned.segments;
     const pickNotes: string[] = [];
     if (!reuseCut) {
       // The agent's picks are placed exactly (resolvePicks) and win over the AI's notes-driven extras. On a written
       // revision that also carried edited effects, those edits are the agent's picks.
-      const agent = agentEffects(order, orderPicks(order), timeline, planned.placements);
+      const agent = agentEffects(order, orderPicks(order), timeline, planned.placements, scenes);
       pickNotes.push(...agent.notes);
       if (agent.effects) planned.effects = mergeEffects(agent.effects, planned.effects);
     }
