@@ -5,7 +5,7 @@ import { z } from "zod";
 import { cardStyleSchema, GRAPHIC_TEMPLATES, templateHtml, TRANSITION_GROUPS, ZOOM_SCALE } from "./reel-catalog.js";
 import { mapEffects, NO_EFFECTS, SOUNDS, ZOOM_FOCUS } from "./reel-effects.js";
 import { sceneJoins } from "./reel-scenes.js";
-import { type EditEffects, type EditSegment, type EffectPick, type Placement, type ReelOrder, TRANSITIONS } from "./reel.model.js";
+import { type EditEffects, type EditSegment, type EffectPick, type Placement, type ReelOrder, type Transition, TRANSITIONS } from "./reel.model.js";
 
 const MAX_PICKS = 20;
 const MAX_GRAPHICS = 10;
@@ -29,7 +29,11 @@ const sound = z.string().refine(s => s in SOUNDS, "Unknown sound");
 const seconds = z.number().finite().min(0.8).max(8).optional();
 
 export const effectPicksSchema = z.array(z.discriminatedUnion("kind", [
-  z.object({ kind: z.literal("transition"), style: z.enum(TRANSITIONS), placement: placementSchema, sound: sound.optional(), duration: z.number().finite().min(0.2).max(1.2).optional() }),
+  z.object({
+    kind: z.literal("transition"), style: z.enum(TRANSITIONS), placement: placementSchema, sound: sound.optional(), duration: z.number().finite().min(0.2).max(1.2).optional(),
+    /** More styles to mix in after `style`: each join takes the next one. */
+    mix: z.array(z.enum(TRANSITIONS)).max(30).optional(), mixOrder: z.enum(["order", "shuffle"]).optional(),
+  }),
   z.object({ kind: z.literal("zoom"), style: z.enum(["push", "punch"]), strength: z.enum(["subtle", "medium", "strong"]), placement: placementSchema, seconds, focus: z.enum(ZOOM_FOCUS).optional() }),
   z.object({
     kind: z.literal("graphic"), template: z.string(), animation: z.enum(["in-up", "in-left", "in-right", "pop"]),
@@ -63,6 +67,20 @@ export function shiftForTrims(picks: EffectPick[], clips: { trim?: { start: numb
     const { also, ...first } = p.placement;
     return { ...p, placement: { ...first, ...move(first), ...(also ? { also: also.map(move) } : {}) } } as EffectPick;
   });
+}
+
+/** A transition pick's styles in the order they're used: style, then its mix (shuffled once, seeded, if asked). */
+function mixStyles(p: Extract<EffectPick, { kind: "transition" }>): Transition[] {
+  const list = [p.style, ...(p.mix ?? []).filter(t => t !== p.style)];
+  const unique = list.filter((t, i) => list.indexOf(t) === i);
+  if (p.mixOrder !== "shuffle") return unique;
+  let seed = [...unique.join()].reduce((h, c) => (h * 31 + c.charCodeAt(0)) | 0, 7);
+  const rand = () => ((seed = (seed * 1103515245 + 12345) | 0) >>> 0) / 4294967296;
+  for (let i = unique.length - 1; i > 0; i--) {
+    const j = Math.floor(rand() * (i + 1));
+    [unique[i], unique[j]] = [unique[j]!, unique[i]!];
+  }
+  return unique;
 }
 
 /** The planner places this one: index i here = `pick` in AiPlacement. */
@@ -202,10 +220,17 @@ export function resolvePicks(picks: EffectPick[], segments: EditSegment[], aiPla
         afters = changes.length || !spot ? between : [joinNear(spot.clip, spot.at)];
       }
       const duration = p.duration ?? TRANSITION_SECONDS;
+      // A mix: each join takes the next style (in order, or a fixed shuffle); one transition per join, never stacked.
+      const styles = mixStyles(p);
+      let used = 0;
       for (const after of afters) {
         if (out.transitions.some(t => t.after === after)) continue;
-        out.transitions.push({ after, type: p.style, duration, source: "pick" });
+        out.transitions.push({ after, type: styles[used % styles.length]!, duration, source: "pick" });
+        used++;
         addSound(p.sound, after, Math.max(segments[after]!.start, segments[after]!.end - duration / 2));
+      }
+      if (styles.length > 1 && used < styles.length && used > 0) {
+        notes.push(`${styles.length - used} of your ${styles.length} transition styles weren't used: the reel only has ${used} place${used === 1 ? "" : "s"} for them.`);
       }
       continue;
     }

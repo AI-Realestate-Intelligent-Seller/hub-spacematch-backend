@@ -106,3 +106,33 @@ test("an 'end' sound lands just before the last frame, not on it", () => {
   const r = resolvePicks([{ kind: "sfx", sound: "click", placement: { at: "end" } }], split, [], scenes);
   assert.equal(r.effects.sfx[0]!.at, 19.5);
 });
+
+const tenParts = Array.from({ length: 10 }, (_, k) => ({ clip: k, start: 0, end: 4 }));
+
+test("a transition mix gives each scene change the next style, in order", () => {
+  const picks = effectPicksSchema.parse([{ kind: "transition", style: "fade", mix: ["burn", "spin"], placement: { at: "between" } }]);
+  const r = resolvePicks(picks, tenParts);
+  assert.deepEqual(r.effects.transitions.map(t => t.type), ["fade", "burn", "spin", "fade", "burn", "spin", "fade", "burn", "spin"]);
+});
+
+test("more styles than scene changes: one per change, the rest left out with a note (never stacked)", () => {
+  const styles = ["burn", "spin", "heart", "drops", "glitch", "blinds", "bloom", "collage", "exchange", "pageturn", "fire", "zoomout", "wipeleft", "slideup"];
+  const picks = effectPicksSchema.parse([{ kind: "transition", style: "fade", mix: styles, placement: { at: "between" } }]);
+  const r = resolvePicks(picks, tenParts);
+  assert.equal(r.effects.transitions.length, 9);
+  assert.equal(new Set(r.effects.transitions.map(t => t.after)).size, 9);
+  assert.deepEqual(r.effects.transitions.map(t => t.type), ["fade", ...styles.slice(0, 8)]);
+  assert.ok(r.notes.some(n => /6 of your 15 transition styles/.test(n)), r.notes.join(" | "));
+});
+
+test("a shuffled mix uses every style once before repeating, and the same order every render", () => {
+  const picks = effectPicksSchema.parse([{ kind: "transition", style: "fade", mix: ["burn", "spin"], mixOrder: "shuffle", placement: { at: "between" } }]);
+  const a = resolvePicks(picks, tenParts).effects.transitions.map(t => t.type);
+  assert.deepEqual(a, resolvePicks(picks, tenParts).effects.transitions.map(t => t.type));
+  assert.deepEqual([...a.slice(0, 3)].sort(), ["burn", "fade", "spin"]);
+});
+
+test("set times with a mix: each time takes the next style", () => {
+  const picks = effectPicksSchema.parse([{ kind: "transition", style: "burn", mix: ["heart"], placement: { at: "custom", clip: 2, t: 0.2, also: [{ clip: 5, t: 0.2 }] } }]);
+  assert.deepEqual(resolvePicks(picks, tenParts).effects.transitions.map(t => [t.after, t.type]), [[1, "burn"], [4, "heart"]]);
+});

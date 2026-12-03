@@ -49,7 +49,7 @@ export type EditEffects = {
 export type Placement = { at: "start" } | { at: "end" } | { at: "between" } | { at: "custom"; clip: number; t: number; also?: { clip: number; t: number }[] } | { at: "ai" };
 /** An effect the agent chose in the order form (options.effectPicks). */
 export type EffectPick =
-  | { kind: "transition"; style: Transition; placement: Placement; sound?: string; duration?: number }
+  | { kind: "transition"; style: Transition; placement: Placement; sound?: string; duration?: number; mix?: Transition[]; mixOrder?: "order" | "shuffle" }
   | { kind: "zoom"; style: "push" | "punch"; strength: ZoomStrength; placement: Placement; seconds?: number; focus?: ZoomFocus }
   | { kind: "graphic"; template: string; animation: GraphicAnimation; fields: Record<string, string>; placement: Placement; seconds?: number; sound?: string; style?: CardStyle }
   | { kind: "sfx"; sound: string; placement: Placement; volume?: number }
