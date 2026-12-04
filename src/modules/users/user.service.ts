@@ -85,9 +85,16 @@ export async function updateMe(
 
 export const cmaHeadshotKey = (userId: string) => `cma-headshots/${userId}`;
 
+/** Roster headshot (Why SpaceMatch page, business card, reel end card), versioned so caches built from it refresh. */
+const rosterHeadshotKey = (userId: string, type: string) => `headshots/${userId}/${Date.now()}.${type.split("/")[1]}`;
+
 export async function getCmaHeadshot(actor: AuthUser) {
+  if (!config.storage.isConfigured) return { url: null };
   const key = cmaHeadshotKey(actor.id);
-  return { url: config.storage.isConfigured && await reportObjectExists(key) ? await signedDownloadUrl(key, 900) : null };
+  if (await reportObjectExists(key)) return { url: await signedDownloadUrl(key, 900) };
+  // Agents moved over from the old Hub may only have a roster photo.
+  const user = await repo.findUserById(actor.id);
+  return { url: user?.photoKey ? await signedDownloadUrl(user.photoKey, 900).catch(() => null) : null };
 }
 
 function headshotMime(body: Buffer) {
@@ -102,7 +109,10 @@ export async function putCmaHeadshot(actor: AuthUser, body: unknown) {
   const type = headshotMime(body);
   if (!type) throw badRequest("Choose a valid JPEG, PNG or WebP image.");
   const key = cmaHeadshotKey(actor.id);
-  await putObject(key, body, type, AbortSignal.timeout(10_000));
+  const roster = rosterHeadshotKey(actor.id, type);
+  // One upload is the agent's headshot everywhere: CMA reports and the roster photo.
+  await Promise.all([putObject(key, body, type, AbortSignal.timeout(10_000)), putObject(roster, body, type, AbortSignal.timeout(10_000))]);
+  await repo.updateUser(actor.id, { photoKey: roster });
   await invalidateAgentDraftExports(actor.email);
   return { url: await signedDownloadUrl(key, 900) };
 }

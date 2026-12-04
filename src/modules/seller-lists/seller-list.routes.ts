@@ -19,6 +19,7 @@ sellerListRoutes.post("/:id/payment", c.confirmPayment); // POST { received, not
 sellerListRoutes.post("/:id/waive", c.waive); //           POST payment confirmers
 sellerListRoutes.post("/:id/admin-cancel", c.adminCancel); // POST staff
 sellerListRoutes.post("/:id/retry", c.retry); //           POST staff, failed lists
+sellerListRoutes.get("/:id/mailer-csv", c.mailerCsv);
 sellerListRoutes.get("/:id/mail", c.mail); //              GET  "Mail it for me": drops, cards, proofs
 sellerListRoutes.post("/:id/stop-series", c.stopSeries); // POST
 sellerListRoutes.post("/:id/cancel-mailing", c.cancelMailing); // POST before paying for card 1

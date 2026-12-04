@@ -18,6 +18,7 @@ listingRoutes.patch("/events/:eventId", c.setEventStatus); //              PATCH
 listingRoutes.delete("/events/:eventId", c.removeEvent); //                DELETE /listings/events/:eventId
 listingRoutes.patch("/suggestions/:suggestionId", c.updateSuggestion); //  PATCH  /listings/suggestions/:suggestionId
 
+listingRoutes.get("/:id/deck", c.deck);
 listingRoutes.get("/:id", c.get); //                                       GET    /listings/:id
 listingRoutes.patch("/:id", c.update); //                                  PATCH  /listings/:id
 listingRoutes.delete("/:id", c.remove); //                                 DELETE /listings/:id

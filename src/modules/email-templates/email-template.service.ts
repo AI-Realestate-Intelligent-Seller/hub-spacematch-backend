@@ -15,12 +15,12 @@ type Rate = typeof DEFAULT_RATE;
 const canReview = (u: AuthUser) => u.role === "admin" || u.role === "ops";
 const emailOf = (u: AuthUser) => u.email.toLowerCase();
 
-export async function overview(actor: AuthUser) {
+export async function overview(actor: AuthUser, section?: "library" | "mine" | "review" | "rate") {
   const [mine, team, review, rate] = await Promise.all([
-    repo.listByOwner(emailOf(actor)),
-    repo.listByStatus("team"),
-    canReview(actor) ? repo.listByStatus("suggested", 100) : Promise.resolve([]),
-    getSetting<Rate>(RATE_KEY, DEFAULT_RATE),
+    !section || section === "mine" ? repo.listByOwner(emailOf(actor)) : [],
+    !section || section === "library" ? repo.listByStatus("team") : [],
+    canReview(actor) && (!section || section === "review") ? repo.listByStatus("suggested", 100) : [],
+    !section || section === "rate" ? getSetting<Rate>(RATE_KEY, DEFAULT_RATE) : DEFAULT_RATE,
   ]);
   return { mine, team, review, canReview: canReview(actor), rate };
 }

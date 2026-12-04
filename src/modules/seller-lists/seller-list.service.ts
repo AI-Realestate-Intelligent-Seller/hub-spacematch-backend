@@ -206,6 +206,14 @@ export async function mine(actor: AuthUser, as?: string) {
   return { items: await Promise.all(rows.map(o => view(o, open))) };
 }
 
+export async function mailerCsv(actor: AuthUser, id: string) {
+  const order = await own(actor, id);
+  const file = order.files.find(file => file.kind === "details");
+  if (order.status !== "delivered" || !file) throw notFound("The mailing list is not available to download.");
+  const url = await signedDownloadUrl(file.key, 3600, file.name);
+  return { url, name: file.name, code: order.code, zips: order.zips, buildings: order.buildings, agentName: order.agentName };
+}
+
 /** POST /seller-lists/:id/cancel (only while it's still in line) */
 export async function cancel(actor: AuthUser, id: string) {
   await own(actor, id);

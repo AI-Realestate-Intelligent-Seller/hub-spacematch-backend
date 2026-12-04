@@ -127,6 +127,34 @@
       "when": 1796130653193,
       "tag": "0017_drive_connections",
       "breakpoints": true
+    },
+    {
+      "idx": 18,
+      "version": "7",
+      "when": 1796376801264,
+      "tag": "0018_mailer_campaigns",
+      "breakpoints": true
+    },
+    {
+      "idx": 19,
+      "version": "7",
+      "when": 1796378112430,
+      "tag": "0019_recover_mailer_reply_scans",
+      "breakpoints": true
+    },
+    {
+      "idx": 20,
+      "version": "7",
+      "when": 1796381362886,
+      "tag": "0020_why_links",
+      "breakpoints": true
+    },
+    {
+      "idx": 21,
+      "version": "7",
+      "when": 1796384385748,
+      "tag": "0021_desk_appointments",
+      "breakpoints": true
     }
   ]
 }

@@ -1,3 +1,5 @@
+import { deskRoutes, publicDeskRoutes } from "./desk/desk.routes.js";
+import { mailersRoutes } from "./mailers/mailer.routes.js";
 // The one place where feature modules are mounted.
 // Adding a module = one import + one line below.
 // (Better Auth's /api/v1/auth/* handler is mounted in app.ts, before the JSON body parser.)
@@ -29,6 +31,7 @@ import { toolSetupRoutes } from "./tool-setup/tool-setup.routes.js";
 import { publicRosterRoutes, userRoutes } from "./users/user.routes.js";
 import { publicVendorRoutes, vendorRoutes } from "./vendors/vendor.routes.js";
 import { voiceFillRoutes } from "./voice-fill/voice-fill.routes.js";
+import { publicWhyRoutes, whyRoutes } from "./why/why.routes.js";
 
 export function moduleRoutes(): Router {
   const router = Router();
@@ -38,6 +41,8 @@ export function moduleRoutes(): Router {
   router.use("/google-mail", googleMailRoutes);
   router.use("/cron", cronRoutes);
   router.use("/users", userRoutes);
+  router.use("/desk", deskRoutes);
+  router.use("/public/appointments", publicDeskRoutes);
   router.use("/listings", cmaListingRoutes); // /listings/:id/cma/* (before the other /listings routers)
   router.use("/listings", listingAdRoutes);
   router.use("/listings", listingPlanRoutes);
@@ -46,6 +51,7 @@ export function moduleRoutes(): Router {
   router.use("/portal", cmaSellerRoutes); // /portal/:token/cma*
   router.use("/portal", portalRoutes);
   router.use("/vendors", vendorRoutes);
+  router.use("/mailers", mailersRoutes);
   router.use("/public/mailers", mailerPublicRoutes); // QR landing /v/<code>: scan + reply (no sign-in)
   router.use("/public", publicVendorRoutes);
   router.use("/help-requests", helpRoutes);
@@ -67,6 +73,8 @@ export function moduleRoutes(): Router {
   router.use("/cma-reports", cmaReportRoutes);
   router.use("/tool-setup", toolSetupRoutes);
   router.use("/voice-fill", voiceFillRoutes);
+  router.use("/why", whyRoutes); // Why SpaceMatch link (agents)
+  router.use("/public/why", publicWhyRoutes); // the prospect page /m/<slug>
 
   return router;
 }

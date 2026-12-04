@@ -5,7 +5,7 @@
 import { index, integer, jsonb, pgTable, real, text, timestamp, uniqueIndex } from "drizzle-orm/pg-core";
 
 /** proofing → proof (Lob test render back) → sending → sent | failed */
-export type LobStatus = "proofing" | "proof" | "sending" | "sent" | "failed";
+export type LobStatus = "proofing" | "proof" | "requested" | "sending" | "sent" | "failed";
 
 export const mailCampaigns = pgTable(
   "mail_campaigns",
@@ -18,6 +18,14 @@ export const mailCampaigns = pgTable(
     agentEmail: text().notNull(),
     agentName: text().notNull(),
     createdByEmail: text().notNull(),
+    status: text().$type<"draft" | "print_requested" | "mailed">().notNull().default("draft"),
+    note: text(),
+    cost: real(),
+    mailedOn: text(),
+    wpCode: text(),
+    wpScans: integer().notNull().default(0),
+    lobMemo: text(),
+    lobPayment: text().$type<"paid" | "waived">(),
     households: integer().notNull().default(0),
     scans: integer().notNull().default(0),
     scannedHouseholds: integer().notNull().default(0),
@@ -43,7 +51,7 @@ export const mailCampaigns = pgTable(
       .defaultNow()
       .$onUpdate(() => new Date()),
   },
-  t => [index("mail_campaigns_order_idx").on(t.orderId, t.drop), index("mail_campaigns_agent_idx").on(t.agentEmail, t.createdAt)],
+  t => [uniqueIndex("mail_campaigns_wp_code_idx").on(t.wpCode), index("mail_campaigns_order_idx").on(t.orderId, t.drop), index("mail_campaigns_agent_idx").on(t.agentEmail, t.createdAt)],
 ).enableRLS();
 
 export const mailHouseholds = pgTable(

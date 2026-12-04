@@ -103,3 +103,16 @@ export async function notifyDrop(o: SellerListOrder, d: MailDrop, campaigns: Mai
     logger.warn("mail order notify failed", { kind, orderId: o.id, error: String(e) });
   }
 }
+
+export async function notifyCampaign(campaignId: string, reason: string) {
+  const { getCampaign } = await import("./mailer.repository.js");
+  const c = await getCampaign(campaignId);
+  if (!c || (reason === "print" ? c.status !== "print_requested" : c.lobStatus !== "requested")) return;
+  const print = reason === "print";
+  const title = print ? "Postcard print request" : "Postcard mailing payment requested";
+  const rows: [string, string][] = [["Mailing", c.name], ["Agent", c.agentName], ["Homes", String(c.households)]];
+  if (print && c.note) rows.push(["Office note", c.note]);
+  if (!print && c.lobMemo) rows.push(["Payment memo", c.lobMemo]);
+  const recipients = await (print ? listStaffEmails() : paymentPeople());
+  await Promise.all(recipients.map(to => send(to, title, title, "", rows, { href: hubLink(`/mailers?open=${c.id}`), label: "Open mailing" }, "mail.campaign-notify")));
+}

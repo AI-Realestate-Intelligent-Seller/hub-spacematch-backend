@@ -109,6 +109,12 @@ async function subject(actor: AuthUser, as?: string) {
 
 // ---------- What the pages read ----------
 
+/** Profile connection status for the signed-in user's Google account. */
+export async function personalStatus(actor: AuthUser) {
+  const mine = await repo.findAgent(actor.email);
+  return { configured: google.driveConfigured(), connected: !!mine, googleEmail: mine?.googleEmail ?? null };
+}
+
 /** GET /drive/status */
 export async function status(actor: AuthUser, as?: string) {
   const email = await subject(actor, as);
@@ -187,16 +193,12 @@ export async function saveConnection(actor: AuthUser, kind: "owner" | "agent", c
   const t = await google.exchangeCode(code, verifier);
   const old = kind === "owner" ? await repo.findOwner() : await repo.findAgent(actor.email);
   await repo.upsert({ kind, userEmail: kind === "owner" ? "owner" : actor.email.toLowerCase(), googleEmail: t.email, refreshToken: seal(t.refreshToken, PURPOSE), scope: t.scope });
-  if (old && old.refreshToken) await google.revoke(open(old.refreshToken, PURPOSE)).catch(() => null);
-  if (kind === "owner") await ensureRoot();
-  else {
-    // Their own Google account also gets editor access to their folder (it may differ from their Hub email).
-    const owner = await repo.findOwner();
-    if (owner) {
-      const folder = await ensureAgentFolder(actor.email);
-      if (t.email !== actor.email.toLowerCase()) await google.share(await ownerAccessToken(), folder.id, t.email, "writer").catch(() => null);
-    }
+  // Google can revoke the entire grant when a token is revoked. Keep the current grant when
+  // reconnecting the same account, and keep other Hub connections to that account usable.
+  if (old && old.googleEmail !== t.email && await repo.countGoogleConnections(old.googleEmail) === 0) {
+    await google.revoke(open(old.refreshToken, PURPOSE)).catch(() => null);
   }
+  if (kind === "owner") await ensureRoot();
   return t.email;
 }
 
@@ -205,7 +207,9 @@ export async function disconnect(actor: AuthUser, kind: "owner" | "agent") {
   if (kind === "owner" && !isAdmin(actor)) throw forbidden("Only an admin can disconnect the SpaceMatch Drive.");
   const c = kind === "owner" ? await repo.findOwner() : await repo.findAgent(actor.email);
   if (!c) return { ok: true };
-  await google.revoke(open(c.refreshToken, PURPOSE)).catch(() => null);
   await repo.remove(c.id);
+  if (await repo.countGoogleConnections(c.googleEmail) === 0) {
+    await google.revoke(open(c.refreshToken, PURPOSE)).catch(() => null);
+  }
   return { ok: true };
 }

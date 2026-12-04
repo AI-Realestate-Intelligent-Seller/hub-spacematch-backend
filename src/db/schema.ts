@@ -25,3 +25,5 @@ export * from "../modules/listing-plans/listing-plan.model.js";
 export * from "../modules/seller-lists/seller-list.model.js";
 export * from "../modules/mailers/mailer.model.js";
 export * from "../modules/drive/drive.model.js";
+export * from "../modules/why/why.model.js";
+export * from "../modules/desk/desk.model.js";

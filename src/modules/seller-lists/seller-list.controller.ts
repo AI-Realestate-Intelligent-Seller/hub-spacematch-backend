@@ -67,3 +67,7 @@ export async function getCopyAddress(req: Request, res: Response) {
 export async function saveCopyAddress(req: Request, res: Response) {
   res.json(await service.saveCopyAddress(actor(req), v.copyAddressBody.parse(req.body ?? {})));
 }
+
+export async function mailerCsv(req: Request, res: Response) {
+  res.json(await service.mailerCsv(actor(req), id(req)));
+}

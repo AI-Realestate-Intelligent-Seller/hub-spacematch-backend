@@ -640,3 +640,7 @@ export const FORMS: FormDef[] = [
 ];
 
 export const formById = (id: string) => FORMS.find(f => f.id === id);
+
+/** Inbox titles for submissions that come from other features, not a catalog form. */
+const OTHER_TITLES: Record<string, string> = { "why-spacematch": "Why SpaceMatch", "mailer-reply": "Mailer reply" };
+export const formTitleOf = (id: string) => formById(id)?.title ?? OTHER_TITLES[id] ?? id;

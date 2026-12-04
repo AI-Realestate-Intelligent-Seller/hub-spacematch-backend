@@ -1,3 +1,5 @@
+import { notifyDesk } from "../modules/desk/desk.mail.js";
+import { notifyCampaign } from "../modules/mailers/mail-order.mail.js";
 // What each queued job kind does. Kinds not listed here (Zillow, Meta/Google Ads, Google Analytics;
 // the listing plan build runs in the worker) wait in the jobs table until their connector is built;
 // nothing is lost.
@@ -16,7 +18,9 @@ import { JOB_ZILLOW_ROLLUP, rollupListing } from "../modules/listings/listing.zi
 const str = (v: unknown) => (typeof v === "string" ? v : "");
 
 export const jobHandlers: Record<string, JobHandler> = {
+  "mail.campaign-notify": p => notifyCampaign(str(p.campaignId), str(p.reason)),
   "forms.received": p => notifyFormReceived(str(p.submissionId)),
+  "desk.notice": p => notifyDesk(str(p.id), str(p.kind), str(p.token) || null),
   // Reels service calls that failed when the listing changed (retried here).
   "reels.archive": p => retryReelsAction("archive", str(p.propertyId)),
   "reels.unarchive": p => retryReelsAction("unarchive", str(p.propertyId)),

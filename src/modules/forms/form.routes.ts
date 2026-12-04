@@ -10,7 +10,7 @@ import { badRequest, forbidden, notFound, serviceUnavailable } from "../../utils
 import { enqueue } from "../jobs/job.service.js";
 import { listingInfoById, manageableListing } from "../listings/listing.service.js";
 import { findActiveUser, listAssignableAgents } from "../users/user.service.js";
-import { formById } from "./form-catalog.js";
+import { formById, formTitleOf } from "./form-catalog.js";
 import { formSubmissions as submissions, type FormSubmission } from "./form.model.js";
 
 const id = z.string().min(1).max(120);
@@ -59,7 +59,7 @@ async function destination(formId: string, link?: string, agentSlug?: string) {
 
 function rowView(row: FormSubmission) {
   const { id, createdAt, ...fields } = row;
-  return { ...fields, _id: id, _creationTime: createdAt.getTime(), formTitle: formById(row.formId)?.title ?? row.formId };
+  return { ...fields, _id: id, _creationTime: createdAt.getTime(), formTitle: formTitleOf(row.formId) };
 }
 
 function visible(actor: AuthUser, mine = false) {
@@ -142,9 +142,28 @@ formRoutes.post("/:formId/share", async (req, res) => {
 });
 formRoutes.get("/inbox", async (req, res) => {
   const actor = req.user!;
-  const rows = await getOrm().select().from(submissions).where(visible(actor, req.query.scope === "mine")).orderBy(desc(submissions.createdAt)).limit(300);
+  const status = z.enum(["new", "contacted", "done", "all"]).optional().parse(req.query.status);
+  const scope = visible(actor, req.query.scope === "mine");
+  const filter = status && status !== "all" ? and(scope, eq(submissions.status, status)) : scope;
+  const db = getOrm();
+  const [rows, grouped] = await Promise.all([
+    db.select().from(submissions).where(filter).orderBy(desc(submissions.createdAt)).limit(300),
+    status ? db.select({ status: submissions.status, n: count() }).from(submissions).where(scope).groupBy(submissions.status) : [],
+  ]);
+  const counts = { new: 0, contacted: 0, done: 0, all: 0 };
+  for (const group of grouped) {
+    counts[group.status] = group.n;
+    counts.all += group.n;
+  }
   res.setHeader("Cache-Control", "no-store");
-  res.json({ rows: rows.map(rowView), me: { isAdmin: actor.role === "admin", isOps: actor.role === "ops" } });
+  res.json({ rows: rows.map(rowView), ...(status ? { counts } : {}), me: { isAdmin: actor.role === "admin", isOps: actor.role === "ops" } });
+});
+formRoutes.get("/inbox/:id", async (req, res) => {
+  const [row] = await getOrm().select().from(submissions)
+    .where(and(visible(req.user!), eq(submissions.id, id.parse(req.params.id))));
+  if (!row) throw notFound();
+  res.setHeader("Cache-Control", "no-store");
+  res.json(rowView(row));
 });
 formRoutes.get("/counts", async (req, res) => {
   const actor = req.user!;

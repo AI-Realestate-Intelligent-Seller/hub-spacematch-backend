@@ -145,16 +145,38 @@ export async function listListings(actor: AuthUser, scope: "mine" | "all") {
   return { items, me: me(actor) };
 }
 
-export async function getListing(actor: AuthUser, id: string) {
+export async function getListing(actor: AuthUser, id: string, section?: "summary" | "numbers" | "activity") {
   const l = await mine(actor, id);
-  const [events, metrics, oh] = await Promise.all([repo.listEvents(id), repo.listMetrics(id), listSignins(id)]);
+  const activity = !section || section === "activity";
+  const [events, metrics, oh, pending] = await Promise.all([
+    activity ? repo.listEvents(id) : [],
+    !section || section === "numbers" ? repo.listMetrics(id) : [],
+    activity ? listSignins(id) : [],
+    activity ? undefined : repo.countPendingEvents(id),
+  ]);
   return {
     listing: toListing(l),
     events,
     metrics,
+    pending: pending ?? events.filter(event => event.status === "pending").length,
     openHouse: oh.map(row => ({ _id: row.id, name: row.name, at: row.at.getTime(), status: row.status })),
     thisWeek: weekOf(Date.now()),
     me: me(actor),
+  };
+}
+
+export async function deckContext(actor: AuthUser, id: string) {
+  const listing = await mine(actor, id);
+  const agent = await users.findReportAgentProfile(listing.agentEmail);
+  return {
+    sellerName: listing.sellerName,
+    address: listing.address,
+    agent: {
+      email: listing.agentEmail,
+      name: agent?.name ?? listing.agentName,
+      phone: agent?.phone ?? "",
+      title: agent?.title ?? "",
+    },
   };
 }
 

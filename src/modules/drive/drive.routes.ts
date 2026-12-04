@@ -14,7 +14,7 @@ import * as service from "./drive.service.js";
 const CALLBACK = "/api/v1/drive/callback";
 const COOKIE = "hub_drive_state";
 const TTL = 10 * 60 * 1000;
-const BACKS = ["/my-videos", "/settings", "/", "/reels"];
+const BACKS = ["/my-videos", "/settings", "/profile", "/profile?app=google-drive", "/", "/reels"];
 const pendingSchema = z.object({ userId: z.string(), kind: z.enum(["owner", "agent"]), back: z.string(), state: z.string(), verifier: z.string(), expires: z.number() });
 const cookieOptions = () => ({ httpOnly: true, sameSite: "lax" as const, path: CALLBACK, secure: new URL(config.appUrl).protocol === "https:" });
 const sign = (v: string) => createHmac("sha256", config.auth.secret ?? "").update("drive:v1:").update(v).digest("base64url");
@@ -40,6 +40,10 @@ driveRoutes.use(requireAuth);
 driveRoutes.use((_req, res, next) => {
   res.setHeader("Cache-Control", "no-store");
   next();
+});
+
+driveRoutes.get("/me", async (req, res) => {
+  res.json(await service.personalStatus(req.user!));
 });
 
 driveRoutes.get("/status", async (req, res) => {

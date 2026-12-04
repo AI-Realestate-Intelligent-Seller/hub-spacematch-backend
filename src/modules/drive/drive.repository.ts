@@ -1,5 +1,5 @@
 // All database queries for Drive connections.
-import { and, eq } from "drizzle-orm";
+import { and, count, eq } from "drizzle-orm";
 import { getOrm } from "../../db/client.js";
 import { newId } from "../../utils/id.js";
 import { type DriveConnection, driveConnections } from "./drive.model.js";
@@ -30,4 +30,9 @@ export async function upsert(values: Pick<DriveConnection, "kind" | "userEmail" 
 
 export async function remove(id: string): Promise<void> {
   await getOrm().delete(driveConnections).where(eq(driveConnections.id, id));
+}
+
+export async function countGoogleConnections(email: string): Promise<number> {
+  const [row] = await getOrm().select({ total: count() }).from(driveConnections).where(eq(driveConnections.googleEmail, email));
+  return row?.total ?? 0;
 }

@@ -1,3 +1,4 @@
+import { z } from "zod";
 // HTTP only: validate input, call the service, send the result.
 import type { Request, Response } from "express";
 import type { AuthUser } from "../../types/auth.js";
@@ -11,7 +12,8 @@ function actor(req: Request): AuthUser {
 }
 
 export async function overview(req: Request, res: Response) {
-  res.json(await service.overview(actor(req)));
+  const section = z.enum(["library", "mine", "review", "rate"]).optional().parse(req.query.section);
+  res.json(await service.overview(actor(req), section));
 }
 
 export async function create(req: Request, res: Response) {

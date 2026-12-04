@@ -1,6 +1,7 @@
 // Public QR landing (/v/<code> on the frontend): no sign-in. A scan is counted per home; a reply becomes a lead in
 // the agent's Hub inbox (forms inbox, form id "mailer-reply") and the agent is emailed. No owner names are sent
 // to the page: it's public. Was mailers.scan / mailers.reply in Convex. (Lofty stays read-only: no lead push.)
+import { eq, sql } from "drizzle-orm";
 import { Router } from "express";
 import { z } from "zod";
 import { getOrm } from "../../db/client.js";
@@ -10,7 +11,7 @@ import { formSubmissions } from "../forms/form.model.js";
 import { enqueue } from "../jobs/job.service.js";
 import { findActiveUserByEmail } from "../users/user.service.js";
 import { DESIGN_TITLES } from "./mail-order.mail.js";
-import type { MailCampaign } from "./mailer.model.js";
+import { mailCampaigns, mailHouseholds, type MailCampaign } from "./mailer.model.js";
 import * as repo from "./mailer.repository.js";
 
 export const MAILER_FORM_ID = "mailer-reply";
@@ -28,17 +29,37 @@ async function agentCard(c: MailCampaign) {
 }
 
 export const mailerPublicRoutes = Router();
+mailerPublicRoutes.use((_req, res, next) => {
+  res.set("Cache-Control", "no-store");
+  next();
+});
 
-/** GET /public/mailers/:code?repeat=1 → logs the scan (not on a repeat view) and returns what the page shows. */
+async function lookup(code: string) {
+  if (code.length === 6) {
+    const home = await repo.homeByCode(code);
+    if (home) return home;
+  }
+  if (code.length !== 6 && code.length !== 8) return null;
+  const [c] = await getOrm().select().from(mailCampaigns).where(eq(mailCampaigns.wpCode, code));
+  return c ? { h: null, c } : null;
+}
+
+// Match campaign-wide Wise Pelican replies to a listed home when the street is identifiable.
+const streetKey = (address: string) => (address.toLowerCase().split(",")[0] ?? "")
+  .replace(/[^a-z0-9 ]/g, " ").split(/\s+/).filter(word => word && !/^(n|s|e|w|north|south|east|west)$/.test(word)).slice(0, 2).join(" ");
+
 mailerPublicRoutes.get("/:code", async (req, res) => {
-  const code = cleanCode(String(req.params.code));
-  const r = code.length === 6 ? await repo.homeByCode(code) : null;
+  const r = await lookup(cleanCode(String(req.params.code)));
   if (!r) {
     res.status(404).json({ error: { code: "not_found", message: "We couldn't find that code." } });
     return;
   }
-  if (req.query.repeat !== "1") await repo.recordScan(r.h);
-  res.json({ code: r.h.code, propAddr: r.h.propAddr, propShort: r.h.propShort, replied: !!r.h.leadAt, design: r.c.design, agent: await agentCard(r.c) });
+  const { h, c } = r;
+  if (req.query.repeat !== "1") {
+    if (h) await repo.recordScan(h);
+    else await getOrm().update(mailCampaigns).set({ scans: sql`${mailCampaigns.scans} + 1`, wpScans: sql`${mailCampaigns.wpScans} + 1` }).where(eq(mailCampaigns.id, c.id));
+  }
+  res.json({ code: h?.code ?? c.wpCode, propAddr: h?.propAddr ?? "", propShort: h?.propShort ?? "", replied: !!h?.leadAt, design: c.design, agent: await agentCard(c), askAddress: !h });
 });
 
 const replyBody = z.object({
@@ -48,6 +69,7 @@ const replyBody = z.object({
   timeline: z.string().max(100),
   want: z.string().max(120),
   notes: z.string().max(2000).optional(),
+  propAddr: z.string().max(200).optional(),
   website: z.string().max(200).optional(), // honeypot: people never fill it
 });
 
@@ -58,9 +80,17 @@ mailerPublicRoutes.post("/:code/reply", async (req, res) => {
     res.json({ ok: true });
     return;
   }
-  const r = await repo.homeByCode(cleanCode(String(req.params.code)));
+  const r = await lookup(cleanCode(String(req.params.code)));
   if (!r) throw badRequest("This code wasn't found. Please call or text us instead.");
-  const { h, c } = r;
+  const { c } = r;
+  const typedAddress = s(a.propAddr, 160);
+  if (!r.h && typedAddress.length < 5) throw badRequest("Please add the address of your home.");
+  const street = streetKey(typedAddress);
+  const matched = !r.h && /^\d/.test(street)
+    ? (await repo.homesOf(c.id)).filter(home => [home.propAddr, home.mailAddr].some(addr => streetKey(addr) === street))
+    : [];
+  const h = r.h ?? (matched.length === 1 ? matched[0] : undefined);
+  const propertyAddress = r.h?.propAddr ?? typedAddress;
   const fullName = s(a.fullName, 80);
   const email = s(a.email, 120).toLowerCase();
   const phone = s(a.phone, 30);
@@ -72,31 +102,50 @@ mailerPublicRoutes.post("/:code/reply", async (req, res) => {
   const answers: Record<string, string> = { Name: fullName };
   if (phone) answers.Phone = phone;
   if (email) answers.Email = email;
-  answers.Property = h.propAddr;
+  answers.Property = propertyAddress;
   answers["Thinking of selling"] = s(a.timeline, 60);
   answers["Would like"] = s(a.want, 80);
   if (s(a.notes)) answers.Notes = s(a.notes, 1000);
-  answers["Mailed to"] = [h.nameLine, h.mailAddr, `${h.mailCity} ${h.mailState} ${h.mailZip}`.trim()].filter(Boolean).join(", ");
+  if (h) answers["Mailed to"] = [h.nameLine, h.mailAddr, `${h.mailCity} ${h.mailState} ${h.mailZip}`.trim()].filter(Boolean).join(", ");
   answers.Mailer = `${c.name} (${DESIGN_TITLES[c.design] ?? c.design})`;
-  answers["Mailer code"] = h.code;
+  answers["Mailer code"] = r.h?.code ?? c.wpCode ?? "";
   const id = newId();
-  await getOrm()
-    .insert(formSubmissions)
-    .values({
-      id,
-      formId: MAILER_FORM_ID,
-      agentEmail: agent.email.toLowerCase(),
-      agentName: agent.name,
-      audience: "client",
-      contactName: fullName,
-      contactEmail: email || null,
-      contactPhone: phone || null,
-      propertyAddress: h.propAddr,
-      answers,
-      isLead: true,
-      status: "new",
+  await getOrm().transaction(async tx => {
+    const [current] = await tx.select({ id: mailCampaigns.id }).from(mailCampaigns).where(eq(mailCampaigns.id, c.id)).for("update");
+    if (!current) throw badRequest("This mailing no longer exists.");
+    const [currentHome] = h ? await tx.select().from(mailHouseholds).where(eq(mailHouseholds.id, h.id)).for("update") : [];
+    await tx.insert(formSubmissions).values({
+        id,
+        formId: MAILER_FORM_ID,
+        agentEmail: agent.email.toLowerCase(),
+        agentName: agent.name,
+        audience: "client",
+        contactName: fullName,
+        contactEmail: email || null,
+        contactPhone: phone || null,
+        propertyAddress,
+        answers,
+        isLead: true,
+        status: "new",
     });
-  await repo.recordLead(h, id);
-  await enqueue("forms.received", { submissionId: id }); // emails the agent: "new lead in your inbox"
+    const now = new Date();
+    // A reply on a household QR proves the household reached the page, even if the scan GET
+    // was skipped or cached. A shared Wise Pelican URL does not identify a scanned household.
+    const firstScan = Boolean(r.h && currentHome?.scans === 0);
+    if (currentHome) {
+      await tx.update(mailHouseholds).set({
+        leadAt: currentHome.leadAt ?? now,
+        submissionId: id,
+        ...(firstScan ? { scans: 1, firstScanAt: currentHome.firstScanAt ?? now, lastScanAt: now } : {}),
+      }).where(eq(mailHouseholds.id, currentHome.id));
+    }
+    if (!currentHome?.leadAt || firstScan) {
+      await tx.update(mailCampaigns).set({
+        leads: sql`${mailCampaigns.leads} + ${currentHome?.leadAt ? 0 : 1}`,
+        ...(firstScan ? { scans: sql`${mailCampaigns.scans} + 1`, scannedHouseholds: sql`${mailCampaigns.scannedHouseholds} + 1` } : {}),
+      }).where(eq(mailCampaigns.id, c.id));
+    }
+    await enqueue("forms.received", { submissionId: id }, new Date(), tx);
+  });
   res.json({ ok: true });
 });

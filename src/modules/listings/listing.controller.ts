@@ -27,7 +27,14 @@ export async function pick(req: Request, res: Response) {
 
 export async function get(req: Request, res: Response) {
   const { id } = v.idParams.parse(req.params);
-  res.json(await service.getListing(actor(req), id));
+  const { section } = v.listingDetailQuery.parse(req.query);
+  res.json(await service.getListing(actor(req), id, section));
+}
+
+export async function deck(req: Request, res: Response) {
+  const { id } = v.idParams.parse(req.params);
+  res.setHeader("Cache-Control", "private, no-store");
+  res.json(await service.deckContext(actor(req), id));
 }
 
 export async function create(req: Request, res: Response) {

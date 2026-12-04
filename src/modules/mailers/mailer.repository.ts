@@ -98,27 +98,26 @@ export async function homeByCode(code: string): Promise<{ h: MailHousehold; c: M
 
 export async function recordScan(h: MailHousehold): Promise<void> {
   const now = new Date();
-  await getOrm()
-    .update(mailHouseholds)
-    .set({ scans: sql`${mailHouseholds.scans} + 1`, firstScanAt: h.firstScanAt ?? now, lastScanAt: now })
-    .where(eq(mailHouseholds.id, h.id));
-  await getOrm()
-    .update(mailCampaigns)
-    .set({ scans: sql`${mailCampaigns.scans} + 1`, scannedHouseholds: sql`${mailCampaigns.scannedHouseholds} + ${h.scans === 0 ? 1 : 0}` })
-    .where(eq(mailCampaigns.id, h.campaignId));
-}
-
-export async function recordLead(h: MailHousehold, submissionId: string): Promise<void> {
-  await getOrm().update(mailHouseholds).set({ leadAt: h.leadAt ?? new Date(), submissionId }).where(eq(mailHouseholds.id, h.id));
-  if (!h.leadAt) await getOrm().update(mailCampaigns).set({ leads: sql`${mailCampaigns.leads} + 1` }).where(eq(mailCampaigns.id, h.campaignId));
+  await getOrm().transaction(async tx => {
+    // Lock campaign before household, the same order used by public replies.
+    const [campaign] = await tx.select({ id: mailCampaigns.id }).from(mailCampaigns).where(eq(mailCampaigns.id, h.campaignId)).for("update");
+    if (!campaign) return;
+    const [current] = await tx.update(mailHouseholds)
+      .set({ scans: sql`${mailHouseholds.scans} + 1`, firstScanAt: sql`coalesce(${mailHouseholds.firstScanAt}, ${now.toISOString()}::timestamptz)`, lastScanAt: now })
+      .where(eq(mailHouseholds.id, h.id)).returning({ scans: mailHouseholds.scans });
+    if (!current) return;
+    await tx.update(mailCampaigns)
+      .set({ scans: sql`${mailCampaigns.scans} + 1`, scannedHouseholds: sql`${mailCampaigns.scannedHouseholds} + ${current.scans === 1 ? 1 : 0}` })
+      .where(eq(mailCampaigns.id, h.campaignId));
+  });
 }
 
 /** Live cards sent this month (Lob's free plan allows 500 a month). */
-export async function liveCardsSince(since: Date): Promise<number> {
+export async function liveCardsThisMonth(): Promise<number> {
   const [row] = await getOrm()
     .select({ n: sql<number>`coalesce(sum(${mailCampaigns.lobSent} + case when ${mailCampaigns.copyLobId} is not null then 1 else 0 end), 0)::int` })
     .from(mailCampaigns)
-    .where(and(eq(mailCampaigns.lobMode, "live"), sql`${mailCampaigns.lobApprovedAt} >= ${since}`));
+    .where(and(eq(mailCampaigns.lobMode, "live"), sql`${mailCampaigns.lobApprovedAt} >= date_trunc('month', now(), 'America/Chicago')`));
   return row?.n ?? 0;
 }
 

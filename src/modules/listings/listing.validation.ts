@@ -259,3 +259,5 @@ export type SaveMetricsInput = z.infer<typeof saveMetricsBody>;
 export type AddEventInput = z.infer<typeof addEventBody>;
 export type ParsedShowingInput = z.infer<typeof parsedShowingBody>;
 export type UpdateSuggestionInput = z.infer<typeof updateSuggestionBody>;
+
+export const listingDetailQuery = z.object({ section: z.enum(["summary", "numbers", "activity"]).optional() });

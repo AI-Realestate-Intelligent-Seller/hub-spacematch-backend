@@ -1,6 +1,6 @@
 // All database queries for listings and their events, metrics, suggestions and the
 // ShowingTime inbox. Only the listings services call this file.
-import { and, asc, desc, eq, gte, inArray } from "drizzle-orm";
+import { and, asc, count, desc, eq, gte, inArray } from "drizzle-orm";
 import { getOrm } from "../../db/client.js";
 import { newId } from "../../utils/id.js";
 import {
@@ -83,6 +83,12 @@ export async function deleteListing(id: string): Promise<void> {
 
 export async function listEvents(listingId: string): Promise<ListingEventRow[]> {
   return getOrm().select().from(listingEvents).where(eq(listingEvents.listingId, listingId)).orderBy(desc(listingEvents.createdAt));
+}
+
+export async function countPendingEvents(listingId: string): Promise<number> {
+  const [row] = await getOrm().select({ total: count() }).from(listingEvents)
+    .where(and(eq(listingEvents.listingId, listingId), eq(listingEvents.status, "pending")));
+  return row?.total ?? 0;
 }
 
 /** Kind + status of every event for many listings at once (list-page counters). */

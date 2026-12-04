@@ -511,9 +511,5 @@ export async function retryDrop(orderId: string, by: string): Promise<string> {
 
 /** Live cards this month vs Lob's free plan (staff see it before confirming a big drop). */
 export async function lobMonth() {
-  const now = new Date();
-  const start = new Date(now.toLocaleString("en-US", { timeZone: "America/Chicago" }));
-  start.setDate(1);
-  start.setHours(0, 0, 0, 0);
-  return { cards: await repo.liveCardsSince(start), freeMonthly: LOB_FREE_MONTHLY, mode: config.lob.mode, configured: !!config.lob.testKey };
+  return { cards: await repo.liveCardsThisMonth(), freeMonthly: LOB_FREE_MONTHLY, mode: config.lob.mode, configured: !!config.lob.testKey };
 }
