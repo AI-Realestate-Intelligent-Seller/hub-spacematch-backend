@@ -11,6 +11,7 @@ import { reelOrders } from "./modules/reel-studio/reel.model.js";
 import { ReelNeedsInfo, render, testRenderIo } from "./modules/reel-studio/reel-render.js";
 import { REEL_NOTIFY, REEL_RENDER } from "./modules/reel-studio/reel.service.js";
 import { cloneVoiceJob, REEL_CLONE } from "./modules/reel-studio/reel-voice.js";
+import { personalBrollJob, REEL_BROLL_PERSONAL } from "./modules/reel-studio/broll-personal.js";
 import { logger } from "./utils/logger.js";
 
 const stop = new AbortController();
@@ -109,6 +110,7 @@ async function work(kind: string) {
       try {
         if (job.kind === REEL_NOTIFY) await notify(job.payload);
         else if (job.kind === REEL_CLONE) await cloneVoiceJob(job.payload);
+        else if (job.kind === REEL_BROLL_PERSONAL) await personalBrollJob(job.payload, stop.signal);
         else await renderJob(job.payload, job.attempts);
         await finishJob(job.id);
       } catch (error) {
@@ -121,5 +123,5 @@ async function work(kind: string) {
     }
   }
 }
-await Promise.all([work(REEL_NOTIFY), work(REEL_RENDER), work(REEL_CLONE)]);
+await Promise.all([work(REEL_NOTIFY), work(REEL_RENDER), work(REEL_CLONE), work(REEL_BROLL_PERSONAL)]);
 await getDb().end();

@@ -1,12 +1,18 @@
 import express, { Router } from "express";
+import { z } from "zod";
 import { requireAuth, requireRole } from "../../middlewares/auth.js";
 import * as c from "./user.controller.js";
+import { rosterHeadshot } from "./user.service.js";
 
 export const userRoutes = Router();
 
 // Public (no login): the team roster. Mounted at /api/v1/public/roster.
 export const publicRosterRoutes = Router();
 publicRosterRoutes.get("/", c.roster); //     GET /api/v1/public/roster
+publicRosterRoutes.get("/headshot/:email", async (req, res) => {
+  const email = z.email().max(254).parse(req.params.email);
+  res.set("Cache-Control", "public, max-age=300").redirect(await rosterHeadshot(email));
+});
 
 // Every route here needs a signed-in user.
 userRoutes.use(requireAuth);

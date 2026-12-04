@@ -501,7 +501,7 @@ export async function render(order: ReelOrder, signal: AbortSignal, stage: (name
     const fx: MappedEffects = mapEffects(planned.effects, timeline);
     // The agent's music choice (library track or their own upload) replaces whatever the AI picked.
     const soundtrack = order.options.soundtrack as { source: "library"; track: string; volume: number } | { source: "upload"; asset: string; volume: number } | undefined;
-    const mediaFiles = (order.options.media ?? {}) as Record<string, { keys: string[]; mimeType: string; name?: string }>;
+    const mediaFiles = (order.options.media ?? {}) as Record<string, { keys: string[]; mimeType: string; name?: string; green?: boolean }>;
     if (soundtrack?.source === "library") {
       const library = musicLibrary();
       const track = library.tracks.find(t => t.id === soundtrack.track);
@@ -659,6 +659,7 @@ export async function render(order: ReelOrder, signal: AbortSignal, stage: (name
     let lastVideo = "0:v";
     let imageIndex = 1;
     // The agent's photos and clips, full-screen over the reel (the voice carries on underneath); cards go on top.
+    const mediaOut: string[] = [];
     for (const [n, m] of fx.media.entries()) {
       const file = mediaFiles[m.asset];
       if (!file) continue;
@@ -673,8 +674,16 @@ export async function render(order: ReelOrder, signal: AbortSignal, stage: (name
         const fit = m.fit === "contain"
           ? `split[a][b];[a]scale=1080:1920:force_original_aspect_ratio=increase,crop=1080:1920,boxblur=30[bg];[b]scale=1080:1920:force_original_aspect_ratio=decrease[fg];[bg][fg]overlay=(W-w)/2:(H-h)/2`
           : "scale=1080:1920:force_original_aspect_ratio=increase,crop=1080:1920";
+        // Green-screen library B-roll: key the #00B140 background out and keep the alpha (PNG-in-MOV), so the
+        // title card or sticker lays over the speaker instead of covering them with green.
+        const keyed = !image && file.green === true;
+        const finish = keyed
+          ? `scale=1080:1920:force_original_aspect_ratio=increase,crop=1080:1920,setsar=1,chromakey=0x00B140:0.13:0.08,despill=type=green,fps=${FPS},format=rgba`
+          : `${fit},setsar=1${motion},fps=${FPS},format=yuv420p`;
         await ff([...(image ? ["-loop", "1", "-framerate", String(FPS)] : []), "-t", seconds.toFixed(3), "-i", `media-${n}.src`, "-an",
-          "-filter_complex", `[0:v]${fit},setsar=1${motion},fps=${FPS},format=yuv420p[out]`, "-map", "[out]", "-t", seconds.toFixed(3), ...videoCodec, `media-${n}.mp4`]);
+          "-filter_complex", `[0:v]${finish}[out]`, "-map", "[out]", "-t", seconds.toFixed(3),
+          ...(keyed ? ["-c:v", "png"] : videoCodec), keyed ? `media-${n}.mov` : `media-${n}.mp4`]);
+        mediaOut[n] = keyed ? `media-${n}.mov` : `media-${n}.mp4`;
       } catch (error) {
         signal.throwIfAborted();
         logger.warn("Reel media failed", { orderId: order.id, error: String(error) });
@@ -682,7 +691,7 @@ export async function render(order: ReelOrder, signal: AbortSignal, stage: (name
         continue;
       }
       const fade = Math.min(0.25, seconds / 4);
-      inputs.push("-i", `media-${n}.mp4`);
+      inputs.push("-i", mediaOut[n]!);
       overlay.push(`[${imageIndex++}:v]format=yuva420p,fade=t=in:st=0:d=${fade.toFixed(2)}:alpha=1,fade=t=out:st=${(seconds - fade).toFixed(2)}:d=${fade.toFixed(2)}:alpha=1,setpts=PTS-STARTPTS+${m.start.toFixed(3)}/TB[m${n}];`
         + `[${lastVideo}][m${n}]overlay=0:0:eof_action=pass:enable='between(t,${m.start.toFixed(3)},${m.end.toFixed(3)})'[vm${n}]`);
       lastVideo = `vm${n}`;

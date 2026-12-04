@@ -19,3 +19,6 @@ cookie-jar*
 # Local Python report renderer
 .venv/
 zillow-shots/
+
+# B-roll MP4s copied from Convex by src/cli/import-broll.ts
+broll-media/

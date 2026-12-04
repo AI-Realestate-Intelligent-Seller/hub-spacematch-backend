@@ -158,6 +158,15 @@ export async function listRoster() {
   );
 }
 
+/** Stable image links for email signatures. Only headshots from the public roster are exposed. */
+export async function rosterHeadshot(email: string) {
+  const user = await repo.findUserByEmail(email.toLowerCase());
+  if (!user?.photoKey || user.status !== "active" || (user.role !== "agent" && user.role !== "admin")) {
+    throw notFound("Roster headshot not found.");
+  }
+  return signedDownloadUrl(user.photoKey, 3600);
+}
+
 /** People a listing (or other work) can be assigned to: active agents, ops and admins. */
 export async function listAssignableAgents(): Promise<{ id: string; name: string; email: string; role: repo.Role }[]> {
   return (await repo.listUsers({ status: "active" }))

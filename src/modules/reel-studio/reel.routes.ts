@@ -27,6 +27,13 @@ reelStudioRoutes.get("/catalog/graphic", (req, res) => {
   res.set("Cache-Control", "public, max-age=300").json({ html: templateHtml(q.data.template, q.data.fields, q.data.animation, q.data.style) });
 });
 reelStudioRoutes.use(requireAuth);
+
+reelStudioRoutes.get("/broll", async (req, res) => {
+  res.set("Cache-Control", "private, no-store").json(await service.brollFor(req.user!, service.asQuery.parse(req.query).as));
+});
+reelStudioRoutes.get("/broll/:cid", async (req, res) => {
+  res.set("Cache-Control", "private, no-store").json(await service.brollPreviewFor(req.user!, req.params.cid, service.asQuery.parse(req.query).as));
+});
 const id = z.string().regex(/^[\w-]+$/).max(128);
 reelStudioRoutes.get("/config", async (req, res) => { res.json(await service.configuration(req.user!)); });
 reelStudioRoutes.get("/free", async (req, res) => { res.json(await service.freeInfo(req.user!, service.asQuery.parse(req.query).as)); });

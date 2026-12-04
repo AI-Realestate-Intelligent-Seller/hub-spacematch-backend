@@ -1,3 +1,5 @@
+import { personalCid, personalJobKey, personalKey, personalKindOf, personalMeta, personalPosterKey, personalProfile, PERSONAL_KINDS, REEL_BROLL_PERSONAL } from "./broll-personal.js";
+import { brollCatalog, brollMedia } from "./broll.service.js";
 import { join } from "node:path";
 import { and, desc, eq, inArray, sql } from "drizzle-orm";
 import { deleteVoiceAt, getVoice, REEL_CLONE, saveVoice } from "./reel-voice.js";
@@ -8,7 +10,7 @@ import { objectSize, signedDownloadUrl, signedUploadUrl } from "../../integratio
 import type { AuthUser } from "../../types/auth.js";
 import { badRequest, conflict, forbidden, notFound, serviceUnavailable } from "../../utils/http-error.js";
 import { newId, randomString } from "../../utils/id.js";
-import { enqueue } from "../jobs/job.service.js";
+import { enqueue, enqueueUnique } from "../jobs/job.service.js";
 import { users } from "../users/user.model.js";
 import { driveClips } from "./reel-drive.js";
 import { musicLibrary, NO_EFFECTS } from "./reel-effects.js";
@@ -54,6 +56,44 @@ async function remaining(owner: string, db: Pick<ReturnType<typeof getOrm>, "sel
 }
 
 export const asQuery = z.object({ as: z.email().optional() });
+
+/**
+ * The B-Roll Library for this user (or the agent staff are ordering for). "Your name & end card" is made for each
+ * agent from their Hub profile (broll-personal.ts): opening the library queues it on the reel worker when it's missing
+ * or the profile changed, and the page polls until it's ready. The old per-agent K03/K04 files are no longer listed.
+ */
+export async function brollFor(actor: AuthUser, as?: string) {
+  const { owner } = await account(actor, as);
+  const catalog = await brollCatalog();
+  const profile = await personalProfile(owner);
+  const personal = profile ? await Promise.all(PERSONAL_KINDS.map(async kind => {
+    const size = await objectSize(personalKey(profile, kind));
+    return {
+      cid: personalCid(kind), cat: "personal", dur: 5, agent: profile.name, isNew: false, available: !!size,
+      thumb: size ? await signedDownloadUrl(personalPosterKey(profile, kind), 12 * 3600) : null, ...personalMeta(profile, kind),
+    };
+  })) : [];
+  const making = personal.some(c => !c.available);
+  if (profile && making && config.storage.isConfigured) await enqueueUnique(REEL_BROLL_PERSONAL, { email: owner, key: personalJobKey(profile) }, "key");
+  return { ...catalog, clips: [...personal, ...catalog.clips.filter(c => !c.agent)], name: profile?.name ?? "", personal: making ? "making" as const : "ready" as const };
+}
+
+/** A clip's playable link: library clips, or this agent's own name bar / end card. */
+export async function brollPreviewFor(actor: AuthUser, cid: string, as?: string) {
+  const { key, size } = await brollFile(cid, (await account(actor, as)).owner);
+  return { size, url: await signedDownloadUrl(key) };
+}
+
+async function brollFile(cid: string, owner: string) {
+  const kind = personalKindOf(cid);
+  if (!kind) return brollMedia(cid);
+  const profile = await personalProfile(owner);
+  const key = profile && personalKey(profile, kind);
+  const size = key ? await objectSize(key) : null;
+  if (!profile || !key || !size) throw notFound("Your name bar and end card are still being made. Try again in a minute.");
+  const meta = personalMeta(profile, kind);
+  return { key, size, name: meta.file, mimeType: "video/mp4", green: meta.green };
+}
 export async function freeInfo(actor: AuthUser, as?: string) {
   return { left: await remaining((await account(actor, as)).owner), total: FREE };
 }
@@ -223,7 +263,7 @@ export async function place(actor: AuthUser, input: z.infer<typeof placeBody>) {
   if (soundtrack?.source === "library" && !musicLibrary().tracks.some(t => t.id === soundtrack.track)) throw badRequest("That music track is no longer in the library.");
   const wanted = new Map<string, "audio" | "visual">();
   if (soundtrack?.source === "upload") wanted.set(soundtrack.asset, "audio");
-  for (const p of input.options.effectPicks ?? []) if (p.kind === "media") wanted.set(p.asset, "visual");
+  for (const p of input.options.effectPicks ?? []) if (p.kind === "media" && p.asset.startsWith("hub:")) wanted.set(p.asset, "visual");
   const mediaRows = wanted.size ? await getOrm().select().from(reelAssets)
     .where(and(eq(reelAssets.owner, owner), eq(reelAssets.ready, 1), inArray(reelAssets.id, [...wanted.keys()].map(k => k.slice(4))))) : [];
   for (const [assetId, use] of wanted) {
@@ -232,7 +272,15 @@ export async function place(actor: AuthUser, input: z.infer<typeof placeBody>) {
     const kind = assetKindOf(row.mimeType);
     if (use === "audio" ? kind !== "audio" : kind === "audio") throw badRequest(use === "audio" ? "Pick an audio file for the music." : "Pick a photo or video to show on screen.");
   }
-  const media = Object.fromEntries(mediaRows.map(a => [`hub:${a.id}`, { keys: Array.from({ length: a.parts }, (_, part) => assetKey(a.id, part)), mimeType: a.mimeType, name: a.name }]));
+  const media: Record<string, { keys: string[]; mimeType: string; name: string; green?: boolean }> = Object.fromEntries(mediaRows.map(a => [`hub:${a.id}`, { keys: Array.from({ length: a.parts }, (_, part) => assetKey(a.id, part)), mimeType: a.mimeType, name: a.name }]));
+  const libraryIds = new Set((input.options.effectPicks ?? []).flatMap(p =>
+    p.kind === "media" && p.asset.startsWith("broll:") ? [p.asset] : [],
+  ));
+  for (const id of libraryIds) {
+    // "me-namebar" / "me-endcard" always mean the order owner's own, so an agent can't put someone else's in.
+    const { key, mimeType, name: fileName, green } = await brollFile(id.slice("broll:".length), owner);
+    media[id] = { keys: [key], mimeType, name: fileName, ...(green ? { green: true } : {}) };
+  }
   return getOrm().transaction(async tx => {
     await tx.execute(sql`select pg_advisory_xact_lock(hashtext(${owner}))`);
     const id = input.requestId;
