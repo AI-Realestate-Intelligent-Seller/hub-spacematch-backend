@@ -80,8 +80,9 @@ try {
   assert.equal((await portal()).data.counts.openHouse, 1);
   assert.equal((await db`select count(*)::int as total from jobs where kind = 'forms.received' and payload->>'submissionId' = ${submissionId}`)[0].total, 1);
 
+  const [ownerUser] = await db`select id from users where email = ${emails[0]}`;
   for (const def of FORMS.filter(f => !["open-house-signin", "seller-intake"].includes(f.id))) {
-    const share = await call(`/forms/${def.id}/share`, { method: "POST", cookie: owner, body: {} });
+    const share = await call(`/forms/${def.id}/share`, { method: "POST", cookie: owner, body: def.lead ? { agentId: ownerUser.id } : {} });
     assert.equal(share.status, 200, def.id);
     const answers = {};
     for (const field of def.fields) {
@@ -95,6 +96,13 @@ try {
     ids.push(submissionId);
     const result = await call(`/forms/${def.id}/submissions`, { method: "POST", body: { submissionId, link: share.data.link, answers } });
     assert.equal(result.status, 200, `${def.id}: ${JSON.stringify(result.data)}`);
+    if (def.lead) {
+      const inbox = await call("/forms/inbox?scope=mine&status=new", { cookie: owner });
+      assert.equal(inbox.status, 200, def.id);
+      const row = inbox.data.rows.find(r => r._id === submissionId);
+      assert.equal(row?.formId, def.id, `${def.id} missing from the agent's New inbox`);
+      assert.equal(row.isLead, true, def.id);
+    }
   }
 
   if (process.env.FORMS_BROWSER_EXECUTABLE) {

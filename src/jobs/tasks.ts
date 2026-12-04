@@ -8,6 +8,7 @@ import { refreshYoutube } from "../modules/listings/listing.youtube.js";
 import { queueZillowChecks } from "../modules/listings/listing.zillow.js";
 import { scanZillowReports } from "../modules/listings/listing.zillow-mail.js";
 import { scanShowingTime } from "../modules/listings/listing.showingtime-mail.js";
+import { mondayEmail } from "../modules/team/adoption.service.js";
 import { jobHandlers } from "./handlers.js";
 
 export const TASKS: Record<string, () => Promise<unknown>> = {
@@ -22,6 +23,8 @@ export const TASKS: Record<string, () => Promise<unknown>> = {
   },
   /** Monday ~9am Chicago: agents' "this week's numbers" reminder. */
   "monday-reminders": () => runMondayReminders(),
+  /** Monday ~8:30am Chicago: last week's Hub adoption summary to Michael. */
+  "adoption-monday": () => mondayEmail(),
   /** Tuesday ~10am Chicago: ops get listings still missing numbers. */
   "tuesday-nudge": () => runTuesdayNudge(),
   /** Monday ~5pm Chicago: weekly report to sellers who switched it on. */

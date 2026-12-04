@@ -28,6 +28,7 @@
     "reel-worker:dev": "tsx watch --include .env src/reel-worker.ts",
     "reel-import": "node dist/cli/import-reel-studio.js",
     "broll:import": "tsx src/cli/import-broll.ts",
+    "training:import": "tsx src/cli/import-training-files.ts",
     "test:reels": "node --import tsx --test tests/reels/*.test.ts",
     "test:zillow": "tsx --test tests/listings/zillow.test.ts",
     "test:showingtime": "tsx --test tests/listings/showingtime.test.ts",

@@ -52,6 +52,10 @@
     {
       "path": "/api/v1/cron/lofty-sync-unlinked",
       "schedule": "30 11 * * *"
+    },
+    {
+      "path": "/api/v1/cron/adoption-monday",
+      "schedule": "30 13 * * 1"
     }
   ]
 }

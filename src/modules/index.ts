@@ -32,6 +32,8 @@ import { publicRosterRoutes, userRoutes } from "./users/user.routes.js";
 import { publicVendorRoutes, vendorRoutes } from "./vendors/vendor.routes.js";
 import { voiceFillRoutes } from "./voice-fill/voice-fill.routes.js";
 import { publicWhyRoutes, whyRoutes } from "./why/why.routes.js";
+import { learningRoutes } from "./learning/learning.routes.js";
+import { teamRoutes } from "./team/team.routes.js";
 
 export function moduleRoutes(): Router {
   const router = Router();
@@ -75,6 +77,8 @@ export function moduleRoutes(): Router {
   router.use("/voice-fill", voiceFillRoutes);
   router.use("/why", whyRoutes); // Why SpaceMatch link (agents)
   router.use("/public/why", publicWhyRoutes); // the prospect page /m/<slug>
+  router.use("/learning", learningRoutes); // Academy + 90-day plan
+  router.use("/team", teamRoutes); // Team roster, agent logins, adoption scoreboard
 
   return router;
 }
