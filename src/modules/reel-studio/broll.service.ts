@@ -7,6 +7,7 @@ import { BROLL, BROLL_CATS, BROLL_DRIVE_URL } from "./broll.catalog.js";
 const PREFIX = "reels/broll/";
 export const brollKey = (id: string) => `${PREFIX}${id}.mp4`;
 export const brollPosterKey = (id: string) => `${PREFIX}posters/${id}.jpg`;
+/** Viktor's team Drive copy of the library: only a source for `import-broll --drive`, never shown to agents. */
 export const BROLL_DRIVE_FOLDER = BROLL_DRIVE_URL.split("/").pop()!;
 /** Green-screen clips (#00B140 background): the renderer keys the green out so they lay over the speaker. */
 export const isGreenBroll = (id: string) => BROLL.find(c => c.cid === id)?.green ?? false;
@@ -55,7 +56,7 @@ export async function brollCatalog() {
     available: videos.has(clip.cid),
     thumb: posters.has(clip.cid) ? await signedDownloadUrl(brollPosterKey(clip.cid), 12 * 3600) : null,
   })));
-  return { clips, categories: BROLL_CATS, driveUrl: BROLL_DRIVE_URL, available: videos.size };
+  return { clips, categories: BROLL_CATS, available: videos.size };
 }
 
 export async function brollMedia(id: string) {
