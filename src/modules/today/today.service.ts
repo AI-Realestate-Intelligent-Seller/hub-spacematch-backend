@@ -32,6 +32,64 @@ async function targetAgent(actor: AuthUser, agentName?: string): Promise<Agent |
   return roster.find(a => a.email === actor.email.toLowerCase()) ?? null;
 }
 
+/** Staff who aren't an agent in Lofty (most admins/ops) see the whole team's day by default.
+ *  Staff who are in Lofty (their own day has been built at least once) see their own. */
+async function teamByDefault(actor: AuthUser, agentName?: string): Promise<boolean> {
+  if (!isStaff(actor) || agentName) return false;
+  const own = await findRow(actor.email.toLowerCase());
+  return !own?.loftyUserId;
+}
+
+type Tagged<T> = T & { agent: string };
+export type TeamTodayData = {
+  newLeads: Tagged<TodayData["newLeads"][number]>[];
+  followUps: Tagged<TodayData["followUps"][number]>[];
+  appointments: Tagged<TodayData["appointments"][number]>[];
+  quiet: Tagged<TodayData["quiet"][number]>[];
+  quietCount: number;
+  olderOverdue: number;
+  activeLeads: number;
+};
+
+/** Every agent's stored day in one list, each row tagged with its agent. Calls first by time. */
+async function teamView(): Promise<TodayView> {
+  const rows = (await getOrm().select().from(loftyToday)).filter(r => r.data && r.loftyUserId);
+  const tag = <T>(list: T[], agent: string) => list.map(x => ({ ...x, agent }));
+  const data: TeamTodayData = { newLeads: [], followUps: [], appointments: [], quiet: [], quietCount: 0, olderOverdue: 0, activeLeads: 0 };
+  for (const r of rows) {
+    const d = r.data!;
+    data.newLeads.push(...tag(d.newLeads, r.agentName));
+    data.followUps.push(...tag(d.followUps, r.agentName));
+    data.appointments.push(...tag(d.appointments, r.agentName));
+    data.quiet.push(...tag(d.quiet, r.agentName));
+    data.quietCount += d.quietCount;
+    data.olderOverdue += d.olderOverdue;
+    data.activeLeads += d.activeLeads;
+  }
+  data.appointments.sort((a, b) => a.at - b.at);
+  data.newLeads.sort((a, b) => (b.at ?? 0) - (a.at ?? 0));
+  data.followUps.sort((a, b) => Number(b.overdue) - Number(a.overdue) || a.at - b.at);
+  data.quiet.sort((a, b) => (a.at ?? 0) - (b.at ?? 0));
+  const now = Date.now();
+  const updated = rows.map(r => r.updatedAt?.getTime() ?? 0);
+  return {
+    agentName: null,
+    team: true,
+    teamAgents: rows.length,
+    data: rows.length ? data : null,
+    // The oldest agent's day: "Lofty 3 h ago" means every agent is at least that fresh.
+    updatedAt: updated.length ? Math.min(...updated) : 0,
+    refreshing: (await getOrm().select().from(loftyToday)).some(r => r.refreshing && now - (r.requestedAt?.getTime() ?? 0) < REFRESHING_SHOWN_MS),
+    error: config.lofty.isConfigured ? null : "Lofty isn't connected to this Hub yet.",
+  };
+}
+
+/** Names for staff's "View as" picker: active agents on the roster. */
+async function pickList(actor: AuthUser): Promise<string[] | undefined> {
+  if (!isStaff(actor)) return undefined;
+  return (await listAssignableAgents()).filter(a => a.role === "agent" || a.role === "admin").map(a => a.name).sort((a, b) => a.localeCompare(b));
+}
+
 const findRow = async (email: string) => (await getOrm().select().from(loftyToday).where(eq(loftyToday.agentEmail, email)).limit(1))[0];
 
 async function upsert(agent: Agent, patch: Partial<Omit<LoftyTodayRow, "agentEmail" | "agentName">>) {
@@ -41,13 +99,27 @@ async function upsert(agent: Agent, patch: Partial<Omit<LoftyTodayRow, "agentEma
     .onConflictDoUpdate({ target: loftyToday.agentEmail, set: { agentName: agent.name, ...patch } });
 }
 
-export type TodayView = { agentName: string | null; data: TodayData | null; updatedAt: number; refreshing: boolean; error: string | null };
+export type TodayView = {
+  agentName: string | null;
+  data: TodayData | TeamTodayData | null;
+  updatedAt: number;
+  refreshing: boolean;
+  error: string | null;
+  /** Staff not in Lofty: the whole team's day (rows carry `agent`). */
+  team?: boolean;
+  teamAgents?: number;
+  /** Staff only: who "View as" can pick. */
+  agents?: string[];
+};
 
 export async function mine(actor: AuthUser, agentName?: string): Promise<TodayView> {
+  const agents = await pickList(actor);
+  if (await teamByDefault(actor, agentName)) return { ...(await teamView()), agents };
   const agent = await targetAgent(actor, agentName);
-  if (!agent) return { agentName: null, data: null, updatedAt: 0, refreshing: false, error: null };
+  if (!agent) return { agentName: null, data: null, updatedAt: 0, refreshing: false, error: null, agents };
   const row = await findRow(agent.email);
   return {
+    agents,
     agentName: agent.name,
     data: row?.data ?? null,
     updatedAt: row?.updatedAt?.getTime() ?? 0,
@@ -80,7 +152,8 @@ export async function refreshAgent(agent: Agent, known?: { loftyUserId?: number 
 }
 
 /** The refresh button / auto-refresh on open. Runs right away; skipped inside the 10-minute cooldown. */
-export async function requestRefresh(actor: AuthUser, agentName?: string): Promise<{ started: boolean }> {
+export async function requestRefresh(actor: AuthUser, agentName?: string): Promise<{ started: boolean; more?: boolean }> {
+  if (await teamByDefault(actor, agentName)) return refreshTeam();
   const agent = await targetAgent(actor, agentName);
   if (!agent) throw forbidden("Sign in with your own @spacematchinc.com email to see your Lofty day.");
   const row = await findRow(agent.email);
@@ -93,8 +166,20 @@ export async function requestRefresh(actor: AuthUser, agentName?: string): Promi
   return { started: true };
 }
 
-/** Cron "lofty-today": every agent, stalest first; stops at the time budget (the next run continues). */
-export async function refreshAll() {
+const TEAM_BUDGET_MS = 14_000; // inside the API's 20 s request limit
+
+/** Team view's refresh button: the stalest agents (not refreshed in 10 min) until the time budget.
+ *  "more" = some agents are still waiting; the next tap (or the cron) does them. */
+async function refreshTeam(): Promise<{ started: boolean; more?: boolean }> {
+  if (!config.lofty.isConfigured) return { started: false };
+  const result = await refreshAll(TEAM_BUDGET_MS, REFRESH_COOLDOWN_MS);
+  const done = Object.entries(result).filter(([k]) => k !== "agents" && k !== "leftForNextRun" && k !== "fresh").reduce((n, [, v]) => n + (v as number), 0);
+  return { started: done > 0, more: !!(result as Record<string, number>).leftForNextRun };
+}
+
+/** Cron "lofty-today": every agent, stalest first; stops at the time budget (the next run continues).
+ *  skipFresherThanMs: leave agents refreshed that recently alone (the team refresh button). */
+export async function refreshAll(budgetMs = CRON_BUDGET_MS, skipFresherThanMs = 0) {
   if (!config.lofty.isConfigured) return { skipped: "LOFTY_API_KEY is not set" };
   const started = Date.now();
   const list = await members();
@@ -102,7 +187,12 @@ export async function refreshAll() {
   const agents = (await rosterAgents()).sort((a, b) => (rows.get(a.email)?.updatedAt?.getTime() ?? 0) - (rows.get(b.email)?.updatedAt?.getTime() ?? 0));
   const out: Record<string, number> = { agents: agents.length };
   for (const a of agents) {
-    if (Date.now() - started > CRON_BUDGET_MS) {
+    const updated = rows.get(a.email)?.updatedAt?.getTime() ?? 0;
+    if (skipFresherThanMs && Date.now() - updated < skipFresherThanMs) {
+      out.fresh = (out.fresh ?? 0) + 1;
+      continue;
+    }
+    if (Date.now() - started > budgetMs) {
       out.leftForNextRun = (out.leftForNextRun ?? 0) + 1;
       continue;
     }

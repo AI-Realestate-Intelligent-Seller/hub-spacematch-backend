@@ -188,6 +188,27 @@ export async function homeCount(actor: AuthUser) {
   };
 }
 
+/** Home "Needs you now" (staff): new leads from the last 7 days whose next step is red (they replied,
+ *  nobody texted, a text bounced). Newest first, 5 shown; `more` = how many others are red. */
+export async function needsNow(actor: AuthUser) {
+  if (!canNewLeads(actor)) return null;
+  const now = Date.now();
+  const rows = await getOrm().select().from(trackedLeads).where(gt(trackedLeads.createdAt, new Date(now - 7 * DAY))).orderBy(desc(trackedLeads.createdAt));
+  const red = rows.map(r => ({ r, step: nextStep(asTrack(r), now) })).filter(x => x.step.tone === "red");
+  return {
+    items: red.slice(0, 5).map(({ r, step }) => ({
+      id: r.id,
+      name: r.name,
+      phone: r.phone,
+      source: r.source,
+      agentName: r.agentName,
+      step: step.title,
+      createdAt: r.createdAt.getTime(),
+    })),
+    more: Math.max(0, red.length - 5),
+  };
+}
+
 /** Logs a call made from a cell phone. Hub only for now (the Lofty note comes with the write phase). */
 export async function logCall(actor: AuthUser, id: string, result: string, note?: string) {
   staffOnly(actor);

@@ -1,6 +1,7 @@
 // /api/v1/new-leads (signed in; admins + ops, checked in the service).
 //   GET  /new-leads/board                       → { me, sync, rows }
 //   GET  /new-leads/home-count                  → { today, urgent, todo } | null
+//   GET  /new-leads/needs-now                   → { items, more } | null  (Home "Needs you now": red leads, staff)
 //   POST /new-leads/sync                        → { ran, error? }   (Refresh: skipped if synced < 1 min ago)
 //   POST /new-leads/:id/call    { result, note? }
 //   POST /new-leads/:id/handled { handled: "done" | "not_lead" | "" }
@@ -25,6 +26,9 @@ newLeadsRoutes.get("/board", async (req, res) => {
 });
 newLeadsRoutes.get("/home-count", async (req, res) => {
   res.json(await service.homeCount(req.user!));
+});
+newLeadsRoutes.get("/needs-now", async (req, res) => {
+  res.json(await service.needsNow(req.user!));
 });
 newLeadsRoutes.post("/sync", async (req, res) => {
   res.json(await service.syncNow(req.user!));
