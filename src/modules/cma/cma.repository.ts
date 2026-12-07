@@ -49,6 +49,17 @@ export async function updateRequest(id: string, patch: Partial<Omit<NewCmaReques
   return row!;
 }
 
+export async function decidePendingRequest(
+  id: string, status: "submitted" | "failed", statusNote: string,
+): Promise<boolean> {
+  const [updated] = await getOrm()
+    .update(cmaRequests)
+    .set({ status, statusNote, updatedAt: new Date() })
+    .where(and(eq(cmaRequests.id, id), eq(cmaRequests.status, "approval")))
+    .returning({ id: cmaRequests.id });
+  return Boolean(updated);
+}
+
 /** Latest request for this street (case-insensitive), optionally only ones this agent submitted. */
 export async function latestForStreet(street: string, submittedByEmail?: string): Promise<CmaRequestRow | undefined> {
   const where = submittedByEmail

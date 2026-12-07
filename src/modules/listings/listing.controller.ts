@@ -17,7 +17,7 @@ export async function list(req: Request, res: Response) {
   res.json(await service.listListings(actor(req), scope));
 }
 
-export async function agents(_req: Request, res: Response) {
+export async function agents(req: Request, res: Response) {
   res.json({ items: await service.listAgents() });
 }
 

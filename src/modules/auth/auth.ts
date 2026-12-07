@@ -1,5 +1,6 @@
 // Better Auth: email + password, email codes (verify account, sign in by code, reset password),
 // database sessions in an http-only cookie. Mounted at /api/v1/auth/* (see auth.routes.ts).
+import { createHmac } from "node:crypto";
 import { betterAuth } from "better-auth";
 import { drizzleAdapter } from "better-auth/adapters/drizzle";
 import { APIError, createAuthMiddleware } from "better-auth/api";
@@ -9,12 +10,15 @@ import { getOrm, resetDb } from "../../db/client.js";
 import { sendMail } from "../../integrations/email/mailer.js";
 import { authCodeEmail } from "../../integrations/email/templates/auth-code.js";
 import { logger } from "../../utils/logger.js";
-import { findPasswordHashByEmail } from "../users/user.repository.js";
+import { cachedUserId, forgetSession, forgetUserSessions, redisRateLimitStorage, sessionCacheKey } from "../../integrations/cache/auth-cache.js";
+import { redisConfigured } from "../../integrations/cache/redis.js";
+import { findPasswordHashByEmail, findUserByEmail } from "../users/user.repository.js";
 import * as userService from "../users/user.service.js";
 import { users } from "../users/user.model.js";
 import { accounts, rateLimits, sessions, verifications } from "./auth.model.js";
 
 const DAY = 60 * 60 * 24;
+const SESSION_CHANGES = new Set(["/change-password", "/revoke-session", "/revoke-sessions", "/revoke-other-sessions", "/update-user", "/change-email"]);
 
 const CONNECTION_ERRORS = new Set(["CONNECTION_ENDED", "CONNECTION_CLOSED", "CONNECT_TIMEOUT", "ECONNRESET", "EPIPE", "57P01", "08003", "08006"]);
 
@@ -26,7 +30,13 @@ export function authConnectionError(error: unknown): string | undefined {
   }
 }
 
-function createAuth(database: ReturnType<typeof getOrm>) {
+type AuthClient = "hub" | "admin";
+
+export function authClientFromHeaders(headers: Headers): AuthClient {
+  return headers.get("x-spacematch-client") === "admin" ? "admin" : "hub";
+}
+
+function createAuth(database: ReturnType<typeof getOrm>, client: AuthClient) {
   if (!config.auth.secret) {
     throw new Error("AUTH_SECRET is empty. Generate one with: openssl rand -base64 32");
   }
@@ -35,7 +45,9 @@ function createAuth(database: ReturnType<typeof getOrm>) {
     appName: "SpaceMatch Hub",
     baseURL: config.apiUrl,
     basePath: config.auth.basePath,
-    secret: config.auth.secret,
+    secret: client === "admin"
+      ? createHmac("sha256", config.auth.secret).update("spacematch-admin-session").digest("hex")
+      : config.auth.secret,
     // Frontend origins allowed to call auth endpoints with cookies.
     trustedOrigins: [...config.cors.origins],
 
@@ -82,8 +94,9 @@ function createAuth(database: ReturnType<typeof getOrm>) {
     },
 
     rateLimit: {
-      // Stored in the database so every Vercel instance shares the counters. On in production only.
-      storage: "database",
+      // Shared by every Vercel instance: in Redis when REDIS_URL is set (memory counter while Redis
+      // is down), else in the database. On in production only.
+      ...(redisConfigured() ? { customStorage: redisRateLimitStorage } : { storage: "database" as const }),
       window: 60,
       max: 100,
       customRules: {
@@ -95,7 +108,7 @@ function createAuth(database: ReturnType<typeof getOrm>) {
     },
 
     advanced: {
-      cookiePrefix: "smhub",
+      cookiePrefix: client === "admin" ? "smadmin" : "smhub",
       // Behind Vercel's proxy the client IP is in x-forwarded-for (used by rate limits).
       ipAddress: { ipAddressHeaders: ["x-forwarded-for", "x-real-ip"] },
     },
@@ -116,6 +129,26 @@ function createAuth(database: ReturnType<typeof getOrm>) {
         if (ctx.path === "/change-password") {
           const body = ctx.body as { currentPassword?: string; newPassword?: string } | undefined;
           if (body?.newPassword && body.newPassword === body.currentPassword) throw samePassword;
+        }
+      }),
+      // The signed-in user is cached in Redis for a minute (middlewares/auth.ts). Drop it as soon
+      // as a sign-out, password change/reset or session revoke happens, not a minute later.
+      after: createAuthMiddleware(async ctx => {
+        if (!redisConfigured()) return;
+        const key = sessionCacheKey(client, ctx.headers?.get("cookie") ?? undefined);
+        if (ctx.path === "/sign-out") {
+          if (key) await forgetSession(key);
+          return;
+        }
+        if (ctx.path === "/email-otp/reset-password") {
+          const email = (ctx.body as { email?: string } | undefined)?.email;
+          const user = email ? await findUserByEmail(email.trim().toLowerCase()) : undefined;
+          if (user) await forgetUserSessions(user.id);
+          return;
+        }
+        if (SESSION_CHANGES.has(ctx.path)) {
+          const userId = ctx.context.session?.user.id ?? (key ? await cachedUserId(key) : undefined);
+          if (userId) await forgetUserSessions(userId);
         }
       }),
     },
@@ -143,7 +176,7 @@ function createAuth(database: ReturnType<typeof getOrm>) {
         create: {
           // Removed users can't start a session (sign-in by password or code).
           before: async session => {
-            const reason = await userService.checkCanSignIn(session.userId);
+            const reason = await userService.checkCanSignIn(session.userId, client === "admin");
             if (reason) throw new APIError("FORBIDDEN", { message: reason });
           },
           after: async session => {
@@ -177,11 +210,14 @@ function createAuth(database: ReturnType<typeof getOrm>) {
 }
 
 export type Auth = ReturnType<typeof createAuth>;
-let instance: { database: ReturnType<typeof getOrm>; auth: Auth } | undefined;
+const instances = new Map<AuthClient, { database: ReturnType<typeof getOrm>; auth: Auth }>();
 
 /** Created on first use so the server can still boot (and report health) without auth config. */
-export function getAuth(): Auth {
+export function getAuth(client: AuthClient = "hub"): Auth {
   const database = getOrm();
-  if (instance?.database !== database) instance = { database, auth: createAuth(database) };
-  return instance.auth;
+  const existing = instances.get(client);
+  if (existing?.database === database) return existing.auth;
+  const auth = createAuth(database, client);
+  instances.set(client, { database, auth });
+  return auth;
 }

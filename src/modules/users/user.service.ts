@@ -2,6 +2,7 @@
 import { config } from "../../config/index.js";
 import { putObject, reportObjectExists, signedDownloadUrl } from "../../integrations/storage/storage.client.js";
 import { invalidateAgentDraftExports } from "../cma-builder/cma-builder.repository.js";
+import { getLoginDomains } from "../settings/login-domains.service.js";
 import type { AuthUser } from "../../types/auth.js";
 import { badRequest, forbidden, notFound } from "../../utils/http-error.js";
 import * as repo from "./user.repository.js";
@@ -54,11 +55,18 @@ export async function onUserCreated(email: string): Promise<void> {
   await repo.markInvitationAccepted(email);
 }
 
-/** Refuses a new session for removed users. Returns a reason when refused. */
-export async function checkCanSignIn(userId: string): Promise<string | null> {
+/** Enforce login policy when Better Auth creates a new session. */
+export async function checkCanSignIn(userId: string, adminOnly = false): Promise<string | null> {
   const user = await repo.findUserById(userId);
   if (!user) return "Account not found.";
   if (user.status === "removed") return "This account has been removed. Contact a SpaceMatch admin.";
+  if (adminOnly && user.role !== "admin") return "This workspace requires an active administrator account.";
+  // Preserve administrator access so a domain change cannot lock everyone out of Settings.
+  if (user.role === "admin") return null;
+  const domain = user.email.trim().toLowerCase().split("@").at(-1) ?? "";
+  if (!(await getLoginDomains()).includes(domain)) {
+    return "Your email domain is not allowed to sign in. Contact a SpaceMatch admin.";
+  }
   return null;
 }
 

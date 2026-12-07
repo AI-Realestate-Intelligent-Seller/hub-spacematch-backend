@@ -1,5 +1,6 @@
 import { config } from "../../config/index.js";
 import { pingDb } from "../../db/client.js";
+import { pingRedis, redisConfigured } from "../../integrations/cache/redis.js";
 import { pingStorage } from "../../integrations/storage/storage.client.js";
 import { logger } from "../../utils/logger.js";
 
@@ -24,9 +25,11 @@ async function runCheck(
 
 // Reports whether the API is up and which foundation pieces are working.
 export async function getHealth() {
-  const [database, storage] = await Promise.all([
+  const [database, storage, redis] = await Promise.all([
     runCheck("database", config.database.isConfigured, pingDb),
     runCheck("storage", config.storage.isConfigured, pingStorage),
+    // Optional: an error here doesn't degrade the API (requests fall back to the database).
+    runCheck("redis", redisConfigured(), pingRedis),
   ]);
   const degraded = database.state === "error" || storage.state === "error";
   return {
@@ -36,6 +39,7 @@ export async function getHealth() {
     time: new Date().toISOString(),
     checks: {
       database,
+      redis,
       storage: { ...storage, bucket: config.storage.bucket },
       auth: { state: (config.auth.secret ? "ok" : "not_configured") as CheckState },
       // mode "off" = emails go to the log; "live" = sent through SMTP (needs SMTP_USER/SMTP_PASS).

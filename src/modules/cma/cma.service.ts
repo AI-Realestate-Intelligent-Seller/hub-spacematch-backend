@@ -231,12 +231,10 @@ export async function setListPrice(actor: AuthUser, id: string, listPrice: numbe
 /** Admin approves / declines an over-the-limit request. */
 export async function decideApproval(actor: AuthUser, id: string, approve: boolean) {
   if (!isAdmin(actor)) throw forbidden("Only admins can approve extra CMAs.");
-  const r = await repo.findRequest(id);
-  if (!r || r.status !== "approval") throw conflict("Nothing to approve.");
-  await repo.updateRequest(
-    id,
-    approve ? { status: "submitted", statusNote: `Approved by ${actor.name || "an admin"}. In the queue.` } : { status: "failed", statusNote: `Declined by ${actor.name || "an admin"}` },
-  );
+  const name = actor.name || "an admin";
+  const updated = await repo.decidePendingRequest(id, approve ? "submitted" : "failed",
+    approve ? `Approved by ${name}. In the queue.` : `Declined by ${name}`);
+  if (!updated) throw conflict("Nothing to approve.");
   return { ok: true };
 }
 

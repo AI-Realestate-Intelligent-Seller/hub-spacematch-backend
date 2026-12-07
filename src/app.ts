@@ -4,6 +4,7 @@ import cors from "cors";
 import express, { type Express, type RequestHandler } from "express";
 import helmetExport from "helmet";
 import { config } from "./config/index.js";
+import { apiCache } from "./middlewares/api-cache.js";
 import { errorHandler } from "./middlewares/error-handler.js";
 import { notFoundHandler } from "./middlewares/not-found.js";
 import { requestId } from "./middlewares/request-id.js";
@@ -40,7 +41,7 @@ export function createApp(): Express {
 
   app.use(express.json({ limit: "1mb" }));
 
-  app.use("/api/v1", moduleRoutes());
+  app.use("/api/v1", apiCache, moduleRoutes()); // Redis response cache (optional; see middlewares/api-cache.ts)
 
   app.use(notFoundHandler);
   app.use(errorHandler);

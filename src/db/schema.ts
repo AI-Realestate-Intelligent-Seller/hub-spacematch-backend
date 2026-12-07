@@ -29,3 +29,7 @@ export * from "../modules/why/why.model.js";
 export * from "../modules/learning/learning.model.js";
 export * from "../modules/team/team.model.js";
 export * from "../modules/desk/desk.model.js";
+export * from "../modules/today/today.model.js";
+export * from "../modules/new-leads/new-leads.model.js";
+export * from "../modules/growth-score/growth-score.model.js";
+export * from "../modules/fub/fub.model.js";

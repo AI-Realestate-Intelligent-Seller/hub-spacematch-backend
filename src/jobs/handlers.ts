@@ -7,6 +7,7 @@ import { runCollect, runRenderPdf } from "../modules/cma-builder/cma-builder.job
 import { JOB_COLLECT, JOB_RENDER_PDF, JOB_ENRICH_COMPARABLES, runComparableEnrichment } from "../modules/cma-builder/cma-builder.service.js";
 import { pushAnnouncement, pushToEmail } from "../modules/announcements/announcement.service.js";
 import { notifyFormReceived } from "../modules/forms/form.mail.js";
+import { JOB_FUB_PUSH, pushLead as fubPushLead, queueLeadCopy as queueFubCopy } from "../modules/fub/fub.service.js";
 import type { JobHandler } from "../modules/jobs/job.service.js";
 import { retryReelsAction, syncListingJob } from "../modules/listing-social/listing-social.service.js";
 import { notifyFeedbackToReview, sendPlanApprovedMail } from "../modules/listings/listing.service.js";
@@ -19,7 +20,12 @@ const str = (v: unknown) => (typeof v === "string" ? v : "");
 
 export const jobHandlers: Record<string, JobHandler> = {
   "mail.campaign-notify": p => notifyCampaign(str(p.campaignId), str(p.reason)),
-  "forms.received": p => notifyFormReceived(str(p.submissionId)),
+  "forms.received": async p => {
+    // Copy to the agent's own Follow Up Boss first (its own job, sent once), then email the agent.
+    await queueFubCopy(str(p.submissionId));
+    await notifyFormReceived(str(p.submissionId));
+  },
+  [JOB_FUB_PUSH]: p => fubPushLead(str(p.submissionId)),
   "desk.notice": p => notifyDesk(str(p.id), str(p.kind), str(p.token) || null),
   // Reels service calls that failed when the listing changed (retried here).
   "reels.archive": p => retryReelsAction("archive", str(p.propertyId)),

@@ -27,6 +27,11 @@ export const config = {
   appUrl: env.APP_URL.replace(/\/+$/, ""),
   logLevel: env.LOG_LEVEL,
 
+  cache: {
+    url: env.REDIS_URL,
+    namespace: env.REDIS_CACHE_NAMESPACE ?? "spacematch:" + env.NODE_ENV,
+  },
+
   cmaWorker: {
     key: env.CMA_WORKER_KEY,
   },
@@ -93,12 +98,26 @@ export const config = {
     },
   },
 
+  fub: {
+    system: env.FUB_SYSTEM,
+    systemKey: env.FUB_SYSTEM_KEY,
+  },
   lofty: {
     key: env.LOFTY_API_KEY,
     url: env.LOFTY_API_URL.replace(/\/+$/, ""),
     get isConfigured() {
       return Boolean(env.LOFTY_API_KEY);
     },
+  },
+
+  growth: {
+    emails: env.GROWTH_EMAILS === "on",
+    reportTo: env.GROWTH_REPORT_TO.toLowerCase(),
+  },
+
+  newLeads: {
+    alerts: env.NEW_LEADS_ALERTS === "on",
+    alertEmails: env.NEW_LEADS_ALERT_EMAILS.split(",").map(e => e.trim().toLowerCase()).filter(Boolean),
   },
 
   youtube: {
@@ -110,9 +129,13 @@ export const config = {
   },
 
   cors: {
-    origins: env.CORS_ORIGINS.split(",")
-      .map(o => o.trim())
-      .filter(Boolean),
+    origins: Array.from(new Set([
+      ...env.CORS_ORIGINS.split(",").map(origin => origin.trim()).filter(Boolean),
+      ...(env.NODE_ENV === "production" ? ["https://hub-spacematch-admin.vercel.app"] : []),
+      ...(env.NODE_ENV === "development"
+        ? ["http://localhost:5174", "http://127.0.0.1:5174", "http://[::1]:5174"]
+        : []),
+    ])),
   },
 
   database: {

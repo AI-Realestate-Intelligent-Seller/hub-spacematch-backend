@@ -9,6 +9,7 @@ export type LeadData = {
   bookedByName?: string; bookedAt?: number; respondedAt?: number; declineReason?: string;
   outcome?: string; outcomeNote?: string; outcomeAt?: number; closeReason?: string;
   history: { at: number; by: string; text: string }[];
+  loftyLeadId?: string; // set when sent from New Leads
 };
 export const deskLeads = pgTable("desk_leads", {
   id: text().primaryKey(),

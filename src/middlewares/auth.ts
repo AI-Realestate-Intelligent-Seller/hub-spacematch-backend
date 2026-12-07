@@ -2,16 +2,33 @@
 // requireRole: allows only the given roles (or replies 403). Use after requireAuth.
 import type { NextFunction, Request, Response } from "express";
 import { fromNodeHeaders } from "better-auth/node";
-import { authConnectionError, getAuth } from "../modules/auth/auth.js";
+import { cacheSessionUser, getCachedSessionUser, sessionCacheKey } from "../integrations/cache/auth-cache.js";
+import { authClientFromHeaders, authConnectionError, getAuth } from "../modules/auth/auth.js";
+import { serveCachedForUser } from "./api-cache.js";
 import { ROLES, type Role } from "../types/auth.js";
 import { forbidden, serviceUnavailable, unauthorized } from "../utils/http-error.js";
 
-export async function requireAuth(req: Request, _res: Response, next: NextFunction) {
+export async function requireAuth(req: Request, res: Response, next: NextFunction) {
+  // Several routers share a path (/listings has four): check the session once per request.
+  if (!req.user) await loadUser(req);
+  // Signed-in GET with a cached response (middlewares/api-cache): send it and stop here.
+  if (await serveCachedForUser(req, res)) return;
+  next();
+}
+
+async function loadUser(req: Request) {
   const headers = fromNodeHeaders(req.headers);
-  const auth = getAuth();
+  const client = authClientFromHeaders(headers);
+  const cacheKey = sessionCacheKey(client, req.headers.cookie);
+  const cached = cacheKey ? await getCachedSessionUser(cacheKey) : undefined;
+  if (cached) {
+    req.user = cached;
+    return;
+  }
+  const auth = getAuth(client);
   const session = await auth.api.getSession({ headers }).catch(async error => {
     // A failed query or another request may have replaced the pool during this lookup.
-    const current = getAuth();
+    const current = getAuth(client);
     if (current === auth) {
       if (authConnectionError(error)) throw serviceUnavailable("Session lookup is temporarily unavailable. Please try again.");
       throw error;
@@ -19,7 +36,7 @@ export async function requireAuth(req: Request, _res: Response, next: NextFuncti
     try {
       return await current.api.getSession({ headers });
     } catch (retryError) {
-      if (authConnectionError(retryError) || getAuth() !== current) throw serviceUnavailable("Session lookup is temporarily unavailable. Please try again.");
+      if (authConnectionError(retryError) || getAuth(client) !== current) throw serviceUnavailable("Session lookup is temporarily unavailable. Please try again.");
       throw retryError;
     }
   });
@@ -30,7 +47,7 @@ export async function requireAuth(req: Request, _res: Response, next: NextFuncti
   const role = ROLES.includes(user.role as Role) ? (user.role as Role) : "guest";
 
   req.user = { id: user.id, email: user.email, name: user.name, role };
-  next();
+  if (cacheKey) await cacheSessionUser(cacheKey, req.user);
 }
 
 export function requireRole(...allowed: Role[]) {

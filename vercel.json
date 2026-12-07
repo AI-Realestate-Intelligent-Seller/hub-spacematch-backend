@@ -50,6 +50,34 @@
       "schedule": "45 23 * * *"
     },
     {
+      "path": "/api/v1/cron/lofty-today",
+      "schedule": "0 11 * * *"
+    },
+    {
+      "path": "/api/v1/cron/lofty-today",
+      "schedule": "0 16 * * *"
+    },
+    {
+      "path": "/api/v1/cron/lofty-today",
+      "schedule": "0 21 * * *"
+    },
+    {
+      "path": "/api/v1/cron/new-leads-sync",
+      "schedule": "*/5 * * * *"
+    },
+    {
+      "path": "/api/v1/cron/growth-check",
+      "schedule": "0 12 * * 1"
+    },
+    {
+      "path": "/api/v1/cron/growth-check",
+      "schedule": "30 12 * * 1"
+    },
+    {
+      "path": "/api/v1/cron/growth-email",
+      "schedule": "0 15 * * 1"
+    },
+    {
       "path": "/api/v1/cron/lofty-sync-unlinked",
       "schedule": "30 11 * * *"
     },

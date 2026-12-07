@@ -1,6 +1,7 @@
 // All database queries for users and invitations. Only user.service.ts calls this file.
 import { and, asc, eq, isNull, type SQL } from "drizzle-orm";
 import { getOrm } from "../../db/client.js";
+import { forgetUserSessions } from "../../integrations/cache/auth-cache.js";
 import { accounts, sessions } from "../auth/auth.model.js";
 import { type InvitationRow, type UserRow, userInvitations, users } from "./user.model.js";
 
@@ -33,6 +34,8 @@ export async function updateUser(
   patch: Partial<Pick<UserRow, "name" | "phone" | "title" | "licenseNo" | "bio" | "photoKey" | "driveFolderId" | "role" | "status" | "removedAt" | "lastLoginAt" | "addedBy">>,
 ): Promise<UserRow | undefined> {
   const [row] = await getOrm().update(users).set(patch).where(eq(users.id, id)).returning();
+  // Role, status, name… are in the cached signed-in user: drop it (a login time alone changes nothing there).
+  if (Object.keys(patch).some(field => field !== "lastLoginAt")) await forgetUserSessions(id);
   return row;
 }
 
@@ -54,12 +57,14 @@ export async function setEmailVerified(email: string): Promise<UserRow | undefin
     .set({ emailVerified: true })
     .where(eq(users.email, email.toLowerCase()))
     .returning();
+  if (row) await forgetUserSessions(row.id);
   return row;
 }
 
 /** Signs a user out everywhere (used when an admin removes them). */
 export async function deleteSessionsForUser(userId: string): Promise<number> {
   const rows = await getOrm().delete(sessions).where(eq(sessions.userId, userId)).returning({ id: sessions.id });
+  await forgetUserSessions(userId); // else a cached sign-in keeps working for up to a minute
   return rows.length;
 }
 

@@ -11,14 +11,18 @@
 //   POST /email-otp/reset-password          { email, otp, password }   → sets a new password, signs out other devices
 //   GET  /get-session                                                   → current session + user (or null)
 //   POST /sign-out
-import { toNodeHandler } from "better-auth/node";
+import { fromNodeHeaders, toNodeHandler } from "better-auth/node";
 import type { RequestHandler } from "express";
-import { getAuth } from "./auth.js";
+import { authClientFromHeaders, getAuth } from "./auth.js";
 
-let cached: { auth: ReturnType<typeof getAuth>; handler: ReturnType<typeof toNodeHandler> } | undefined;
+const handlers = new WeakMap<ReturnType<typeof getAuth>, ReturnType<typeof toNodeHandler>>();
 
 export const authHandler: RequestHandler = (req, res) => {
-  const auth = getAuth();
-  if (cached?.auth !== auth) cached = { auth, handler: toNodeHandler(auth) };
-  return cached.handler(req, res);
+  const auth = getAuth(authClientFromHeaders(fromNodeHeaders(req.headers)));
+  let handler = handlers.get(auth);
+  if (!handler) {
+    handler = toNodeHandler(auth);
+    handlers.set(auth, handler);
+  }
+  return handler(req, res);
 };

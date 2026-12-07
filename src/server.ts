@@ -2,6 +2,7 @@
 import { app } from "./app.js";
 import { config } from "./config/index.js";
 import { closeDb } from "./db/client.js";
+import { closeRedis } from "./integrations/cache/redis.js";
 import { TASKS } from "./jobs/tasks.js";
 import { logger } from "./utils/logger.js";
 
@@ -22,6 +23,7 @@ function shutdown(signal: string) {
   logger.info("shutting down", { signal });
   if (localJobs) clearInterval(localJobs);
   server.close(() => {
+    closeRedis();
     closeDb().finally(() => process.exit(0));
   });
   // Force exit if open connections don't close in time.

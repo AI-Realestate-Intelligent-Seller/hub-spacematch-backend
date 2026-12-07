@@ -1,4 +1,5 @@
 // Enqueue background work. Other modules call these; they never touch the jobs table.
+import { invalidateAllCache } from "../../integrations/cache/redis-cache.js";
 import * as repo from "./job.repository.js";
 export { latestReportJob, saveReportJobResult } from "./job.repository.js";
 
@@ -15,11 +16,15 @@ export async function enqueueUnique(kind: string, payload: Record<string, unknow
 
 /** Takes one due job of these kinds (marked running), for long-running workers with their own loop. */
 export async function claimOne(kinds: string[]) {
-  return (await repo.claimDue(kinds, 1))[0];
+  const job = (await repo.claimDue(kinds, 1))[0];
+  if (job) await invalidateAllCache(); // "queued" → "running" shows on polled pages
+  return job;
 }
 
+// A finished job may have changed anything (listings, CMA, mail drops…): clear the API response cache.
 export async function finishJob(id: string) {
   await repo.markDone(id);
+  await invalidateAllCache();
 }
 
 /** Thrown by a handler when this worker can't run the job but another one can (it goes back in the queue). */
@@ -30,6 +35,7 @@ export async function deferJob(id: string, error: string, delayMs = 10_000) {
 
 export async function failJob(id: string, attempts: number, error: string, maxAttempts = 3) {
   await repo.markFailed(id, attempts, error, maxAttempts);
+  await invalidateAllCache();
 }
 
 /** Several jobs in one insert. */
@@ -62,6 +68,7 @@ export async function runDueJobs(handlers: Record<string, JobHandler>, budgetMs 
       }
     }
   }
+  if (done || failed) await invalidateAllCache();
   return { done, failed, waiting: await repo.queuedCounts() };
 }
 

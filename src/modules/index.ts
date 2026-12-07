@@ -23,6 +23,7 @@ import { listingRoutes, portalRoutes } from "./listings/listing.routes.js";
 import { marketMeRoutes, publicReviewRoutes } from "./market-me/market-me.routes.js";
 import { openHouseRoutes } from "./open-houses/open-house.routes.js";
 import { reelStudioRoutes } from "./reel-studio/reel.routes.js";
+import { settingRoutes } from "./settings/setting.routes.js";
 import { sellerListRoutes } from "./seller-lists/seller-list.routes.js";
 import { mailerPublicRoutes } from "./mailers/mailer.public.js";
 import { driveRoutes } from "./drive/drive.routes.js";
@@ -34,6 +35,10 @@ import { voiceFillRoutes } from "./voice-fill/voice-fill.routes.js";
 import { publicWhyRoutes, whyRoutes } from "./why/why.routes.js";
 import { learningRoutes } from "./learning/learning.routes.js";
 import { teamRoutes } from "./team/team.routes.js";
+import { todayRoutes } from "./today/today.routes.js";
+import { newLeadsRoutes } from "./new-leads/new-leads.routes.js";
+import { growthScoreRoutes } from "./growth-score/growth-score.routes.js";
+import { fubRoutes } from "./fub/fub.routes.js";
 
 export function moduleRoutes(): Router {
   const router = Router();
@@ -43,6 +48,7 @@ export function moduleRoutes(): Router {
   router.use("/google-mail", googleMailRoutes);
   router.use("/cron", cronRoutes);
   router.use("/users", userRoutes);
+  router.use("/settings", settingRoutes);
   router.use("/desk", deskRoutes);
   router.use("/public/appointments", publicDeskRoutes);
   router.use("/listings", cmaListingRoutes); // /listings/:id/cma/* (before the other /listings routers)
@@ -79,6 +85,10 @@ export function moduleRoutes(): Router {
   router.use("/public/why", publicWhyRoutes); // the prospect page /m/<slug>
   router.use("/learning", learningRoutes); // Academy + 90-day plan
   router.use("/team", teamRoutes); // Team roster, agent logins, adoption scoreboard
+  router.use("/today", todayRoutes); // Home "Today" from Lofty (read-only)
+  router.use("/new-leads", newLeadsRoutes); // New Leads tracker (Lofty read-only)
+  router.use("/growth-score", growthScoreRoutes); // Growth Score cards + staff ranking
+  router.use("/fub", fubRoutes); // the agent's own Follow Up Boss (copies Hub leads into it)
 
   return router;
 }

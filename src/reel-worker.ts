@@ -4,6 +4,7 @@ import { and, eq, inArray } from "drizzle-orm";
 import { z } from "zod";
 import { config } from "./config/index.js";
 import { getDb, getOrm } from "./db/client.js";
+import { invalidateCache } from "./integrations/cache/redis-cache.js";
 import { sendMail } from "./integrations/email/mailer.js";
 import { pushToEmail } from "./modules/announcements/announcement.service.js";
 import { claimOne, enqueue, failJob, finishJob } from "./modules/jobs/job.service.js";
@@ -52,10 +53,12 @@ async function renderJob(payload: Record<string, unknown>, attempts: number) {
   const [order] = await db.update(reelOrders).set({ status: "editing", stage: "clips", pickedUpAt, updatedAt: pickedUpAt, statusNote: null })
     .where(and(identity, inArray(reelOrders.status, ["queued", "editing"]))).returning();
   if (!order) return;
+  await invalidateCache(["reel-studio"]); // the order page polls its status
   const current = and(identity, eq(reelOrders.status, "editing"), eq(reelOrders.pickedUpAt, pickedUpAt));
   const stage = async (name: string) => {
     const [row] = await db.update(reelOrders).set({ stage: name, updatedAt: new Date() }).where(current).returning({ id: reelOrders.id });
     if (!row) throw new Error("Reel job no longer owns this order.");
+    await invalidateCache(["reel-studio"]);
   };
   try {
     const testOrder = order.payments.some(payment => payment.test);

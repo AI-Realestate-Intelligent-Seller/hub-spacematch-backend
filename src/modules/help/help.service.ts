@@ -1,5 +1,6 @@
 // Help request rules (was convex/help.ts). Agents ask a support person; that person (or an
 // admin/ops) moves it along; the asker can close it. Admins and ops see the whole board.
+import { helpDueAt } from "../../shared/help-due.js";
 import { SUPPORT_TEAM, supportPerson } from "../../shared/support-team.js";
 import type { AuthUser } from "../../types/auth.js";
 import { badRequest, forbidden, notFound } from "../../utils/http-error.js";
@@ -38,7 +39,7 @@ export async function listRequests(actor: AuthUser) {
   ]);
   return {
     mine,
-    toMe,
+    toMe: toMe.map(row => ({ ...row, dueAt: helpDueAt(row.urgency, row.createdAt.getTime()) })),
     canHandle: isStaff(actor) || amSupport,
     isAdmin: isStaff(actor),
     myEmail: me,

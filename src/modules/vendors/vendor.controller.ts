@@ -39,6 +39,6 @@ export async function rate(req: Request, res: Response) {
   res.json(await service.rateVendor(actor(req), id, rating, note));
 }
 
-export async function publicPros(_req: Request, res: Response) {
+export async function publicPros(req: Request, res: Response) {
   res.json({ items: await service.publicPros() });
 }

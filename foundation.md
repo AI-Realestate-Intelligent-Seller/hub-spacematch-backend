@@ -393,3 +393,11 @@ The React `/reels` page uses `/api/v1/reel-studio`. Orders, revisions, approvals
 Pause the legacy Reel Studio scheduler and order actions and reconcile any open card checkout or in-flight render before taking the final snapshot. Export Convex with file storage and extract it to a private directory. After building the backend, run `npm run reel-import -- <extracted-snapshot>` to validate the files and orders. Run the same command with `--apply` against the intended database and storage when ready. The importer preserves open memo codes, free-order history, revisions, paid amounts, delivered files, and historical credits. Imported queued orders start when the new worker runs. Historical MP4s remain downloadable. Caption-only edits require an edit timeline from the new worker.
 
 The replacement supports device uploads, assigned team Drive clips, uploaded editing references, and original audio. The archived team B-roll and licensed music catalogs, live trend refresh, per-order worker costs, and the legacy Stripe checkout still require separate migration work.
+
+## Redis response caching
+
+Set `REDIS_URL` in the backend environment to enable caching. For local Redis, use `redis://127.0.0.1:6379`. Use a `rediss://` URL for a TLS endpoint and give each deployment its own `REDIS_CACHE_NAMESPACE` if deployments share Redis. The API reads from the source normally when Redis is unset or unavailable.
+
+The response cache currently covers announcements, the listings directory and picker, assignable listing agents, the vendor directory and public pros list, and commission buildings. Responses show `X-Cache` as `HIT`, `MISS`, or `BYPASS`. Authenticated routes check access before cache lookup, and keys include the account and role. Mutations invalidate related reads before the API responds. Changes made by background workers or directly in the database become visible when the applicable 15–60 second TTL expires.
+
+Use `cachedJson` for additional read-only JSON endpoints after checking their permission and freshness requirements. Keep authentication, health checks, signed URLs, downloads, and requests with side effects on their live paths.

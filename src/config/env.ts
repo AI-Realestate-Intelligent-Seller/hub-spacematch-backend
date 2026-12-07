@@ -20,6 +20,8 @@ const optionalUrl = z
 
 const EnvSchema = z.object({
   // App
+  REDIS_URL: optionalUrl.refine(value => !value || /^rediss?:\/\//i.test(value), "Use a redis:// or rediss:// URL."),
+  REDIS_CACHE_NAMESPACE: z.string().trim().min(1).max(100).optional(),
   NODE_ENV: z.enum(["development", "test", "production"]).default("development"),
   PORT: z.coerce.number().int().positive().default(4000),
   CORS_ORIGINS: z.string().default("http://localhost:5173"),
@@ -197,6 +199,17 @@ const EnvSchema = z.object({
   // Lofty CRM, read-only (finds a listing's seller among Michael's Lofty leads; never writes).
   LOFTY_API_KEY: optionalString,
   LOFTY_API_URL: z.url().default("https://api.lofty.com"),
+  // Follow Up Boss: agents connect their own FUB with their own key (Settings). These are optional and only
+  // identify the Hub to FUB if SpaceMatch registers as a FUB "system" (X-System / X-System-Key headers).
+  FUB_SYSTEM: optionalString,
+  FUB_SYSTEM_KEY: optionalString,
+  // New Leads reply alerts (email + push). Off unless "on", so local tests never email the team.
+  NEW_LEADS_ALERTS: z.enum(["on", "off"]).default("off"),
+  // Who gets them (comma-separated). Default: Michael, Cristina (smm@), Anthony (tc@).
+  NEW_LEADS_ALERT_EMAILS: z.string().default("michael@spacematchinc.com,smm@spacematchinc.com,tc@spacematchinc.com"),
+  // Growth Score monthly emails (ranking to GROWTH_REPORT_TO + each agent's card). Off unless "on".
+  GROWTH_EMAILS: z.enum(["on", "off"]).default("off"),
+  GROWTH_REPORT_TO: z.email().default("michael@spacematchinc.com"),
 
   // YouTube Data API v3 (finds a listing's Short on the brokerage channel and reads its views).
   YOUTUBE_API_KEY: optionalString,
