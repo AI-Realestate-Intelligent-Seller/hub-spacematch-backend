@@ -12,6 +12,8 @@ export const loftyToday = pgTable("lofty_today", {
   refreshing: boolean().notNull().default(false),
   requestedAt: timestamp({ withTimezone: true }),
   error: text(), // shown above the last good data
+  remindedMorning: text(), // Chicago date (YYYY-MM-DD) the morning follow-up reminder went out
+  remindedAfternoon: text(), // same, for the late-afternoon nudge
 }).enableRLS();
 
 export type LoftyTodayRow = typeof loftyToday.$inferSelect;

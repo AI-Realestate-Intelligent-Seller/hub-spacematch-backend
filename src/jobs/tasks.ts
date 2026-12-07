@@ -10,8 +10,10 @@ import { scanZillowReports } from "../modules/listings/listing.zillow-mail.js";
 import { scanShowingTime } from "../modules/listings/listing.showingtime-mail.js";
 import { mondayEmail } from "../modules/team/adoption.service.js";
 import { refreshAll as refreshLoftyToday } from "../modules/today/today.service.js";
+import { afternoon as followUpsAfternoon, morning as followUpsMorning } from "../modules/today/today.reminders.js";
 import { sync as syncNewLeads } from "../modules/new-leads/new-leads.service.js";
 import { checkAll as checkGrowthScores, monthlyEmail as growthMonthlyEmail } from "../modules/growth-score/growth-score.service.js";
+import { syncAll as syncDotloop } from "../modules/dotloop/dotloop.service.js";
 import { jobHandlers } from "./handlers.js";
 
 export const TASKS: Record<string, () => Promise<unknown>> = {
@@ -38,6 +40,12 @@ export const TASKS: Record<string, () => Promise<unknown>> = {
   "lofty-sync-unlinked": () => syncUnlinkedListings(),
   /** ~6am, 11am, 4pm Chicago (vercel.json): rebuild every agent's Home "Today" from Lofty (read-only). */
   "lofty-today": () => refreshLoftyToday(),
+  /** ~8am Chicago, after the 6am Today refresh: each agent's follow-ups due/overdue + team summary (FOLLOWUP_REMINDERS). */
+  "followups-morning": () => followUpsMorning(),
+  /** ~5pm Chicago, after the 4pm refresh: follow-ups due today still open in Lofty (FOLLOWUP_REMINDERS). */
+  "followups-afternoon": () => followUpsAfternoon(),
+  /** Every 4 hours (vercel.json): copy each connected agent's dotloop loops (read-only). */
+  "dotloop-sync": () => syncDotloop(),
   /** Every 5 minutes: New Leads tracker reads new Lofty leads + texts/calls (read-only); reply alerts if NEW_LEADS_ALERTS=on. */
   "new-leads-sync": () => syncNewLeads(),
   /** Mondays ~6am + 6:30am Chicago: re-check every agent's Growth Score (the second run finishes what the first couldn't). */

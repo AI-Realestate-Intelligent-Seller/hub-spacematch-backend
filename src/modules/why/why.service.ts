@@ -150,7 +150,7 @@ export async function ping(a: { token: string; open?: boolean; section?: string;
         title: `${row.prospectName || "Your prospect"} just opened your link`,
         body: "They're on your Why SpaceMatch page right now. Open the Hub to see what they're looking at.",
         url: "/why",
-      }).catch(() => null);
+      }, "leads").catch(() => null);
     }
   }
   const section = clean(a.section, 40);
@@ -214,5 +214,5 @@ export async function request(a: z.infer<typeof requestInput>) {
     title: `${fullName} asked for a ${what.toLowerCase()}`,
     body: [phone, email].filter(Boolean).join(" · ") || "Open the Hub inbox",
     url: `/inbox?open=${id}`,
-  }).catch(() => null);
+  }, "leads").catch(() => null);
 }

@@ -197,6 +197,27 @@
       "when": 1796639703747,
       "tag": "0027_fub_connections",
       "breakpoints": true
+    },
+    {
+      "idx": 28,
+      "version": "7",
+      "when": 1796649298169,
+      "tag": "0028_dotloop",
+      "breakpoints": true
+    },
+    {
+      "idx": 29,
+      "version": "7",
+      "when": 1796650081763,
+      "tag": "0029_notifications",
+      "breakpoints": true
+    },
+    {
+      "idx": 30,
+      "version": "7",
+      "when": 1796652386935,
+      "tag": "0030_followup_reminders",
+      "breakpoints": true
     }
   ]
 }

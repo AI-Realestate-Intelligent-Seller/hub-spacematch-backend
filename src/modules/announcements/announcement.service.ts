@@ -1,11 +1,10 @@
 // Announcements rules (was convex/announcements.ts). Admins and ops post and pin; the author or an
 // admin can delete. Other modules post through postAnnouncement() (e.g. automatic team news later).
 import { config } from "../../config/index.js";
-import { type PushMessage, sendPush } from "../../integrations/push/push.client.js";
+import type { PushMessage } from "../../integrations/push/push.client.js";
 import type { AuthUser } from "../../types/auth.js";
-import { logger } from "../../utils/logger.js";
 import { forbidden, notFound } from "../../utils/http-error.js";
-import { enqueue } from "../jobs/job.service.js";
+import { type Category, notify, notifyEveryone } from "../notifications/notification.service.js";
 import * as repo from "./announcement.repository.js";
 import type { PostInput } from "./announcement.validation.js";
 
@@ -29,7 +28,8 @@ export async function postAnnouncement(author: { email: string; name: string }, 
     authorEmail: author.email.toLowerCase(),
     authorName: author.name,
   });
-  if (a.notify) await enqueue("push.announce", { announcementId: row.id });
+  // Sent now (not queued): the local job runner only ticks every 10 minutes. notifyEveryone never throws.
+  if (a.notify) await notifyEveryone("announcements", { title: row.title || `SpaceMatch · ${row.authorName}`, body: row.body, url: "/announcements" });
   return row;
 }
 
@@ -65,25 +65,14 @@ export async function unsubscribe(endpoint: string) {
 
 // ---------- Web Push (jobs "push.announce" and "push.toEmail") ----------
 
-async function deliver(targets: Awaited<ReturnType<typeof repo.listSubscriptions>>, msg: PushMessage, ttl: number) {
-  if (!targets.length) return { sent: 0, total: 0 };
-  const r = await sendPush(targets, msg, ttl);
-  if (!r.configured) {
-    logger.info("Push skipped: VAPID keys are not set");
-    return { sent: 0, total: targets.length };
-  }
-  await repo.deleteSubscriptions(r.gone);
-  return { sent: r.sent, total: targets.length };
-}
-
-/** A new announcement to every device that turned notifications on. */
+/** A new announcement to every device that turned notifications on (unless they muted announcements). */
 export async function pushAnnouncement(announcementId: string) {
   const row = await repo.findAnnouncement(announcementId);
-  if (!row) return { sent: 0, total: 0 };
-  return deliver(await repo.listSubscriptions(), { title: row.title || `SpaceMatch · ${row.authorName}`, body: row.body, url: "/announcements" }, 86_400);
+  if (!row) return { sent: 0, devices: 0 };
+  return notifyEveryone("announcements", { title: row.title || `SpaceMatch · ${row.authorName}`, body: row.body, url: "/announcements" });
 }
 
-/** One person's devices (open-house host found, a client's note or review click, …). */
-export async function pushToEmail(email: string, msg: PushMessage) {
-  return deliver(await repo.listSubscriptions(email.toLowerCase()), msg, 3600);
+/** One person's devices (kept for older callers; new code calls notify() with its category). */
+export async function pushToEmail(email: string, msg: PushMessage, category: Category = "team") {
+  return notify(email, category, msg);
 }

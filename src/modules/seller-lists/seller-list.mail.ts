@@ -30,7 +30,7 @@ async function mail(to: string, subject: string, title: string, body: string, ro
   if (r.status === "failed") logger.warn("seller list mail failed", { tag, error: r.error });
 }
 
-const push = (email: string, title: string, body: string, url: string) => pushToEmail(email, { title, body, url }).catch(() => null);
+const push = (email: string, title: string, body: string, url: string) => pushToEmail(email, { title, body, url }, "orders").catch(() => null);
 
 export type NotifyKind = "free" | "delivered" | "billed" | "sent" | "rejected" | "failed";
 

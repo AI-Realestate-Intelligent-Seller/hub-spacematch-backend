@@ -6,7 +6,9 @@ import { notifyCampaign } from "../modules/mailers/mail-order.mail.js";
 import { runCollect, runRenderPdf } from "../modules/cma-builder/cma-builder.jobs.js";
 import { JOB_COLLECT, JOB_RENDER_PDF, JOB_ENRICH_COMPARABLES, runComparableEnrichment } from "../modules/cma-builder/cma-builder.service.js";
 import { pushAnnouncement, pushToEmail } from "../modules/announcements/announcement.service.js";
+import type { Category } from "../modules/notifications/notification.service.js";
 import { notifyFormReceived } from "../modules/forms/form.mail.js";
+import { JOB_DOTLOOP_SYNC, syncByEmail as dotloopSync } from "../modules/dotloop/dotloop.service.js";
 import { JOB_FUB_PUSH, pushLead as fubPushLead, queueLeadCopy as queueFubCopy } from "../modules/fub/fub.service.js";
 import type { JobHandler } from "../modules/jobs/job.service.js";
 import { retryReelsAction, syncListingJob } from "../modules/listing-social/listing-social.service.js";
@@ -26,6 +28,7 @@ export const jobHandlers: Record<string, JobHandler> = {
     await notifyFormReceived(str(p.submissionId));
   },
   [JOB_FUB_PUSH]: p => fubPushLead(str(p.submissionId)),
+  [JOB_DOTLOOP_SYNC]: p => dotloopSync(str(p.email)),
   "desk.notice": p => notifyDesk(str(p.id), str(p.kind), str(p.token) || null),
   // Reels service calls that failed when the listing changed (retried here).
   "reels.archive": p => retryReelsAction("archive", str(p.propertyId)),
@@ -45,7 +48,7 @@ export const jobHandlers: Record<string, JobHandler> = {
 
   // Web Push to phones/browsers that turned notifications on (skipped while VAPID keys are unset).
   "push.announce": async p => void (await pushAnnouncement(str(p.announcementId))),
-  "push.toEmail": async p => void (await pushToEmail(str(p.email), { title: str(p.title), body: str(p.body), url: str(p.url) || "/" })),
+  "push.toEmail": async p => void (await pushToEmail(str(p.email), { title: str(p.title), body: str(p.body), url: str(p.url) || "/" }, (str(p.category) || "team") as Category)),
 
   // Find the listing's seller among the Lofty leads (read-only; never writes to Lofty).
   // New listing: queue its Neighborhood & marketing plan (the build itself runs in the worker).

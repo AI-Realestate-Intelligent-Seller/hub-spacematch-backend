@@ -3,6 +3,7 @@ import { esc, hubLink, shell, table, textTable } from "../../integrations/email/
 import { sendMail } from "../../integrations/email/mailer.js";
 import { streetOf } from "../../shared/ad-kit.js";
 import type { AdOrderRow } from "./ad-order.model.js";
+import { notify } from "../notifications/notification.service.js";
 
 export const TIER_NAME: Record<string, string> = { essential: "Essential", signature: "Signature", luxury: "Luxury" };
 const money = (n: number) => `$${n.toLocaleString("en-US")}`;
@@ -31,6 +32,7 @@ export async function mailNewOrder(o: AdOrderRow, to: string[]) {
       tag: "ad-order:new",
     });
   }
+  await notify(to, "team", { title: `Ad order to approve: ${streetOf(o.address)}`, body: `${o.agentName} · ${money(o.total)}`, url: "/ad-orders" });
 }
 
 /** To the agent (and whoever ordered, plus ops for pay-at-closing): approved or declined. */
@@ -53,4 +55,9 @@ export async function mailDecision(o: AdOrderRow, to: string[]) {
       tag: "ad-order:decision",
     });
   }
+  await notify(to, "listings", {
+    title: ok ? `Ads approved: ${streetOf(o.address)}` : `Ad order declined: ${streetOf(o.address)}`,
+    body: ok ? "The ad kit is on the listing's Ads & web tab." : (o.adminNote ?? "An admin declined this order."),
+    url: o.listingId ? `/listings/${o.listingId}` : "/ad-orders",
+  });
 }

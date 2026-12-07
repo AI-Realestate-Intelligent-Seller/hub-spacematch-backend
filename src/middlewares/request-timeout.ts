@@ -8,7 +8,7 @@ import { logger } from "../utils/logger.js";
 export const REQUEST_TIMEOUT_MS = 20_000;
 /** Routes that read social links through the Reels service can take minutes (its guide: 300 s),
  *  and the team Today refresh, which reads Lofty for several agents in a row. */
-const LONG_ROUTES = [/\/social\/fetch$/, /\/cron\//, /^\/api\/v1\/today\/refresh$/]; // team Today refresh reads several agents
+const LONG_ROUTES = [/\/social\/fetch$/, /\/cron\//, /^\/api\/v1\/today\/refresh$/, /^\/api\/v1\/dotloop\/sync$/]; // team Today refresh reads several agents
 const LONG_TIMEOUT_MS = 300_000;
 
 export function requestTimeout(req: Request, res: Response, next: NextFunction) {

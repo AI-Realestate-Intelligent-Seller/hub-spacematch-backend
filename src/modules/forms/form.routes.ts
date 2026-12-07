@@ -11,6 +11,7 @@ import { enqueue } from "../jobs/job.service.js";
 import { listingInfoById, manageableListing } from "../listings/listing.service.js";
 import { findActiveUser, listAssignableAgents } from "../users/user.service.js";
 import { formById, formTitleOf } from "./form-catalog.js";
+import { pushFormReceived } from "./form.mail.js";
 import { formSubmissions as submissions, type FormSubmission } from "./form.model.js";
 
 const id = z.string().min(1).max(120);
@@ -101,7 +102,7 @@ formRoutes.post("/:formId/submissions", async (req, res) => {
     ? (await listAssignableAgents()).find(a => a.name === answers.toAgent)
     : undefined;
   const recipient = handoff ?? agent;
-  await getOrm().transaction(async db => {
+  const savedId = await getOrm().transaction(async db => {
     const [saved] = await db.insert(submissions).values({
       id: input.submissionId,
       formId,
@@ -117,7 +118,9 @@ formRoutes.post("/:formId/submissions", async (req, res) => {
       isLead: def.lead ?? false,
     }).onConflictDoNothing().returning({ id: submissions.id });
     if (saved) await enqueue("forms.received", { submissionId: saved.id }, new Date(), db);
+    return saved?.id;
   });
+  if (savedId) await pushFormReceived(savedId);
   res.json({ ok: true });
 });
 
@@ -190,5 +193,6 @@ formRoutes.put("/inbox/:id/agent", async (req, res) => {
     .where(and(visible(actor), eq(submissions.id, id.parse(req.params.id)))).returning();
   if (!row) throw notFound();
   await enqueue("forms.received", { submissionId: row.id });
+  await pushFormReceived(row.id);
   res.json(rowView(row));
 });

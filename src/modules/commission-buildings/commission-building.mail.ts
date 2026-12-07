@@ -1,6 +1,7 @@
 // One short email to admins/ops when a building needs their stamp or an agent reports a change.
 import { hubLink, shell, table, textTable } from "../../integrations/email/layout.js";
 import { sendMail } from "../../integrations/email/mailer.js";
+import { notify } from "../notifications/notification.service.js";
 import type { CommissionBuildingRow } from "./commission-building.model.js";
 
 export async function mailStaff(b: CommissionBuildingRow, kind: "added" | "reported", staff: string[]) {
@@ -36,4 +37,5 @@ export async function mailStaff(b: CommissionBuildingRow, kind: "added" | "repor
       tag: `commission-building:${kind}`,
     });
   }
+  await notify(staff, "team", { title, body: b.name ?? "", url: `/commission-rentals?b=${b.id}${noPay ? "&list=nopay" : ""}` });
 }

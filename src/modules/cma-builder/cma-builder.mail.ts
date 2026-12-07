@@ -1,6 +1,7 @@
 // Agent notifications for the CMA Builder. Sellers are never emailed from here: they see a CMA only
 // after the agent publishes it (on their page and in the weekly report).
 import { esc, hubLink, shell, table, textTable } from "../../integrations/email/layout.js";
+import { notify } from "../notifications/notification.service.js";
 import { sendMail } from "../../integrations/email/mailer.js";
 
 const money = (n: number | null | undefined) => (n == null ? "–" : `$${Math.round(n).toLocaleString("en-US")}`);
@@ -20,6 +21,7 @@ export async function mailReadyForReview(a: { to: string; listingId: string; add
     text: `${title}\n\n${textTable(rows)}\n\nOpen CMA Builder: ${link}`,
     tag: "cma-builder:ready",
   });
+  await notify(a.to, "cma", { title: `CMA ready for review: ${a.address}`, body: `Version ${a.version} · ${a.soldCount} sold comps`, url: `/listings/${a.listingId}` });
 }
 
 export async function mailCollectionFailed(a: { to: string; listingId: string; address: string; message: string }) {
@@ -31,6 +33,7 @@ export async function mailCollectionFailed(a: { to: string; listingId: string; a
     text: `CMA collection stopped\n\n${a.message}\n\nOpen CMA Builder: ${link}`,
     tag: "cma-builder:failed",
   });
+  await notify(a.to, "cma", { title: `CMA stopped: ${a.address}`, body: a.message, url: `/listings/${a.listingId}` });
 }
 
 export async function mailMarketChanged(a: { to: string; listingId: string; address: string; previous: number; next: number; changePct: number; newSales: number }) {
@@ -48,5 +51,10 @@ export async function mailMarketChanged(a: { to: string; listingId: string; addr
     html: shell("The weekly CMA refresh found a change", `<p style="margin:0 0 12px">A new draft is waiting for your review. Nothing changes for your seller until you publish it.</p>${table(rows)}`, { href: link, label: "Review the draft" }),
     text: `The weekly CMA refresh found a change\n\n${textTable(rows)}\n\nReview: ${link}`,
     tag: "cma-builder:market-changed",
+  });
+  await notify(a.to, "cma", {
+    title: `Market moved ${a.changePct > 0 ? "+" : ""}${a.changePct.toFixed(1)}%: ${a.address}`,
+    body: `${a.newSales} new sale${a.newSales === 1 ? "" : "s"} nearby. A new CMA draft is ready to review.`,
+    url: `/listings/${a.listingId}`,
   });
 }

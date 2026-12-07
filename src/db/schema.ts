@@ -33,3 +33,5 @@ export * from "../modules/today/today.model.js";
 export * from "../modules/new-leads/new-leads.model.js";
 export * from "../modules/growth-score/growth-score.model.js";
 export * from "../modules/fub/fub.model.js";
+export * from "../modules/dotloop/dotloop.model.js";
+export * from "../modules/notifications/notification.model.js";

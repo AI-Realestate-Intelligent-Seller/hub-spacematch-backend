@@ -2,7 +2,7 @@
 // Anyone adds a slot or hosts an open one; whoever added it (or admins/ops) can remove it.
 import type { AuthUser } from "../../types/auth.js";
 import { badRequest, conflict, forbidden, notFound } from "../../utils/http-error.js";
-import { enqueue } from "../jobs/job.service.js";
+import { notify } from "../notifications/notification.service.js";
 import { listingForOpenHouse, openHouseListings } from "../listings/listing.service.js";
 import * as repo from "./open-house.repository.js";
 import { type AddOpenHouseInput, chicagoDate } from "./open-house.validation.js";
@@ -53,7 +53,7 @@ export async function claimOpenHouse(actor: AuthUser, id: string, claim: boolean
     const updated = (await repo.updateOpenHouse(id, { hostEmail: me, hostName: nameOf(actor) }))!;
     // Tell whoever added it (phone/browser notification).
     if (s.createdByEmail !== me) {
-      await enqueue("push.toEmail", { email: s.createdByEmail, title: `${nameOf(actor)} will host your open house`, body: `${s.address} · ${s.date} ${s.start}–${s.end}`, url: "/open-houses" });
+      await notify(s.createdByEmail, "team", { title: `${nameOf(actor)} will host your open house`, body: `${s.address} · ${s.date} ${s.start}–${s.end}`, url: "/open-houses" });
     }
     return updated;
   }

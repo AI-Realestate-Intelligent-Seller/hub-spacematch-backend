@@ -102,6 +102,14 @@ export const config = {
     system: env.FUB_SYSTEM,
     systemKey: env.FUB_SYSTEM_KEY,
   },
+  dotloop: {
+    clientId: env.DOTLOOP_CLIENT_ID,
+    clientSecret: env.DOTLOOP_CLIENT_SECRET,
+    redirectUri: env.DOTLOOP_REDIRECT_URI,
+    get isConfigured() {
+      return Boolean(env.DOTLOOP_CLIENT_ID && env.DOTLOOP_CLIENT_SECRET);
+    },
+  },
   lofty: {
     key: env.LOFTY_API_KEY,
     url: env.LOFTY_API_URL.replace(/\/+$/, ""),
@@ -113,6 +121,12 @@ export const config = {
   growth: {
     emails: env.GROWTH_EMAILS === "on",
     reportTo: env.GROWTH_REPORT_TO.toLowerCase(),
+  },
+
+  followUps: {
+    push: env.FOLLOWUP_REMINDERS !== "off",
+    email: env.FOLLOWUP_REMINDERS === "on",
+    summaryTo: env.FOLLOWUP_SUMMARY_TO.split(",").map(e => e.trim().toLowerCase()).filter(Boolean),
   },
 
   newLeads: {

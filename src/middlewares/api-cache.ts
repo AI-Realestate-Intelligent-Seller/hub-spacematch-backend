@@ -26,7 +26,7 @@ type Pending = Policy & { checked?: boolean };
 const NEVER: RegExp[] = [
   /^\/(health|cron|auth|cma-worker)(\/|$)/, // status checks, scheduled tasks, sign-in, worker (key auth)
   /^\/public\/mailers\//, // QR landing: every open records a scan
-  /^\/(drive\/(connect|callback|picker)|google-mail\/callback)$/, // Google sign-in hand-offs and tokens
+  /^\/(drive\/(connect|callback|picker)|google-mail\/callback|dotloop\/(connect|callback))$/, // OAuth hand-offs and tokens
 ];
 
 /** No sign-in: one cached copy per URL (token links only read; their opens are separate POSTs). */
@@ -46,6 +46,7 @@ const PUBLIC: [RegExp, Policy][] = [
 const LIVE_TTL = 5;
 const LIVE: RegExp[] = [
   /^\/listings\/[^/]+\/(cma\/status|plan|social)$/,
+  /^\/dotloop\/(me|connections)$/,
   /^\/cma-reports(\/|$)/,
   /^\/seller-lists\/(mine|orders|lob-month|[^/]+\/mail)$/,
   /^\/reel-studio\/(orders|queue|ledger|broll|drive|my-voice|assets)(\/|$)/,
@@ -62,7 +63,7 @@ const TTL: Record<string, number> = {
   users: 60, team: 30, settings: 60, vendors: 60, "commission-buildings": 60, announcements: 30,
   "help-requests": 20, feedback: 30, "email-templates": 60, "market-me": 30, "past-clients": 30,
   "seller-lists": 30, mailers: 20, "reel-studio": 60, "tool-setup": 60, why: 30,
-  learning: 60, "growth-score": 60, today: 60, "new-leads": 30, fub: 30, "google-mail": 30, drive: 30,
+  learning: 60, "growth-score": 60, today: 60, "new-leads": 30, fub: 30, dotloop: 30, notifications: 15, "google-mail": 30, drive: 30,
 };
 const STATIC = /^\/reel-studio\/music$/; // built-in list
 
@@ -90,6 +91,8 @@ const AFFECTS: Record<string, readonly string[]> = {
   "new-leads": ["today"],
   "google-mail": ["listings"],
   "voice-fill": [],
+  dotloop: ["today", "listings"],
+  notifications: [],
   // public routes: /public/<x> writes belong to these resources
   reviews: ["market-me"], appointments: ["desk", "today"], "public-mailers": ["mailers", "seller-lists"],
 };

@@ -62,6 +62,14 @@
       "schedule": "0 21 * * *"
     },
     {
+      "path": "/api/v1/cron/followups-morning",
+      "schedule": "0 13 * * *"
+    },
+    {
+      "path": "/api/v1/cron/followups-afternoon",
+      "schedule": "0 22 * * *"
+    },
+    {
       "path": "/api/v1/cron/new-leads-sync",
       "schedule": "*/5 * * * *"
     },
@@ -84,6 +92,10 @@
     {
       "path": "/api/v1/cron/adoption-monday",
       "schedule": "30 13 * * 1"
+    },
+    {
+      "path": "/api/v1/cron/dotloop-sync",
+      "schedule": "30 */4 * * *"
     }
   ]
 }

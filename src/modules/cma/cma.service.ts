@@ -7,7 +7,7 @@ import type { AuthUser } from "../../types/auth.js";
 import { badRequest, conflict, forbidden, notFound } from "../../utils/http-error.js";
 import { newId } from "../../utils/id.js";
 import { listEmailsByRoles } from "../users/user.service.js";
-import { mailApprovalNeeded } from "./cma.mail.js";
+import { mailApprovalNeeded, notifyAgentStatus } from "./cma.mail.js";
 import type { CmaAttachment, CmaRequestRow } from "./cma.model.js";
 import * as repo from "./cma.repository.js";
 import type { RequestInput } from "./cma.validation.js";
@@ -297,6 +297,8 @@ export async function workerSetStatus(a: { id: string; status: string; statusNot
     }
   }
   await repo.updateRequest(id, patch);
+  // Tell the agent once, when the status really changes (a re-sent status is quiet).
+  if (patch.status !== r.status) await notifyAgentStatus(r, String(patch.status), a.statusNote);
   return { ok: true };
 }
 

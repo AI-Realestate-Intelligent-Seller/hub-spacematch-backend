@@ -2,6 +2,7 @@
 import { esc, hubLink, shell, table, textTable } from "../../integrations/email/layout.js";
 import { sendMail } from "../../integrations/email/mailer.js";
 import { HELP_STATUS_LABEL } from "../../shared/help-due.js";
+import { notify } from "../notifications/notification.service.js";
 import type { HelpRequestRow } from "./help.model.js";
 
 const URGENCY: Record<string, string> = { now: "Urgent — within the hour", today: "Today", week: "This week" };
@@ -27,6 +28,11 @@ export async function mailNewRequest(r: HelpRequestRow) {
     text: `${title}\n\n${textTable(rows)}\n\nOpen help requests: ${hubLink("/help")}`,
     tag: "help:new",
   });
+  await notify(r.toEmail, "team", {
+    title: `${r.urgency === "now" ? "URGENT · " : ""}${r.fromName} needs help`,
+    body: r.topic + (r.details ? ` · ${r.details}` : ""),
+    url: "/help",
+  });
 }
 
 /** To the agent: their request moved. */
@@ -50,4 +56,5 @@ export async function mailStatusChange(r: HelpRequestRow, note: string) {
     text: `${title}\n\n${textTable(rows)}\n\nOpen help requests: ${hubLink("/help")}`,
     tag: "help:status",
   });
+  await notify(r.fromEmail, "team", { title: `Help request ${label.toLowerCase()}`, body: `${r.topic}${note ? ` · ${note}` : ""}`, url: "/help" });
 }

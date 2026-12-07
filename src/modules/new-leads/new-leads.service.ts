@@ -111,7 +111,7 @@ async function replyAlert(a: { id: string; name: string; text: string; source: s
     await sendMail({ to, subject: `💬 ${a.name} replied: "${a.text.slice(0, 60)}"`, text: `${a.name} replied: "${a.text.slice(0, 300)}"\n${url}`, html, tag: "new-leads.reply" }).catch(e =>
       logger.warn("new-leads: alert mail failed", { error: String(e) }),
     );
-    await pushToEmail(to, { title: `${a.name} replied`, body: `"${a.text.slice(0, 120)}" · call now`, url: path }).catch(() => null);
+    await pushToEmail(to, { title: `${a.name} replied`, body: `"${a.text.slice(0, 120)}" · call now`, url: path }, "leads").catch(() => null);
   }
 }
 

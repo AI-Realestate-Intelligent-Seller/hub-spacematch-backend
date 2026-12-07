@@ -39,7 +39,7 @@ async function notify(payload: Record<string, unknown>) {
   const url = `${config.appUrl}/reels?tab=${tab}`;
   const result = await sendMail({ to, subject, text: `${subject}\n\nOpen Reel Studio: ${url}`, html: `<p>Open Reel Studio to review this update.</p><p><a href="${url}">Open Reel Studio</a></p>`, tag: `reel:${event}` });
   if (result.status === "failed") throw new Error(result.error);
-  await pushToEmail(to, { title: subject, body: "Open Reel Studio to review this update.", url: `/reels?tab=${tab}` });
+  await pushToEmail(to, { title: subject, body: "Open Reel Studio to review this update.", url: `/reels?tab=${tab}` }, "orders");
 }
 
 /** A short, readable cause for the order card ("Error: " prefix and stack removed). */

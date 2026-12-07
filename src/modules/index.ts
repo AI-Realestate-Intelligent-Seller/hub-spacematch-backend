@@ -39,6 +39,8 @@ import { todayRoutes } from "./today/today.routes.js";
 import { newLeadsRoutes } from "./new-leads/new-leads.routes.js";
 import { growthScoreRoutes } from "./growth-score/growth-score.routes.js";
 import { fubRoutes } from "./fub/fub.routes.js";
+import { dotloopRoutes } from "./dotloop/dotloop.routes.js";
+import { notificationRoutes } from "./notifications/notification.routes.js";
 
 export function moduleRoutes(): Router {
   const router = Router();
@@ -88,6 +90,8 @@ export function moduleRoutes(): Router {
   router.use("/today", todayRoutes); // Home "Today" from Lofty (read-only)
   router.use("/new-leads", newLeadsRoutes); // New Leads tracker (Lofty read-only)
   router.use("/growth-score", growthScoreRoutes); // Growth Score cards + staff ranking
+  router.use("/notifications", notificationRoutes); // phone / browser notifications (Web Push)
+  router.use("/dotloop", dotloopRoutes); // the agent's own dotloop (read-only loops)
   router.use("/fub", fubRoutes); // the agent's own Follow Up Boss (copies Hub leads into it)
 
   return router;

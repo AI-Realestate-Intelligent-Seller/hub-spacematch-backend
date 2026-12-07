@@ -2,6 +2,7 @@
 import { esc, hubLink, shell, table, textTable } from "../../integrations/email/layout.js";
 import { sendMail } from "../../integrations/email/mailer.js";
 import { FEEDBACK_STATUS } from "../../shared/feedback-defs.js";
+import { notify } from "../notifications/notification.service.js";
 import type { FeedbackRow } from "./feedback.model.js";
 
 const AGENT_LINE: Record<string, string> = {
@@ -25,6 +26,7 @@ export async function mailAgent(r: FeedbackRow) {
     text: `${title}\n\n${line}\n\n${textTable(rows)}\n\nSee all ideas: ${hubLink("/feedback")}`,
     tag: "feedback:decision",
   });
+  await notify(r.fromEmail, "team", { title: `Your Hub idea: ${label}`, body: r.decisionNote ? `${r.title} · ${r.decisionNote}` : r.title, url: "/feedback" });
 }
 
 /** To admins: an agent is blocked by something broken. */
@@ -41,4 +43,5 @@ export async function mailBlocking(r: FeedbackRow, admins: string[]) {
       tag: "feedback:blocking",
     });
   }
+  await notify(admins, "team", { title: `Blocked: ${r.fromName} can't work`, body: r.title, url: "/feedback" });
 }

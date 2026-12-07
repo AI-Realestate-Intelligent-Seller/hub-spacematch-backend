@@ -203,6 +203,12 @@ const EnvSchema = z.object({
   // identify the Hub to FUB if SpaceMatch registers as a FUB "system" (X-System / X-System-Key headers).
   FUB_SYSTEM: optionalString,
   FUB_SYSTEM_KEY: optionalString,
+  // dotloop (read-only for now): each agent connects their own dotloop in Settings (OAuth). Client id/secret
+  // come from dotloop after the API application is approved (dotloop.com/developers).
+  DOTLOOP_CLIENT_ID: optionalString,
+  DOTLOOP_CLIENT_SECRET: optionalString,
+  // Must match the redirect URL registered with dotloop. Default: APP_URL + /api/v1/dotloop/callback.
+  DOTLOOP_REDIRECT_URI: optionalUrl,
   // New Leads reply alerts (email + push). Off unless "on", so local tests never email the team.
   NEW_LEADS_ALERTS: z.enum(["on", "off"]).default("off"),
   // Who gets them (comma-separated). Default: Michael, Cristina (smm@), Anthony (tc@).
@@ -210,6 +216,11 @@ const EnvSchema = z.object({
   // Growth Score monthly emails (ranking to GROWTH_REPORT_TO + each agent's card). Off unless "on".
   GROWTH_EMAILS: z.enum(["on", "off"]).default("off"),
   GROWTH_REPORT_TO: z.email().default("michael@spacematchinc.com"),
+  // Follow-up reminders from the Home "Today" (Lofty, read-only): ~8am list + ~5pm nudge per agent,
+  // and a morning team summary. "push" = phone/browser only, "on" = push + email. Off by default.
+  FOLLOWUP_REMINDERS: z.enum(["on", "push", "off"]).default("off"),
+  // Who gets the morning team summary (comma-separated).
+  FOLLOWUP_SUMMARY_TO: z.string().default("michael@spacematchinc.com"),
 
   // YouTube Data API v3 (finds a listing's Short on the brokerage channel and reads its views).
   YOUTUBE_API_KEY: optionalString,

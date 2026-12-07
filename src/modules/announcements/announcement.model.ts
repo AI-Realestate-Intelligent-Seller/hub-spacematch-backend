@@ -30,6 +30,8 @@ export const pushSubscriptions = pgTable(
     endpoint: text().notNull(),
     p256dh: text().notNull(),
     auth: text().notNull(),
+    device: text(), // "Chrome on Android" (from the browser), shown in Settings and the admin panel
+    lastSentAt: timestamp({ withTimezone: true }), // last notification delivered to this device
     createdAt: timestamp({ withTimezone: true }).notNull().defaultNow(),
     updatedAt: timestamp({ withTimezone: true })
       .notNull()

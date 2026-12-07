@@ -74,7 +74,7 @@ export async function notifyDrop(o: SellerListOrder, d: MailDrop, campaigns: Mai
         mine,
         "mail-order:ready",
       );
-      await pushToEmail(o.agentEmail, { title: "Your postcards are ready", body: `${d.cards} cards · ${money(d.amount)} · ZIP ${zips}`, url: "/seller-lists?tab=mine" }).catch(() => null);
+      await pushToEmail(o.agentEmail, { title: "Your postcards are ready", body: `${d.cards} cards · ${money(d.amount)} · ZIP ${zips}`, url: "/seller-lists?tab=mine" }, "orders").catch(() => null);
       return;
     }
     const test = campaigns.some(c => c.lobMode !== "live");

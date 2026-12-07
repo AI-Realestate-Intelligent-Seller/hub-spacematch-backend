@@ -1,6 +1,7 @@
 // Seller Launch Portal emails (was convex/listingMail.ts): feedback-to-review alert, "seller approved
 // the plan", Monday numbers reminder (agents), Tuesday nudge (ops), Monday weekly report (sellers).
 import { esc, hubLink, shell, table, textTable } from "../../integrations/email/layout.js";
+import { notify } from "../notifications/notification.service.js";
 import { sendMail } from "../../integrations/email/mailer.js";
 
 /** To the listing agent: ShowingTime feedback is waiting for review (hidden from the seller until published). */
@@ -14,6 +15,7 @@ export async function mailFeedbackToReview(l: { id: string; address: string; age
     text: `${title}\n\n${line}\n${pending} item(s) waiting.\n\nReview feedback: ${hubLink(`/listings/${l.id}`)}`,
     tag: "listing:feedback-to-review",
   });
+  await notify(l.agentEmail, "listings", { title: `New showing feedback: ${l.address}`, body: `${pending} item(s) to review before your seller sees them.`, url: `/listings/${l.id}` });
 }
 
 /** To the listing agent: the seller tapped "Approve plan". */
@@ -30,6 +32,7 @@ export async function mailPlanApproved(l: { id: string; address: string; agentEm
     text: `${title}\n\nThe seller for ${l.address} approved what we'd do next:\n${titles.map(t => `- ${t}`).join("\n")}\n\nOpen the listing: ${hubLink(`/listings/${l.id}`)}`,
     tag: "listing:plan-approved",
   });
+  await notify(l.agentEmail, "listings", { title: `Seller approved the plan: ${l.address}`, body: titles.join(" · ").slice(0, 170), url: `/listings/${l.id}` });
 }
 
 export type DigestRow = {
