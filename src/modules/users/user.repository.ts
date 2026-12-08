@@ -31,7 +31,7 @@ export async function listUsers(filter: { role?: Role; status?: Status }): Promi
 
 export async function updateUser(
   id: string,
-  patch: Partial<Pick<UserRow, "name" | "phone" | "title" | "licenseNo" | "bio" | "photoKey" | "driveFolderId" | "role" | "status" | "removedAt" | "lastLoginAt" | "addedBy" | "onboardedAt" | "tourCompletedAt">>,
+  patch: Partial<Pick<UserRow, "name" | "phone" | "title" | "licenseNo" | "bio" | "photoKey" | "driveFolderId" | "role" | "status" | "removedAt" | "lastLoginAt" | "addedBy" | "onboardedAt" | "tourCompletedAt" | "deletionRequestedAt" | "deletionReason">>,
 ): Promise<UserRow | undefined> {
   const [row] = await getOrm().update(users).set(patch).where(eq(users.id, id)).returning();
   // Role, status, name… are in the cached signed-in user: drop it (a login time alone changes nothing there).
@@ -138,4 +138,35 @@ export async function expireAccessLinks(email: string): Promise<void> {
     .update(userAccessLinks)
     .set({ usedAt: new Date() })
     .where(and(eq(userAccessLinks.email, email.toLowerCase()), isNull(userAccessLinks.usedAt)));
+}
+
+/** Permanent delete: the person's own data, then the user row (sessions, logins, FUB/dotloop connections,
+ *  past clients… go with it by foreign key; team records keep their name/email). */
+export async function deletePersonalData(userId: string, email: string): Promise<void> {
+  const e = email.toLowerCase();
+  const [{ pushSubscriptions }, { notificationPrefs }, { driveConnections }] = await Promise.all([
+    import("../announcements/announcement.model.js"),
+    import("../notifications/notification.model.js"),
+    import("../drive/drive.model.js"),
+  ]);
+  await getOrm().transaction(async tx => {
+    await tx.delete(pushSubscriptions).where(eq(pushSubscriptions.userEmail, e));
+    await tx.delete(notificationPrefs).where(eq(notificationPrefs.userEmail, e));
+    await tx.delete(driveConnections).where(and(eq(driveConnections.userEmail, e), eq(driveConnections.kind, "agent")));
+    await tx.delete(userAccessLinks).where(eq(userAccessLinks.email, e));
+    await tx.delete(userInvitations).where(eq(userInvitations.email, e));
+    await tx.delete(users).where(eq(users.id, userId));
+  });
+  await forgetUserSessions(userId);
+}
+
+/** Claims the welcome email for this user: true only the first time (so it is never sent twice). */
+export async function claimWelcome(userId: string): Promise<UserRow | undefined> {
+  const [row] = await getOrm().update(users).set({ welcomeSentAt: new Date() })
+    .where(and(eq(users.id, userId), isNull(users.welcomeSentAt))).returning();
+  return row;
+}
+
+export async function unclaimWelcome(userId: string): Promise<void> {
+  await getOrm().update(users).set({ welcomeSentAt: null }).where(eq(users.id, userId));
 }

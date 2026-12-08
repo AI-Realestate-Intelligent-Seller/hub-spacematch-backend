@@ -1,6 +1,7 @@
 // "Your ad campaigns" per listing (was convex/listingAds.ts). Agents type Meta/Google/Lofty numbers;
 // sellers see results only, never spend or budget. Google Analytics (website card) and the Meta /
-// Google Ads feeds are later integrations; until then the website card says it isn't connected.
+// Google Ads feeds fill cards automatically once their keys are set (listing-ad.feeds.ts).
+import { gaConfigured } from "../../integrations/ads/ga4.client.js";
 import { addressKey } from "../../shared/launch-steps.js";
 import type { AuthUser } from "../../types/auth.js";
 import { manageableListing } from "../listings/listing.service.js";
@@ -52,7 +53,7 @@ export async function forListing(actor: AuthUser, listingId: string) {
   return {
     rows: rows.map(agentRow),
     webMatch: matchInfo(l),
-    webConnected: false, // Google Analytics comes with the integrations step
+    webConnected: gaConfigured(),
     // Street without the suffix, as agents should put it in campaign names ("2147 W Thomas").
     street: (l.address.split(",")[0] ?? "").replace(/\s+(st|street|ave|avenue|rd|road|blvd|dr|drive|ct|court|pl|place|ln|lane|pkwy|ter|way)\.?$/i, "").trim(),
     webRefreshing: false,

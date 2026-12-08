@@ -2,7 +2,7 @@ import { bigint, index, integer, jsonb, pgTable, text, timestamp } from "drizzle
 
 /** audio: keep or mute this clip's own sound; volume 0–2 (1 = as recorded); trim = the part of the clip to use (seconds). */
 export type Clip = { id: string; name: string; role?: string; keys?: string[]; driveId?: string; audio?: "keep" | "mute"; volume?: number; trim?: { start: number; end: number } };
-export type Payment = { code: string; amount: number; kind: "order" | "revision"; status: "awaiting" | "sent" | "confirmed"; sentAt?: number; confirmedAt?: number; confirmedBy?: string; note?: string; test?: boolean };
+export type Payment = { code: string; amount: number; kind: "order" | "revision"; status: "awaiting" | "sent" | "confirmed"; sentAt?: number; confirmedAt?: number; confirmedBy?: string; method?: string; note?: string; test?: boolean }; // method: "card" when paid by Stripe
 export type Caption = { i: number; start: number; end: number; text: string };
 export type Revision = { note: string; at?: number; paid: boolean; kind?: "captions" | "effects"; edits?: { i: number; text: string }[]; effects?: EditEffects };
 export type Output = { format: string; key: string; version: number; size?: number; previewKey?: string };

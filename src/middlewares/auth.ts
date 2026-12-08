@@ -8,9 +8,26 @@ import { serveCachedForUser } from "./api-cache.js";
 import { ROLES, type Role } from "../types/auth.js";
 import { forbidden, serviceUnavailable, unauthorized } from "../utils/http-error.js";
 
+// Admin "View as" (modules/users/view-as.service): the tab sends this header with the admin's own sign-in cookie;
+// the token must belong to that admin. req.user then becomes the viewed account, read-only.
+const VIEW_AS_HEADER = "x-view-as";
+const READ_METHODS = new Set(["GET", "HEAD", "OPTIONS"]);
+
 export async function requireAuth(req: Request, res: Response, next: NextFunction) {
   // Several routers share a path (/listings has four): check the session once per request.
-  if (!req.user) await loadUser(req);
+  if (!req.user) {
+    await loadUser(req);
+    const token = req.headers[VIEW_AS_HEADER];
+    if (typeof token === "string" && token) {
+      const { resolveViewAs } = await import("../modules/users/view-as.service.js");
+      const admin = req.user!;
+      const { user, session } = await resolveViewAs(token, admin);
+      req.user = user;
+      req.viewAs = { sessionId: session.id, adminId: admin.id, adminEmail: admin.email };
+      res.setHeader("x-view-as", "1");
+    }
+  }
+  if (req.viewAs && !READ_METHODS.has(req.method)) throw forbidden("You're viewing this account (view only). Nothing can be changed.");
   // Signed-in GET with a cached response (middlewares/api-cache): send it and stop here.
   if (await serveCachedForUser(req, res)) return;
   next();

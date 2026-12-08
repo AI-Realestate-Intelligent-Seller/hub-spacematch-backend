@@ -209,10 +209,40 @@ const EnvSchema = z.object({
   DOTLOOP_CLIENT_SECRET: optionalString,
   // Must match the redirect URL registered with dotloop. Default: APP_URL + /api/v1/dotloop/callback.
   DOTLOOP_REDIRECT_URI: optionalUrl,
+  // Stripe "Pay by card" (Checkout). The key Michael pastes in Settings wins; these are the fallback.
+  // Use a restricted key (rk_…) with only Checkout Sessions: Write. The webhook secret (whsec_…) comes from
+  // the Stripe dashboard endpoint or `stripe listen`; without it payments still confirm on return + re-checks.
+  STRIPE_RESTRICTED_KEY: optionalString,
+  STRIPE_SECRET_KEY: optionalString,
+  STRIPE_WEBHOOK_SECRET: optionalString,
   // New Leads reply alerts (email + push). Off unless "on", so local tests never email the team.
   NEW_LEADS_ALERTS: z.enum(["on", "off"]).default("off"),
   // Who gets them (comma-separated). Default: Michael, Cristina (smm@), Anthony (tc@).
   NEW_LEADS_ALERT_EMAILS: z.string().default("michael@spacematchinc.com,smm@spacematchinc.com,tc@spacematchinc.com"),
+  // New-lead forms not marked contacted within 1 hour are escalated to these people (comma-separated).
+  FORM_ESCALATION_TO: z.string().default("michael@spacematchinc.com,smm@spacematchinc.com"),
+  // Listing ad cards (Your ad campaigns). Each feed is skipped until its keys are set.
+  // Google Analytics 4 (website card): a service account added as Viewer on the property.
+  // Leave GA_SERVICE_ACCOUNT / GA_PRIVATE_KEY empty to reuse REEL_DRIVE_SERVICE_ACCOUNT / REEL_DRIVE_PRIVATE_KEY.
+  GA_PROPERTY_ID: z.string().regex(/^\d+$/).default("557186005"),
+  GA_SERVICE_ACCOUNT: optionalString,
+  GA_PRIVATE_KEY: optionalString,
+  // Meta Ads (Instagram / Facebook card): system-user token with ads_read.
+  META_ADS_ACCESS_TOKEN: optionalString,
+  META_ADS_ACCOUNT_ID: z.string().regex(/^act_\d+$/).default("act_1658554918209535"),
+  // Google Ads (Google card): developer token + OAuth client + refresh token of a user with access.
+  GOOGLE_ADS_DEVELOPER_TOKEN: optionalString,
+  GOOGLE_ADS_CLIENT_ID: optionalString,
+  GOOGLE_ADS_CLIENT_SECRET: optionalString,
+  GOOGLE_ADS_REFRESH_TOKEN: optionalString,
+  GOOGLE_ADS_CUSTOMER_ID: z.string().regex(/^\d+$/).default("3515024496"),
+  GOOGLE_ADS_LOGIN_CUSTOMER_ID: optionalString, // manager (MCC) id, digits only, if access is through one
+  GOOGLE_ADS_API_VERSION: z.string().regex(/^v\d+$/).default("v21"),
+  // New Leads: start a CMA automatically when a seller lead texts back asking for a value (max 5 a day).
+  // Off unless "on" (each CMA uses Firecrawl/OpenAI credits). The Order CMA button works either way.
+  NEW_LEADS_AUTO_CMA: z.enum(["on", "off"]).default("off"),
+  // Whose name goes on New Leads CMAs (an active Hub user).
+  NEW_LEADS_CMA_AGENT: z.email().default("michael@spacematchinc.com"),
   // Growth Score monthly emails (ranking to GROWTH_REPORT_TO + each agent's card). Off unless "on".
   GROWTH_EMAILS: z.enum(["on", "off"]).default("off"),
   GROWTH_REPORT_TO: z.email().default("michael@spacematchinc.com"),

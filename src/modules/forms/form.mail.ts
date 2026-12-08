@@ -1,6 +1,7 @@
-import { eq } from "drizzle-orm";
+import { and, eq, isNull } from "drizzle-orm";
 import { getOrm } from "../../db/client.js";
-import { hubLink, shell } from "../../integrations/email/layout.js";
+import { config } from "../../config/index.js";
+import { esc, hubLink, shell, table } from "../../integrations/email/layout.js";
 import { sendMail } from "../../integrations/email/mailer.js";
 import { notify } from "../notifications/notification.service.js";
 import { formTitleOf } from "./form-catalog.js";
@@ -39,4 +40,22 @@ export async function pushFormReceived(id: string) {
   } catch {
     // notifications are best-effort
   }
+}
+
+/** Job "forms.escalate", 1 hour after a lead form came in: still "new" → email FORM_ESCALATION_TO once. */
+export async function escalateIfUnanswered(id: string) {
+  const [row] = await getOrm().update(formSubmissions).set({ escalatedAt: new Date() })
+    .where(and(eq(formSubmissions.id, id), eq(formSubmissions.status, "new"), isNull(formSubmissions.escalatedAt)))
+    .returning();
+  if (!row) return; // contacted, done, gone, or already escalated
+  const title = formTitleOf(row.formId);
+  const href = hubLink(`/inbox?open=${encodeURIComponent(id)}`);
+  const heading = `Unanswered lead (1 hour): ${row.contactName}`;
+  const rows: [string, string][] = [["Phone", row.contactPhone ?? ""], ["Email", row.contactEmail ?? ""], ["Property", row.propertyAddress ?? ""]];
+  const html = shell(heading, `<p style="margin:0 0 14px">${esc(title)} for <b>${esc(row.agentName || "the team")}</b> has not been marked contacted.</p>${table(rows)}`, { href, label: "Open lead" });
+  for (const to of config.forms.escalationTo) {
+    const sent = await sendMail({ to, subject: `⚠️ Lead not contacted after 1 hour: ${row.contactName}`, text: `${heading}\n${title} for ${row.agentName || "the team"}\n${href}`, html, tag: "forms.escalate" });
+    if (sent.status === "failed") throw new Error("Escalation email delivery failed.");
+  }
+  await notify(config.forms.escalationTo, "leads", { title: `Lead not contacted: ${row.contactName}`, body: `${title} · ${row.agentName || "Team"} · 1 hour`, url: `/inbox?open=${encodeURIComponent(id)}` }).catch(() => null);
 }

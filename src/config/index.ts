@@ -102,6 +102,46 @@ export const config = {
     system: env.FUB_SYSTEM,
     systemKey: env.FUB_SYSTEM_KEY,
   },
+  stripe: {
+    envKey: env.STRIPE_RESTRICTED_KEY ?? env.STRIPE_SECRET_KEY,
+    webhookSecret: env.STRIPE_WEBHOOK_SECRET,
+  },
+
+  forms: {
+    escalationTo: env.FORM_ESCALATION_TO.split(",").map(e => e.trim().toLowerCase()).filter(Boolean),
+  },
+
+  /** Listing ad cards: Google Analytics, Meta Ads, Google Ads (read-only; each skipped until set). */
+  ads: {
+    ga: {
+      property: env.GA_PROPERTY_ID,
+      account: env.GA_SERVICE_ACCOUNT ?? env.REEL_DRIVE_SERVICE_ACCOUNT,
+      key: env.GA_SERVICE_ACCOUNT ? env.GA_PRIVATE_KEY : (env.GA_PRIVATE_KEY ?? env.REEL_DRIVE_PRIVATE_KEY),
+      get isConfigured() {
+        return Boolean(this.account && this.key);
+      },
+    },
+    meta: {
+      token: env.META_ADS_ACCESS_TOKEN,
+      account: env.META_ADS_ACCOUNT_ID,
+      get isConfigured() {
+        return Boolean(env.META_ADS_ACCESS_TOKEN);
+      },
+    },
+    google: {
+      developerToken: env.GOOGLE_ADS_DEVELOPER_TOKEN,
+      clientId: env.GOOGLE_ADS_CLIENT_ID,
+      clientSecret: env.GOOGLE_ADS_CLIENT_SECRET,
+      refreshToken: env.GOOGLE_ADS_REFRESH_TOKEN,
+      customerId: env.GOOGLE_ADS_CUSTOMER_ID,
+      loginCustomerId: env.GOOGLE_ADS_LOGIN_CUSTOMER_ID?.replace(/\D/g, ""),
+      apiVersion: env.GOOGLE_ADS_API_VERSION,
+      get isConfigured() {
+        return Boolean(env.GOOGLE_ADS_DEVELOPER_TOKEN && env.GOOGLE_ADS_CLIENT_ID && env.GOOGLE_ADS_CLIENT_SECRET && env.GOOGLE_ADS_REFRESH_TOKEN);
+      },
+    },
+  },
+
   dotloop: {
     clientId: env.DOTLOOP_CLIENT_ID,
     clientSecret: env.DOTLOOP_CLIENT_SECRET,
@@ -132,6 +172,8 @@ export const config = {
   newLeads: {
     alerts: env.NEW_LEADS_ALERTS === "on",
     alertEmails: env.NEW_LEADS_ALERT_EMAILS.split(",").map(e => e.trim().toLowerCase()).filter(Boolean),
+    autoCma: env.NEW_LEADS_AUTO_CMA === "on",
+    cmaAgent: env.NEW_LEADS_CMA_AGENT.toLowerCase(),
   },
 
   youtube: {

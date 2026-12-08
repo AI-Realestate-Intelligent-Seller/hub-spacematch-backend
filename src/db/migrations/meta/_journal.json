@@ -225,6 +225,34 @@
       "when": 1796712516735,
       "tag": "0031_onboarding_invite_links",
       "breakpoints": true
+    },
+    {
+      "idx": 32,
+      "version": "7",
+      "when": 1796724657718,
+      "tag": "0032_card_payments",
+      "breakpoints": true
+    },
+    {
+      "idx": 33,
+      "version": "7",
+      "when": 1796731800291,
+      "tag": "0033_new_leads_cma_form_escalation",
+      "breakpoints": true
+    },
+    {
+      "idx": 34,
+      "version": "7",
+      "when": 1796732780498,
+      "tag": "0034_account_deletion_view_as",
+      "breakpoints": true
+    },
+    {
+      "idx": 35,
+      "version": "7",
+      "when": 1796733122757,
+      "tag": "0035_welcome_email",
+      "breakpoints": true
     }
   ]
 }

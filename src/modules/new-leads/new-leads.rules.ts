@@ -62,3 +62,16 @@ export function nextStep(l: TrackLead, now: number): NextStep {
   if (/new lead/i.test(l.stage)) return { id: "stage", tone: "amber", title: "Called: update the Lofty stage", detail: "" };
   return { id: "working", tone: "gray", title: "Being worked", detail: "" };
 }
+
+// ── Auto CMA on "what's it worth / more info" replies (Michael 2026-11-09 "both") ──
+const VALUE_ASK = /\b(worth|value|valuation|apprais\w*|cma|comps|price[ds]?|pricing|how much|what (can|could|would) (i|we) get|more info(rmation)?|info please|interested|send (me )?(the )?(info|details|numbers))\b/i;
+const NOT_NOW = /\b(stop|unsubscribe|wrong number|not interested|not selling|no longer|already sold|remove me|don'?t (text|contact|call))\b/i;
+/** A reply that asks for a value or more information. */
+export const wantsValue = (text?: string) => !!text && !isOptOut(text) && VALUE_ASK.test(text) && !NOT_NOW.test(text);
+/** Seller leads only: a buyer asking "how much is 123 Main" must not start a CMA. */
+export const isSellerSide = (l: { leadTypes: number[]; source: string }) => {
+  const k = kindOf(l.source);
+  return l.leadTypes.includes(1) || k === "yt_seller" || k === "seller_list";
+};
+/** Automatic CMAs per Chicago day (the Order CMA button isn't limited). */
+export const AUTO_CMA_DAILY_CAP = 5;

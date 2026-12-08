@@ -26,6 +26,8 @@ export const trackedLeads = pgTable("tracked_leads", {
   handledBy: text(),
   history: jsonb().$type<HistoryItem[]>().notNull(),
   alertedReplyAt: bigint({ mode: "number" }), // last reply (ms) already alerted on
+  cmaRequestId: text(), // CMA started for this lead (Order CMA button or a "what's it worth" reply)
+  cmaAuto: text(), // why an automatic CMA didn't start: no_address | daily_cap
   updatedAt: timestamp({ withTimezone: true }).notNull().defaultNow(),
 }, t => [index("tracked_leads_created_idx").on(t.createdAt)]).enableRLS();
 

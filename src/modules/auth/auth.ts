@@ -134,6 +134,12 @@ function createAuth(database: ReturnType<typeof getOrm>, client: AuthClient) {
       // The signed-in user is cached in Redis for a minute (middlewares/auth.ts). Drop it as soon
       // as a sign-out, password change/reset or session revoke happens, not a minute later.
       after: createAuthMiddleware(async ctx => {
+        // Signed up and confirmed their email with the code: welcome email (once).
+        if (ctx.path === "/email-otp/verify-email") {
+          const email = (ctx.body as { email?: string } | undefined)?.email;
+          const user = email ? await findUserByEmail(email.trim().toLowerCase()) : undefined;
+          if (user?.emailVerified) await userService.sendWelcome(user.id);
+        }
         if (!redisConfigured()) return;
         const key = sessionCacheKey(client, ctx.headers?.get("cookie") ?? undefined);
         if (ctx.path === "/sign-out") {

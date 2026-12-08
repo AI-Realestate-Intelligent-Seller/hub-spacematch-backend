@@ -1,11 +1,12 @@
 // Business rules for users: who may sign up, profile edits, admin changes to role/status.
 import { config } from "../../config/index.js";
-import { putObject, reportObjectExists, signedDownloadUrl } from "../../integrations/storage/storage.client.js";
+import { deleteObject, putObject, reportObjectExists, signedDownloadUrl } from "../../integrations/storage/storage.client.js";
 import { invalidateAgentDraftExports } from "../cma-builder/cma-builder.repository.js";
 import { checkEmailDomain, getLoginDomains } from "../settings/login-domains.service.js";
 import type { AuthUser } from "../../types/auth.js";
 import { badRequest, forbidden, notFound } from "../../utils/http-error.js";
 import * as repo from "./user.repository.js";
+import { endViewsOf } from "./view-as.service.js";
 import type { InvitationRow, UserRow } from "./user.model.js";
 
 /** Fields any signed-in user may see about themselves (and admins about anyone). */
@@ -27,6 +28,8 @@ export function toPublicUser(u: UserRow) {
     onboardedAt: u.onboardedAt,
     tourCompletedAt: u.tourCompletedAt,
     removedAt: u.removedAt,
+    deletionRequestedAt: u.deletionRequestedAt,
+    deletionReason: u.deletionReason,
     createdAt: u.createdAt,
   };
 }
@@ -93,15 +96,16 @@ export async function updateMe(
 /** The "your details" step after joining: saves the profile and marks onboarding done. */
 export async function completeOnboarding(
   actor: AuthUser,
-  input: { name: string; phone: string; title?: string | null; licenseNo?: string | null; bio?: string | null },
+  input: { name: string; phone: string; title?: string | null; licenseNo: string; bio?: string | null },
 ): Promise<PublicUser> {
   if (input.name.trim().split(/\s+/).length < 2) throw badRequest("Add your first and last name.");
+  if (!input.licenseNo?.trim()) throw badRequest("Add your license number.");
   if (input.phone.replace(/\D/g, "").length < 10) throw badRequest("Add your cell number (10 digits).");
   const user = await repo.updateUser(actor.id, {
     name: input.name.trim().replace(/\s+/g, " "),
     phone: input.phone.trim(),
     title: input.title?.trim() || null,
-    licenseNo: input.licenseNo?.trim() || null,
+    licenseNo: input.licenseNo.trim(),
     bio: input.bio?.trim() || null,
     onboardedAt: new Date(),
   });
@@ -245,7 +249,13 @@ export async function adminUpdateUser(
 
   const update: Parameters<typeof repo.updateUser>[1] = { ...patch };
   if (patch.status === "removed" && target.status !== "removed") update.removedAt = new Date();
-  if (patch.status === "active" && target.status === "removed") update.removedAt = null;
+  if (patch.status === "active" && target.status === "removed") {
+    update.removedAt = null;
+    // Restoring someone who asked to be deleted cancels the request (and any open "View as").
+    update.deletionRequestedAt = null;
+    update.deletionReason = null;
+    await endViewsOf(id, "restored");
+  }
 
   const user = await repo.updateUser(id, update);
   // Removing someone signs them out on every device straight away.
@@ -262,4 +272,61 @@ export async function revokeInvitation(email: string): Promise<InvitationRow> {
   if (!row) throw notFound("Invitation not found.");
   await repo.expireAccessLinks(email); // the emailed link stops working too
   return row;
+}
+
+// ---------- Account deletion ----------
+
+/**
+ * Settings → Delete account. Access is revoked right away (signed out everywhere, can't sign in) and admins
+ * are told; nothing is deleted yet. An admin then restores access, views the account, or deletes it for good.
+ */
+export async function requestDeletion(actor: AuthUser, reason?: string): Promise<{ ok: true }> {
+  const user = await repo.findUserById(actor.id);
+  if (!user) throw notFound("Your account was not found.");
+  if (user.role === "admin") throw badRequest("Admin accounts can't be deleted from here. Ask another admin.");
+  const now = new Date();
+  await repo.updateUser(user.id, { status: "removed", removedAt: now, deletionRequestedAt: now, deletionReason: reason?.trim() || null });
+  await repo.deleteSessionsForUser(user.id);
+  const admins = await repo.listUsers({ status: "active" }).then(rows => rows.filter(u => u.role === "admin").map(u => u.email));
+  const { notifyDeletionRequested } = await import("./user.mail.js");
+  await notifyDeletionRequested(admins, { name: user.name, email: user.email, reason: reason?.trim() || "" }).catch(() => null);
+  return { ok: true };
+}
+
+/**
+ * Admin: delete an account for good. Only accounts whose access is already removed, never an admin's, and the admin
+ * types the email to confirm. Removes the login (sessions, passwords), the profile, headshots, notification settings,
+ * phone subscriptions and personal connections (Follow Up Boss, dotloop, own Drive, past clients). Team records the
+ * person worked on (listings, CMAs, leads, orders) stay, still showing their name and email.
+ */
+export async function deleteUserPermanently(actor: AuthUser, id: string, confirmEmail: string): Promise<{ ok: true; email: string }> {
+  const target = await repo.findUserById(id);
+  if (!target) throw notFound("User not found.");
+  if (target.id === actor.id) throw badRequest("You can't delete your own account.");
+  if (target.role === "admin") throw badRequest("Change their role first: admin accounts can't be deleted.");
+  if (target.status !== "removed") throw badRequest("Remove their access first.");
+  if (confirmEmail.trim().toLowerCase() !== target.email.toLowerCase()) throw badRequest("Type their email exactly to confirm.");
+  await endViewsOf(target.id, "deleted");
+  await repo.deleteSessionsForUser(target.id);
+  const keys = [cmaHeadshotKey(target.id), target.photoKey?.startsWith(`headshots/${target.id}/`) ? target.photoKey : null].filter((k): k is string => !!k);
+  await Promise.all(keys.map(k => deleteObject(k).catch(() => undefined)));
+  await repo.deletePersonalData(target.id, target.email);
+  return { ok: true, email: target.email };
+}
+
+// ---------- Welcome email ----------
+
+/** Sends the welcome email once (invite accepted with a first password, or sign-up email confirmed). Never throws. */
+export async function sendWelcome(userId: string): Promise<void> {
+  try {
+    const user = await repo.claimWelcome(userId);
+    if (!user || user.status !== "active") return;
+    const { welcomeEmail } = await import("../../integrations/email/templates/welcome.js");
+    const { sendMail } = await import("../../integrations/email/mailer.js");
+    const { hubLink } = await import("../../integrations/email/layout.js");
+    const result = await sendMail(welcomeEmail({ to: user.email, name: user.name, hubUrl: hubLink("/home") }));
+    if (result.status === "failed") await repo.unclaimWelcome(userId); // try again next time they finish a step
+  } catch {
+    // best-effort: joining never fails because of the welcome email
+  }
 }

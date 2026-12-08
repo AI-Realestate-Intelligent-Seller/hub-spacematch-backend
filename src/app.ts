@@ -12,6 +12,7 @@ import { requestLogger } from "./middlewares/request-logger.js";
 import { requestTimeout } from "./middlewares/request-timeout.js";
 import { authHandler } from "./modules/auth/auth.routes.js";
 import { moduleRoutes } from "./modules/index.js";
+import { cardWebhookRoute } from "./modules/card-payments/card-payment.routes.js";
 
 type HelmetFactory = () => RequestHandler;
 
@@ -37,7 +38,17 @@ export function createApp(): Express {
     }),
   );
   // Better Auth reads the raw body itself, so it is mounted before express.json().
-  app.all("/api/v1/auth/{*any}", authHandler);
+  // A "View as" tab never talks to sign-in (its sign-out would end the admin's own admin-panel session).
+  app.all("/api/v1/auth/{*any}", (req, res, next) => {
+    if (req.headers["x-view-as"]) {
+      res.status(403).json({ error: { code: "forbidden", message: "You're viewing an account (view only). Close the tab to end it." } });
+      return;
+    }
+    next();
+  }, authHandler);
+
+  // Stripe signs the exact bytes it sends, so its webhook gets the raw body (before express.json()).
+  app.use("/api/v1/card-payments/webhook", cardWebhookRoute);
 
   app.use(express.json({ limit: "1mb" }));
 

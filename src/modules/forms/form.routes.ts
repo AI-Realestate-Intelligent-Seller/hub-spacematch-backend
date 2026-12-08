@@ -118,6 +118,8 @@ formRoutes.post("/:formId/submissions", async (req, res) => {
       isLead: def.lead ?? false,
     }).onConflictDoNothing().returning({ id: submissions.id });
     if (saved) await enqueue("forms.received", { submissionId: saved.id }, new Date(), db);
+    // New-lead forms: nobody marked it contacted within an hour → escalate (forms.escalate).
+    if (saved && def.lead) await enqueue("forms.escalate", { submissionId: saved.id }, new Date(Date.now() + 60 * 60000), db);
     return saved?.id;
   });
   if (savedId) await pushFormReceived(savedId);

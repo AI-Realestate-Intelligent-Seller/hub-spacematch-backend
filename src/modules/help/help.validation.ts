@@ -23,4 +23,6 @@ export const setStatusBody = z
 export const reassignBody = z.object({ toEmail: z.email("Pick someone from the support team.").transform(v => v.toLowerCase()) }).strict();
 
 export const helpIdParams = idParam;
+export const whatsappParams = z.object({ email: z.email("Unknown person.").transform(v => v.toLowerCase()) });
+export const whatsappBody = z.object({ phone: z.string().trim().max(30, "Phone number is too long.") }).strict();
 export type CreateHelpInput = z.infer<typeof createHelpBody>;

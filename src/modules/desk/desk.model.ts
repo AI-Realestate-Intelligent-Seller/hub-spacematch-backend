@@ -10,6 +10,8 @@ export type LeadData = {
   outcome?: string; outcomeNote?: string; outcomeAt?: number; closeReason?: string;
   history: { at: number; by: string; text: string }[];
   loftyLeadId?: string; // set when sent from New Leads
+  sourceRef?: string; // the email it came from (desk intake), so it's never added twice
+  mergedRefs?: string[]; // later emails merged into this lead (same phone)
 };
 export const deskLeads = pgTable("desk_leads", {
   id: text().primaryKey(),

@@ -1,14 +1,15 @@
 import { notifyDesk } from "../modules/desk/desk.mail.js";
 import { notifyCampaign } from "../modules/mailers/mail-order.mail.js";
-// What each queued job kind does. Kinds not listed here (Zillow, Meta/Google Ads, Google Analytics;
+// What each queued job kind does. Kinds not listed here (e.g. adOrders.createMetaDraft, a Meta Ads write;
 // the listing plan build runs in the worker) wait in the jobs table until their connector is built;
 // nothing is lost.
 import { runCollect, runRenderPdf } from "../modules/cma-builder/cma-builder.jobs.js";
 import { JOB_COLLECT, JOB_RENDER_PDF, JOB_ENRICH_COMPARABLES, runComparableEnrichment } from "../modules/cma-builder/cma-builder.service.js";
 import { pushAnnouncement, pushToEmail } from "../modules/announcements/announcement.service.js";
 import type { Category } from "../modules/notifications/notification.service.js";
-import { notifyFormReceived } from "../modules/forms/form.mail.js";
+import { escalateIfUnanswered, notifyFormReceived } from "../modules/forms/form.mail.js";
 import { JOB_DOTLOOP_SYNC, syncByEmail as dotloopSync } from "../modules/dotloop/dotloop.service.js";
+import { check as cardPayCheck, JOB_CARD_CHECK } from "../modules/card-payments/card-payment.service.js";
 import { JOB_FUB_PUSH, pushLead as fubPushLead, queueLeadCopy as queueFubCopy } from "../modules/fub/fub.service.js";
 import type { JobHandler } from "../modules/jobs/job.service.js";
 import { retryReelsAction, syncListingJob } from "../modules/listing-social/listing-social.service.js";
@@ -27,8 +28,10 @@ export const jobHandlers: Record<string, JobHandler> = {
     await queueFubCopy(str(p.submissionId));
     await notifyFormReceived(str(p.submissionId));
   },
+  "forms.escalate": p => escalateIfUnanswered(str(p.submissionId)),
   [JOB_FUB_PUSH]: p => fubPushLead(str(p.submissionId)),
   [JOB_DOTLOOP_SYNC]: p => dotloopSync(str(p.email)),
+  [JOB_CARD_CHECK]: async p => void (await cardPayCheck(str(p.sessionId), true)),
   "desk.notice": p => notifyDesk(str(p.id), str(p.kind), str(p.token) || null),
   // Reels service calls that failed when the listing changed (retried here).
   "reels.archive": p => retryReelsAction("archive", str(p.propertyId)),

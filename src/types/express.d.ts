@@ -8,6 +8,8 @@ declare global {
       id: string;
       /** Set by the auth middleware once authentication is in place. */
       user?: AuthUser;
+      /** Set when an admin is viewing this account ("View as", read-only); req.user is the viewed account. */
+      viewAs?: { sessionId: string; adminId: string; adminEmail: string };
     }
   }
 }

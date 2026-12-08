@@ -14,6 +14,9 @@ import { afternoon as followUpsAfternoon, morning as followUpsMorning } from "..
 import { sync as syncNewLeads } from "../modules/new-leads/new-leads.service.js";
 import { checkAll as checkGrowthScores, monthlyEmail as growthMonthlyEmail } from "../modules/growth-score/growth-score.service.js";
 import { syncAll as syncDotloop } from "../modules/dotloop/dotloop.service.js";
+import { scanDeskIntake } from "../modules/desk/desk.intake.js";
+import { cleanupReelUploads } from "../modules/reel-studio/reel-cleanup.js";
+import { refreshAllWeb, refreshPaidAds } from "../modules/listing-ads/listing-ad.feeds.js";
 import { jobHandlers } from "./handlers.js";
 
 export const TASKS: Record<string, () => Promise<unknown>> = {
@@ -58,6 +61,14 @@ export const TASKS: Record<string, () => Promise<unknown>> = {
   "zillow-reports": () => scanZillowReports(),
   /** Every 2 hours: file forwarded ShowingTime emails (showings, cancellations, feedback) on their listings. */
   "showingtime-scan": () => scanShowingTime(),
+  /** Every 10 minutes: Peak Presence lead / appointment emails in the reports mailbox → Lead Desk "To vet". */
+  "desk-intake": () => scanDeskIntake(),
+  /** Daily ~4am Chicago: phone uploads no order uses, older than 30 days (and unfinished uploads), are deleted. */
+  "reel-uploads-cleanup": () => cleanupReelUploads(),
+  /** ~7am + 5pm Chicago: Google Analytics numbers on live listings' website cards (skipped until GA is connected). */
+  "listing-web": () => refreshAllWeb(),
+  /** ~8:20am + 5:20pm Chicago: Meta Ads + Google Ads campaigns onto listings' ad cards (skipped until connected). */
+  "paid-ads": () => refreshPaidAds(),
   /** Mon + Thu ~8am Chicago (vercel.json): read each live listing's Zillow page through Firecrawl (views, saves,
    *  status, price, details) in the worker. Skipped while FIRECRAWL_API_KEY is unset (Zillow blocks the plain browser). */
   "zillow-pages": () => queueZillowChecks(),

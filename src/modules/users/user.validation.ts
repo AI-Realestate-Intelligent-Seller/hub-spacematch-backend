@@ -50,10 +50,14 @@ export const onboardingBody = z
     name: z.string().trim().min(1).max(120),
     phone: z.string().trim().min(1).max(40),
     title: optionalText(120),
-    licenseNo: optionalText(60),
+    licenseNo: z.string({ error: "Add your license number." }).trim().min(3, "Add your license number.").max(60),
     bio: optionalText(2000),
   })
   .strict();
 
 export const accessTokenParams = z.object({ token: z.string().min(20).max(100) });
 export const acceptLinkBody = z.object({ password: z.string().min(8, "Use at least 8 characters.").max(128) }).strict();
+
+export const deletionRequestBody = z.object({ reason: z.string().trim().max(500, "Keep the reason under 500 characters.").optional() }).strict();
+export const permanentDeleteBody = z.object({ confirmEmail: z.string().trim().min(1, "Type their email to confirm.").max(254) }).strict();
+export const viewAsEndBody = z.object({ token: z.string().max(100), reason: z.enum(["closed", "ended"]).optional() });

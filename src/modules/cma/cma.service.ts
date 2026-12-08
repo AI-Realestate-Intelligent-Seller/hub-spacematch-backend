@@ -299,6 +299,10 @@ export async function workerSetStatus(a: { id: string; status: string; statusNot
   await repo.updateRequest(id, patch);
   // Tell the agent once, when the status really changes (a re-sent status is quiet).
   if (patch.status !== r.status) await notifyAgentStatus(r, String(patch.status), a.statusNote);
+  // Started from New Leads: tell the team it's ready to walk the seller through (never throws).
+  if (patch.status === "ready" && r.status !== "ready" && r.submittedByEmail === "new-leads") {
+    await (await import("../new-leads/new-leads.cma.js")).cmaReadyAlert(id);
+  }
   return { ok: true };
 }
 

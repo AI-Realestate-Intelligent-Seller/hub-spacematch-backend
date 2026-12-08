@@ -45,4 +45,6 @@ newLeadsRoutes.post("/:id/desk", async (req, res) => {
   res.json(await service.toDesk(req.user!, id.parse(req.params.id)));
 });
 newLeadsRoutes.post("/:id/text", () => service.notYet("text"));
-newLeadsRoutes.post("/:id/cma", () => service.notYet("cma"));
+newLeadsRoutes.post("/:id/cma", async (req, res) => {
+  res.json(await service.orderCma(req.user!, id.parse(req.params.id)));
+});

@@ -47,6 +47,7 @@ export type OrderPayment = {
   sentAt?: string;
   confirmedAt?: string;
   confirmedBy?: string;
+  method?: "card"; // paid by card (Stripe) instead of Zelle
   note?: string;
 };
 

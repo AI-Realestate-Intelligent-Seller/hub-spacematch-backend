@@ -16,6 +16,11 @@ export async function listForListings(listingIds: string[]): Promise<Pick<Listin
     .where(inArray(listingAds.listingId, listingIds));
 }
 
+export async function listAllForListings(listingIds: string[]): Promise<ListingAdRow[]> {
+  if (!listingIds.length) return [];
+  return getOrm().select().from(listingAds).where(inArray(listingAds.listingId, listingIds));
+}
+
 export async function findAd(listingId: string, channel: string): Promise<ListingAdRow | undefined> {
   const [row] = await getOrm()
     .select()

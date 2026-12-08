@@ -7,6 +7,7 @@ import { requireAuth, requireRole } from "../../middlewares/auth.js";
 import type { AuthUser } from "../../types/auth.js";
 import { badRequest, conflict, forbidden, notFound } from "../../utils/http-error.js";
 import { newId } from "../../utils/id.js";
+import { chicagoDaytime } from "../../shared/chicago.js";
 import { enqueue } from "../jobs/job.service.js";
 import { findActiveUserByEmail, listAssignableAgents } from "../users/user.service.js";
 import { deskAgents, deskLeads, type Hours, type LeadData, type Stage } from "./desk.model.js";
@@ -81,6 +82,7 @@ async function transition(ref: string, actor: Actor, change: z.infer<typeof resp
       next = { ...data, outcome: change.outcome, outcomeNote: change.note, outcomeAt: now,
         history: log(data, by, `Outcome: ${change.outcome}`) };
       if (stage === "needs_agent") notice = "reschedule";
+      if (change.outcome === "signed") notice = "signed";
     }
     await tx.update(deskLeads).set({ stage, data: next }).where(eq(deskLeads.id, row.id));
     if (notice) await enqueue("desk.notice", { id: row.id, kind: notice, token: row.token }, new Date(), tx);
@@ -104,6 +106,29 @@ deskRoutes.get("/appointments", async (req, res) => {
   res.json({ isAgent: u.role === "agent" || u.role === "admin", isDesk: staff(u), profile: profileView(p?.profile),
     rows: rows.filter(r => r.data.bookedAt && (isOpen(r.stage) || (r.data.outcomeAt ?? r.data.respondedAt ?? r.data.apptStart ?? 0) > Date.now() - 30 * DAY))
       .sort((a, b) => (a.data.apptStart ?? 0) - (b.data.apptStart ?? 0)).map(present) });
+});
+/** Home tile numbers: staff see the desk queue; agents see their pending appointments. */
+deskRoutes.get("/home-counts", async (req, res) => {
+  const u = req.user!;
+  const isDesk = staff(u);
+  const now = Date.now();
+  const ended = (r: Row) => (r.data.apptStart ?? 0) + (r.data.apptMinutes ?? 60) * 60000 < now;
+  const db = getOrm();
+  const [mine, open, queue] = await Promise.all([
+    db.select().from(deskLeads).where(and(eq(deskLeads.agentEmail, u.email.toLowerCase()), inArray(deskLeads.stage, [...OPEN]))),
+    isDesk ? db.select().from(deskLeads).where(inArray(deskLeads.stage, [...OPEN])) : Promise.resolve([] as Row[]),
+    isDesk ? db.select({ stage: deskLeads.stage, n: sql<number>`count(*)::int` }).from(deskLeads)
+      .where(inArray(deskLeads.stage, ["to_vet", "needs_agent"])).groupBy(deskLeads.stage) : Promise.resolve([]),
+  ]);
+  const upcoming = mine.filter(r => (r.data.apptStart ?? 0) > now).sort((a, b) => (a.data.apptStart ?? 0) - (b.data.apptStart ?? 0));
+  const count = (s: Stage) => queue.find(q => q.stage === s)?.n ?? 0;
+  res.json({
+    isDesk,
+    pending: mine.filter(r => r.stage === "booked").length,
+    outcomeDue: mine.filter(ended).length,
+    next: upcoming[0] ? { name: upcoming[0].data.name, at: upcoming[0].data.apptStart ?? 0 } : null,
+    desk: isDesk ? { toVet: count("to_vet"), rebook: count("needs_agent"), waiting: open.filter(r => r.stage === "booked").length, followup: open.filter(ended).length } : null,
+  });
 });
 deskRoutes.put("/profile", requireRole("admin", "agent"), async (req, res) => {
   const { active: _active, ...a } = profile.parse(req.body);
@@ -198,7 +223,10 @@ deskRoutes.post("/leads/:id/book", async (req, res) => {
         respondedAt: undefined, outcome: undefined, outcomeAt: undefined, outcomeNote: undefined, declineReason: undefined,
         history: log(row.data, u.name, `Booked with ${agent.name}`) } }).where(eq(deskLeads.id, row.id));
     await enqueue("desk.notice", { id: row.id, kind: "booked", token: key }, new Date(), tx);
-    await enqueue("desk.notice", { id: row.id, kind: "reminder", token: key }, new Date(Date.now() + 30 * 60000), tx);
+    // No answer in 30 minutes → the desk is told (a night booking counts from 8am).
+    await enqueue("desk.notice", { id: row.id, kind: "reminder", token: key }, new Date(chicagoDaytime(Date.now() + 30 * 60000)), tx);
+    // "How did it go?" 1 hour after it ends (daytime only); a rebook gets a new token, so old asks skip.
+    await enqueue("desk.notice", { id: row.id, kind: "outcome", token: key }, new Date(chicagoDaytime(a.apptStart + (a.apptMinutes + 60) * 60000)), tx);
   });
   res.json({ ok: true });
 });

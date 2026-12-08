@@ -1,11 +1,15 @@
 // HTTP only: validate input, call the service, send the result.
 import type { Request, Response } from "express";
 import type { AuthUser } from "../../types/auth.js";
-import { unauthorized } from "../../utils/http-error.js";
+import { forbidden, unauthorized } from "../../utils/http-error.js";
 import * as access from "./access-link.service.js";
 import * as service from "./user.service.js";
+import * as viewAs from "./view-as.service.js";
 import {
   acceptLinkBody,
+  deletionRequestBody,
+  permanentDeleteBody,
+  viewAsEndBody,
   accessTokenParams,
   adminUpdateUserBody,
   invitationEmailParams,
@@ -88,4 +92,31 @@ export async function revokeInvitation(req: Request, res: Response) {
 /** Public: the team roster (agent pickers, business cards, meet-your-agent pages). */
 export async function roster(_req: Request, res: Response) {
   res.json({ items: await service.listRoster() });
+}
+
+export async function requestDeletion(req: Request, res: Response) {
+  if (req.viewAs) throw forbidden("View only.");
+  res.json(await service.requestDeletion(actor(req), deletionRequestBody.parse(req.body ?? {}).reason));
+}
+
+export async function deleteUser(req: Request, res: Response) {
+  const { id } = userIdParams.parse(req.params);
+  res.json(await service.deleteUserPermanently(actor(req), id, permanentDeleteBody.parse(req.body ?? {}).confirmEmail));
+}
+
+export async function startViewAs(req: Request, res: Response) {
+  const { id } = userIdParams.parse(req.params);
+  res.set("Cache-Control", "no-store").json(await viewAs.startViewAs(actor(req), id));
+}
+
+export async function viewAsHistory(req: Request, res: Response) {
+  const { id } = userIdParams.parse(req.params);
+  res.set("Cache-Control", "no-store").json({ items: await viewAs.viewHistory(id) });
+}
+
+/** No sign-in needed: the tab sends its token as it closes (navigator.sendBeacon). */
+export async function endViewAs(req: Request, res: Response) {
+  const raw = typeof req.body === "string" ? JSON.parse(req.body || "{}") : req.body;
+  const { token, reason } = viewAsEndBody.parse(raw ?? {});
+  res.set("Cache-Control", "no-store").json(await viewAs.endViewAs(token, reason ?? "closed"));
 }

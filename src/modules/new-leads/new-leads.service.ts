@@ -2,7 +2,7 @@
 // Lofty is READ-ONLY in this phase: the sync only reads. Left for later phases (not built here):
 //   - Lofty notes for logged calls / office-line texts, Peak Presence → Lofty leads (Lofty writes)
 //   - quick texts from the office line (Quo/OpenPhone)
-//   - auto CMA on "what's it worth" replies + the Order CMA button
+// The Order CMA button and the auto CMA on "what's it worth" replies are in new-leads.cma.ts.
 import { desc, eq, gt, inArray, sql } from "drizzle-orm";
 import { config } from "../../config/index.js";
 import { getOrm } from "../../db/client.js";
@@ -17,7 +17,8 @@ import { pushToEmail } from "../announcements/announcement.service.js";
 import { deskLeads } from "../desk/desk.model.js";
 import { getSetting, setSetting } from "../settings/setting.service.js";
 import { trackedLeads, type HistoryItem, type TrackedLeadRow } from "./new-leads.model.js";
-import { CALL_RESULTS, type Comm, nextStep } from "./new-leads.rules.js";
+import { autoCma, cmaCards, orderCma as startCma } from "./new-leads.cma.js";
+import { CALL_RESULTS, type Comm, isSellerSide, nextStep, wantsValue } from "./new-leads.rules.js";
 import { readLofty, type SyncedLead, WINDOW_DAYS } from "./new-leads.sync.js";
 
 const DAY = 864e5;
@@ -63,13 +64,20 @@ function merge(l: SyncedLead, old: TrackedLeadRow | undefined, now: number) {
     textCount: l.textCount ?? old?.textCount ?? 0,
   };
   let alert: { text: string } | undefined;
+  let valueAsk: string | undefined; // a seller asked what it's worth → auto CMA (instead of the plain reply alert)
   let alertedReplyAt = old?.alertedReplyAt ?? (lastReply || null); // a brand-new lead never alerts on old replies
-  if (old && lastReply > (old.alertedReplyAt ?? 0)) {
+  if (!old) {
+    // Brand-new lead that already asked for a value in the last 30 min → auto CMA too.
+    const ask = comms.filter(c => c.kind === "text_in" && c.at > now - 30 * 60000 && wantsValue(c.text)).pop();
+    if (ask && isSellerSide(l)) valueAsk = ask.text ?? "";
+  } else if (lastReply > (old.alertedReplyAt ?? 0)) {
+    const ask = comms.filter(c => c.kind === "text_in" && c.at > (old.alertedReplyAt ?? 0) && wantsValue(c.text)).pop();
     const step = nextStep({ ...values, createdAt: l.createdAt, handled: old.handled }, now);
-    if (step.id === "replied") alert = { text: comms.filter(c => c.kind === "text_in").pop()?.text ?? "(call)" };
+    if (ask && !old.cmaRequestId && !old.cmaAuto && old.handled !== "not_lead" && isSellerSide(l)) valueAsk = ask.text ?? "";
+    else if (step.id === "replied") alert = { text: comms.filter(c => c.kind === "text_in").pop()?.text ?? "(call)" };
     alertedReplyAt = lastReply;
   }
-  return { values: { ...values, alertedReplyAt }, alert };
+  return { values: { ...values, alertedReplyAt }, alert, valueAsk };
 }
 
 const same = (a: unknown, b: unknown) => JSON.stringify(a) === JSON.stringify(b);
@@ -80,15 +88,19 @@ async function storeSync(leads: SyncedLead[], now: number) {
   const existing = ids.length ? await db.select().from(trackedLeads).where(inArray(trackedLeads.loftyLeadId, ids)) : [];
   const byLofty = new Map(existing.map(r => [r.loftyLeadId, r]));
   const alerts: { id: string; name: string; text: string; source: string }[] = [];
+  const valueAsks: { id: string; name: string; text: string; source: string }[] = [];
   let written = 0;
   for (const l of leads) {
     const old = byLofty.get(l.loftyLeadId);
-    const { values, alert } = merge(l, old, now);
+    const { values, alert, valueAsk } = merge(l, old, now);
     if (!old) {
-      await db.insert(trackedLeads).values({ id: newId(), loftyLeadId: l.loftyLeadId, history: [], ...values, updatedAt: new Date(now) });
+      const id = newId();
+      await db.insert(trackedLeads).values({ id, loftyLeadId: l.loftyLeadId, history: [], ...values, updatedAt: new Date(now) });
+      if (valueAsk !== undefined) valueAsks.push({ id, name: l.name, text: valueAsk, source: l.source });
       written++;
       continue;
     }
+    if (valueAsk !== undefined) valueAsks.push({ id: old.id, name: l.name, text: valueAsk, source: l.source });
     if (alert) alerts.push({ id: old.id, name: l.name, text: alert.text, source: l.source });
     const changed = (Object.keys(values) as (keyof typeof values)[]).some(k => !same(values[k], old[k]));
     if (changed) {
@@ -96,7 +108,7 @@ async function storeSync(leads: SyncedLead[], now: number) {
       written++;
     }
   }
-  return { alerts, written };
+  return { alerts, valueAsks, written };
 }
 
 async function replyAlert(a: { id: string; name: string; text: string; source: string }) {
@@ -124,10 +136,15 @@ export async function sync() {
       .from(trackedLeads)
       .where(gt(trackedLeads.createdAt, new Date(now - 30 * DAY)));
     const { leads, fetched } = await readLofty(path => lofty(path), new Map(prevRows.map(p => [p.loftyLeadId, p.textCount])), now);
-    const { alerts, written } = await storeSync(leads, now);
+    const { alerts, valueAsks, written } = await storeSync(leads, now);
     await setSetting(META_KEY, { at: now, ok: true, leads: leads.length } satisfies SyncMeta, "new-leads-sync");
-    if (config.newLeads.alerts) for (const a of alerts) await replyAlert(a);
-    return { leads: leads.length, written, fetched, alerts: alerts.length, alertsSent: config.newLeads.alerts };
+    // With auto CMA off, a value ask is just a reply: alert on it like any other.
+    const plain = config.newLeads.autoCma ? alerts : [...alerts, ...valueAsks];
+    if (config.newLeads.alerts) for (const a of plain) await replyAlert(a);
+    if (config.newLeads.autoCma) {
+      for (const v of valueAsks) await autoCma(v.id, v.text).catch(e => logger.warn("new-leads: auto CMA failed", { error: String(e).slice(0, 200) }));
+    }
+    return { leads: leads.length, written, fetched, alerts: plain.length, valueAsks: valueAsks.length, alertsSent: config.newLeads.alerts };
   } catch (e) {
     const error = String((e as Error).message ?? e).slice(0, 300);
     logger.warn("new-leads: sync failed", { error });
@@ -166,12 +183,16 @@ export async function board(actor: AuthUser) {
     .where(gt(trackedLeads.createdAt, new Date(Date.now() - WINDOW_DAYS * DAY)))
     .orderBy(desc(trackedLeads.createdAt))
     .limit(400);
-  const [sync, desk] = await Promise.all([getSetting<SyncMeta | null>(META_KEY, null), deskIdsFor(rows.map(r => r.loftyLeadId))]);
+  const [sync, desk, cmas] = await Promise.all([
+    getSetting<SyncMeta | null>(META_KEY, null),
+    deskIdsFor(rows.map(r => r.loftyLeadId)),
+    cmaCards(rows.flatMap(r => r.cmaRequestId ?? [])),
+  ]);
   const now = Date.now();
   return {
     me: { name: actor.name, isAdmin: actor.role === "admin" },
     sync: sync ?? (config.lofty.isConfigured ? null : { at: 0, ok: false, error: "Lofty isn't connected to this Hub yet." }),
-    rows: rows.map(r => ({ ...r, deskId: desk.get(r.loftyLeadId) ?? null, cma: null, nextStep: nextStep(asTrack(r), now) })),
+    rows: rows.map(r => ({ ...r, deskId: desk.get(r.loftyLeadId) ?? null, cma: (r.cmaRequestId && cmas.get(r.cmaRequestId)) || null, nextStep: nextStep(asTrack(r), now) })),
   };
 }
 
@@ -269,13 +290,13 @@ export async function toDesk(actor: AuthUser, id: string): Promise<{ id: string 
   return { id: deskId };
 }
 
+/** Order CMA button (staff). */
+export async function orderCma(actor: AuthUser, id: string) {
+  staffOnly(actor);
+  return startCma(actor, id);
+}
+
 /** Not built in this phase: answered clearly instead of failing silently. */
-export function notYet(what: "text" | "cma"): never {
-  throw new HttpError(
-    501,
-    "not_available",
-    what === "text"
-      ? "Texts from the office line aren't connected on the new Hub yet. Call instead, or text from Lofty."
-      : "Ordering a CMA from New Leads isn't connected on the new Hub yet. File one on the CMA request page.",
-  );
+export function notYet(_what: "text"): never {
+  throw new HttpError(501, "not_available", "Texts from the office line aren't connected on the new Hub yet. Call instead, or text from Lofty.");
 }

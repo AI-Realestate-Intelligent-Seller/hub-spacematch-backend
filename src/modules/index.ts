@@ -29,7 +29,7 @@ import { mailerPublicRoutes } from "./mailers/mailer.public.js";
 import { driveRoutes } from "./drive/drive.routes.js";
 import { pastClientRoutes } from "./past-clients/past-client.routes.js";
 import { toolSetupRoutes } from "./tool-setup/tool-setup.routes.js";
-import { inviteLinkRoutes, publicRosterRoutes, userRoutes } from "./users/user.routes.js";
+import { inviteLinkRoutes, publicRosterRoutes, userRoutes, viewAsRoutes } from "./users/user.routes.js";
 import { publicVendorRoutes, vendorRoutes } from "./vendors/vendor.routes.js";
 import { voiceFillRoutes } from "./voice-fill/voice-fill.routes.js";
 import { publicWhyRoutes, whyRoutes } from "./why/why.routes.js";
@@ -40,6 +40,7 @@ import { newLeadsRoutes } from "./new-leads/new-leads.routes.js";
 import { growthScoreRoutes } from "./growth-score/growth-score.routes.js";
 import { fubRoutes } from "./fub/fub.routes.js";
 import { dotloopRoutes } from "./dotloop/dotloop.routes.js";
+import { cardPaymentRoutes } from "./card-payments/card-payment.routes.js";
 import { notificationRoutes } from "./notifications/notification.routes.js";
 
 export function moduleRoutes(): Router {
@@ -50,6 +51,7 @@ export function moduleRoutes(): Router {
   router.use("/google-mail", googleMailRoutes);
   router.use("/cron", cronRoutes);
   router.use("/users", userRoutes);
+  router.use("/view-as", viewAsRoutes); // a "View as" tab closing ends its token (no sign-in; the token itself)
   router.use("/invites", inviteLinkRoutes); // /join/<token>: choose a password (no sign-in)
   router.use("/settings", settingRoutes);
   router.use("/public/login-domains", publicLoginDomainRoutes); // sign-up / invite forms check the email domain
@@ -94,6 +96,7 @@ export function moduleRoutes(): Router {
   router.use("/growth-score", growthScoreRoutes); // Growth Score cards + staff ranking
   router.use("/notifications", notificationRoutes); // phone / browser notifications (Web Push)
   router.use("/dotloop", dotloopRoutes); // the agent's own dotloop (read-only loops)
+  router.use("/card-payments", cardPaymentRoutes); // Pay by card (Stripe Checkout); the webhook is in app.ts
   router.use("/fub", fubRoutes); // the agent's own Follow Up Boss (copies Hub leads into it)
 
   return router;

@@ -14,6 +14,7 @@ import { type AccessLinkPurpose, accessLinkEmail } from "../../integrations/emai
 import type { AuthUser } from "../../types/auth.js";
 import { badRequest, conflict, forbidden, notFound } from "../../utils/http-error.js";
 import { checkEmailDomain } from "../settings/login-domains.service.js";
+import { sendWelcome } from "./user.service.js";
 import { logger } from "../../utils/logger.js";
 import { getAuth } from "../auth/auth.js";
 import { accounts } from "../auth/auth.model.js";
@@ -119,7 +120,8 @@ export async function acceptLink(token: string, password: string) {
     user = (await repo.findUserById(created.id))!;
   }
   const passwordHash = await ctx.password.hash(password);
-  if (await hasPassword(user.id)) {
+  const firstPassword = !(await hasPassword(user.id));
+  if (!firstPassword) {
     await ctx.internalAdapter.updatePassword(user.id, passwordHash);
     await repo.deleteSessionsForUser(user.id); // sessions from the old password end
   } else {
@@ -128,5 +130,7 @@ export async function acceptLink(token: string, password: string) {
   if (!user.emailVerified) await repo.setEmailVerified(user.email);
   await repo.markInvitationAccepted(user.email);
   logger.info("access link used", { purpose: link.purpose, userId: user.id });
+  // Finished joining (first password): welcome email, once.
+  if (firstPassword) await sendWelcome(user.id);
   return { email: user.email };
 }

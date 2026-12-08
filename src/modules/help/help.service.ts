@@ -6,6 +6,7 @@ import type { AuthUser } from "../../types/auth.js";
 import { badRequest, forbidden, notFound } from "../../utils/http-error.js";
 import { mailNewRequest, mailStatusChange } from "./help.mail.js";
 import * as repo from "./help.repository.js";
+import { getSetting, setSetting } from "../settings/setting.service.js";
 import type { CreateHelpInput } from "./help.validation.js";
 
 const isStaff = (u: AuthUser) => u.role === "admin" || u.role === "ops";
@@ -80,4 +81,27 @@ export async function reassign(actor: AuthUser, id: string, toEmail: string) {
   const updated = (await repo.updateRequest(id, { toEmail: to.email, toName: to.name, reassignedBy: actor.name || actor.email, statusAt: new Date() }))!;
   if (to.email !== emailOf(actor)) await mailNewRequest(updated);
   return updated;
+}
+
+// ---------- WhatsApp numbers for the support team (Get help → WA buttons) ----------
+// One setting: { [email]: "<country code + number, digits only>" }. Admins edit anyone's; a support
+// person can edit their own. Was hubSettings "whatsapp:<email>" rows in convex/help.ts.
+const WHATSAPP_KEY = "help.whatsapp";
+
+export async function getWhatsapp(): Promise<Record<string, string>> {
+  return getSetting<Record<string, string>>(WHATSAPP_KEY, {});
+}
+
+export async function setWhatsapp(actor: AuthUser, email: string, phone: string): Promise<Record<string, string>> {
+  const who = email.toLowerCase();
+  if (actor.role !== "admin" && actor.email.toLowerCase() !== who) throw forbidden("Only admins can change this.");
+  if (!supportPerson(who)) throw badRequest("That person isn't on the support team.");
+  const digits = phone.replace(/\D/g, "");
+  const intl = digits.length === 10 ? `1${digits}` : digits;
+  if (intl && (intl.length < 11 || intl.length > 15)) throw badRequest("Enter a full phone number with country code.");
+  const next = { ...(await getWhatsapp()) };
+  if (intl) next[who] = intl;
+  else delete next[who];
+  await setSetting(WHATSAPP_KEY, next, actor.email);
+  return next;
 }

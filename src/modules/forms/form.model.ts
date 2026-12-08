@@ -16,6 +16,7 @@ export const formSubmissions = pgTable("form_submissions", {
   isLead: boolean().notNull().default(false),
   status: text().$type<"new" | "contacted" | "done">().notNull().default("new"),
   notes: text(),
+  escalatedAt: timestamp({ withTimezone: true }), // lead not marked contacted within 1 hour → Michael + Cris emailed
   createdAt: timestamp({ withTimezone: true }).notNull().defaultNow(),
 }, t => [
   index("form_submissions_listing_form_idx").on(t.listingId, t.formId, t.createdAt),

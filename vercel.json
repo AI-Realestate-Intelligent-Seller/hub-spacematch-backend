@@ -96,6 +96,30 @@
     {
       "path": "/api/v1/cron/dotloop-sync",
       "schedule": "30 */4 * * *"
+    },
+    {
+      "path": "/api/v1/cron/desk-intake",
+      "schedule": "*/10 * * * *"
+    },
+    {
+      "path": "/api/v1/cron/reel-uploads-cleanup",
+      "schedule": "0 10 * * *"
+    },
+    {
+      "path": "/api/v1/cron/listing-web",
+      "schedule": "10 12 * * *"
+    },
+    {
+      "path": "/api/v1/cron/listing-web",
+      "schedule": "10 22 * * *"
+    },
+    {
+      "path": "/api/v1/cron/paid-ads",
+      "schedule": "20 13 * * *"
+    },
+    {
+      "path": "/api/v1/cron/paid-ads",
+      "schedule": "20 22 * * *"
     }
   ]
 }

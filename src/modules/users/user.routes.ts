@@ -19,6 +19,10 @@ export const inviteLinkRoutes = Router();
 inviteLinkRoutes.get("/:token", c.checkAccessLink); //          GET  /api/v1/invites/:token
 inviteLinkRoutes.post("/:token", c.acceptAccessLink); //        POST /api/v1/invites/:token { password }
 
+// Public (no login): a "View as" tab closing ends its token (sendBeacon). Mounted at /api/v1/view-as.
+export const viewAsRoutes = Router();
+viewAsRoutes.post("/end", express.text({ type: "text/plain", limit: "2kb" }), c.endViewAs); // POST /api/v1/view-as/end { token }
+
 // Every route here needs a signed-in user.
 userRoutes.use(requireAuth);
 
@@ -29,6 +33,7 @@ userRoutes.post("/me/onboarding", c.completeOnboarding); // POST /api/v1/users/m
 userRoutes.post("/me/tour", c.finishTour); //               POST /api/v1/users/me/tour (tour finished or skipped)
 userRoutes.get("/me/cma-headshot", c.getCmaHeadshot);
 userRoutes.put("/me/cma-headshot", express.raw({ type: "image/*", limit: "3mb" }), c.putCmaHeadshot);
+userRoutes.post("/me/delete-request", c.requestDeletion); // POST /api/v1/users/me/delete-request { reason? } (revokes access now)
 
 // Admin: team roster and invitations
 userRoutes.get("/invitations", requireRole("admin"), c.listInvitations); //            GET    /api/v1/users/invitations
@@ -36,4 +41,7 @@ userRoutes.post("/invitations", requireRole("admin"), c.inviteUser); //         
 userRoutes.post("/invitations/:email/resend", requireRole("admin"), c.resendInvitation); // POST /api/v1/users/invitations/:email/resend
 userRoutes.delete("/invitations/:email", requireRole("admin"), c.revokeInvitation); // DELETE /api/v1/users/invitations/:email
 userRoutes.get("/", requireRole("admin", "ops"), c.listUsers); //                        GET    /api/v1/users?role=&status=
+userRoutes.delete("/:id", requireRole("admin"), c.deleteUser); //                     DELETE /api/v1/users/:id { confirmEmail } (permanent)
+userRoutes.post("/:id/view-as", requireRole("admin"), c.startViewAs); //               POST   /api/v1/users/:id/view-as (read-only, one tab)
+userRoutes.get("/:id/view-as", requireRole("admin"), c.viewAsHistory); //              GET    /api/v1/users/:id/view-as (who viewed it)
 userRoutes.patch("/:id", requireRole("admin"), c.adminUpdateUser); //                  PATCH  /api/v1/users/:id

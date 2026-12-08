@@ -24,10 +24,12 @@ type Pending = Policy & { checked?: boolean };
 // Every GET is cached unless it is in NEVER. Signed-in routes are cached per user and only served
 // after requireAuth, so a route without sign-in can never be served from a user's cache.
 const NEVER: RegExp[] = [
-  /^\/(health|cron|auth|cma-worker|invites)(\/|$)/, // status checks, scheduled tasks, sign-in, worker (key auth), invite links
+  /^\/(health|cron|auth|cma-worker|invites|view-as)(\/|$)/, // status checks, scheduled tasks, sign-in, worker (key auth), invite links, view-as end
+  /^\/users\/[^/]+\/view-as$/, // who viewed an account: always current
   /^\/public\/mailers\//, // QR landing: every open records a scan
   /^\/public\/login-domains$/, // admins change it in Settings: always current
   /^\/(drive\/(connect|callback|picker)|google-mail\/callback|dotloop\/(connect|callback))$/, // OAuth hand-offs and tokens
+  /^\/card-payments(\/|$)/, // payment state must always be current
 ];
 
 /** No sign-in: one cached copy per URL (token links only read; their opens are separate POSTs). */
@@ -76,7 +78,7 @@ const AFFECTS: Record<string, readonly string[]> = {
   "ad-orders": ["listings"],
   forms: ["listings", "new-leads", "today", "team", "growth-score", "help-requests"],
   cma: ["listings", "cma-reports", "today"],
-  "cma-worker": ["cma", "listings", "today"],
+  "cma-worker": ["cma", "listings", "today", "new-leads"],
   "cma-reports": ["cma", "listings"],
   portal: ["listings", "market-me"],
   "help-requests": ["today"],
@@ -89,7 +91,7 @@ const AFFECTS: Record<string, readonly string[]> = {
   "tool-setup": ["team", "growth-score"],
   why: ["team"],
   learning: ["growth-score", "team"],
-  "new-leads": ["today"],
+  "new-leads": ["today", "cma"],
   "google-mail": ["listings"],
   "voice-fill": [],
   dotloop: ["today", "listings"],
