@@ -24,8 +24,9 @@ type Pending = Policy & { checked?: boolean };
 // Every GET is cached unless it is in NEVER. Signed-in routes are cached per user and only served
 // after requireAuth, so a route without sign-in can never be served from a user's cache.
 const NEVER: RegExp[] = [
-  /^\/(health|cron|auth|cma-worker)(\/|$)/, // status checks, scheduled tasks, sign-in, worker (key auth)
+  /^\/(health|cron|auth|cma-worker|invites)(\/|$)/, // status checks, scheduled tasks, sign-in, worker (key auth), invite links
   /^\/public\/mailers\//, // QR landing: every open records a scan
+  /^\/public\/login-domains$/, // admins change it in Settings: always current
   /^\/(drive\/(connect|callback|picker)|google-mail\/callback|dotloop\/(connect|callback))$/, // OAuth hand-offs and tokens
 ];
 
@@ -69,7 +70,7 @@ const STATIC = /^\/reel-studio\/music$/; // built-in list
 
 /** A write to the key resource also changes what these scopes show. "*" = everything. */
 const AFFECTS: Record<string, readonly string[]> = {
-  users: ["*"], team: ["*"], settings: ["*"], // names, photos, roles show everywhere
+  users: ["*"], team: ["*"], settings: ["*"], invites: ["*"], // names, photos, roles show everywhere (an invite link can create a user)
   listings: ["open-houses", "ad-orders", "cma", "cma-reports", "today", "market-me", "growth-score", "team"],
   "open-houses": ["listings"],
   "ad-orders": ["listings"],

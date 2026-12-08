@@ -2,7 +2,7 @@
 import { config } from "../../config/index.js";
 import { putObject, reportObjectExists, signedDownloadUrl } from "../../integrations/storage/storage.client.js";
 import { invalidateAgentDraftExports } from "../cma-builder/cma-builder.repository.js";
-import { getLoginDomains } from "../settings/login-domains.service.js";
+import { checkEmailDomain, getLoginDomains } from "../settings/login-domains.service.js";
 import type { AuthUser } from "../../types/auth.js";
 import { badRequest, forbidden, notFound } from "../../utils/http-error.js";
 import * as repo from "./user.repository.js";
@@ -24,6 +24,8 @@ export function toPublicUser(u: UserRow) {
     photoKey: u.photoKey,
     driveFolderId: u.driveFolderId,
     lastLoginAt: u.lastLoginAt,
+    onboardedAt: u.onboardedAt,
+    tourCompletedAt: u.tourCompletedAt,
     removedAt: u.removedAt,
     createdAt: u.createdAt,
   };
@@ -36,17 +38,14 @@ export type SignupDecision = { allowed: true; role: repo.Role } | { allowed: fal
 
 /**
  * Who may create an account:
- *  - only emails at an allowed domain (AUTH_ALLOWED_DOMAINS, default linchpin.net); everyone else is refused;
+ *  - only emails at a domain admins allow (Settings › Login domains); everyone else is refused;
  *  - the role is "agent", unless an open invitation for that email gives another role (admin/ops/guest).
  * Invitations no longer let outside domains in: they only decide the role.
  */
 export async function decideSignup(email: string): Promise<SignupDecision> {
   const normalized = email.trim().toLowerCase();
-  const domain = normalized.split("@")[1] ?? "";
-  if (!config.auth.allowedEmailDomains.includes(domain)) {
-    const allowed = config.auth.allowedEmailDomains.map(d => `@${d}`).join(" or ");
-    return { allowed: false, reason: `Only ${allowed} email addresses can sign up.` };
-  }
+  const domain = await checkEmailDomain(normalized);
+  if (!domain.ok) return { allowed: false, reason: domain.message };
   const invitation = await repo.findOpenInvitation(normalized);
   return { allowed: true, role: invitation?.role ?? "agent" };
 }
@@ -87,6 +86,32 @@ export async function updateMe(
   patch: { name?: string; phone?: string | null; title?: string | null; licenseNo?: string | null; bio?: string | null },
 ): Promise<PublicUser> {
   const user = await repo.updateUser(actor.id, patch);
+  if (!user) throw notFound("Your account was not found.");
+  return toPublicUser(user);
+}
+
+/** The "your details" step after joining: saves the profile and marks onboarding done. */
+export async function completeOnboarding(
+  actor: AuthUser,
+  input: { name: string; phone: string; title?: string | null; licenseNo?: string | null; bio?: string | null },
+): Promise<PublicUser> {
+  if (input.name.trim().split(/\s+/).length < 2) throw badRequest("Add your first and last name.");
+  if (input.phone.replace(/\D/g, "").length < 10) throw badRequest("Add your cell number (10 digits).");
+  const user = await repo.updateUser(actor.id, {
+    name: input.name.trim().replace(/\s+/g, " "),
+    phone: input.phone.trim(),
+    title: input.title?.trim() || null,
+    licenseNo: input.licenseNo?.trim() || null,
+    bio: input.bio?.trim() || null,
+    onboardedAt: new Date(),
+  });
+  if (!user) throw notFound("Your account was not found.");
+  return toPublicUser(user);
+}
+
+/** The Hub tour was finished or skipped: don't show it again. */
+export async function finishTour(actor: AuthUser): Promise<PublicUser> {
+  const user = await repo.updateUser(actor.id, { tourCompletedAt: new Date() });
   if (!user) throw notFound("Your account was not found.");
   return toPublicUser(user);
 }
@@ -232,19 +257,9 @@ export async function listInvitations(): Promise<InvitationRow[]> {
   return repo.listInvitations();
 }
 
-export async function inviteUser(actor: AuthUser, input: { email: string; role: repo.Role; note?: string }): Promise<InvitationRow> {
-  const domain = input.email.split("@")[1] ?? "";
-  if (!config.auth.allowedEmailDomains.includes(domain)) {
-    throw badRequest(`Only ${config.auth.allowedEmailDomains.map(d => `@${d}`).join(" or ")} emails can be invited.`);
-  }
-  const existing = await repo.findUserByEmail(input.email);
-  if (existing) throw badRequest("This person already has an account. Change their role on the Team screen instead.");
-  if (input.role === "admin" && actor.role !== "admin") throw forbidden("Only admins can invite admins.");
-  return repo.upsertInvitation({ ...input, invitedBy: actor.email });
-}
-
 export async function revokeInvitation(email: string): Promise<InvitationRow> {
   const row = await repo.revokeInvitation(email);
   if (!row) throw notFound("Invitation not found.");
+  await repo.expireAccessLinks(email); // the emailed link stops working too
   return row;
 }

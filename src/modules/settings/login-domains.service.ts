@@ -18,6 +18,15 @@ export async function getLoginDomains(): Promise<string[]> {
   return getSetting(key, defaults);
 }
 
+/** The domains admins allow (Settings › Login domains) and whether this email is at one of them.
+ *  The same list governs sign-up, invitations, Add agent and sign-in. */
+export async function checkEmailDomain(email: string): Promise<{ ok: boolean; domains: string[]; message: string }> {
+  const domains = await getLoginDomains();
+  const domain = email.trim().toLowerCase().split("@").at(-1) ?? "";
+  const list = domains.map(d => `@${d}`).join(", ");
+  return { ok: domains.includes(domain), domains, message: `Only ${list} email addresses can join the Hub.` };
+}
+
 export async function saveLoginDomains(domains: string[], updatedBy: string): Promise<string[]> {
   await setSetting(key, domains, updatedBy);
   return domains;

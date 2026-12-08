@@ -23,13 +23,13 @@ import { listingRoutes, portalRoutes } from "./listings/listing.routes.js";
 import { marketMeRoutes, publicReviewRoutes } from "./market-me/market-me.routes.js";
 import { openHouseRoutes } from "./open-houses/open-house.routes.js";
 import { reelStudioRoutes } from "./reel-studio/reel.routes.js";
-import { settingRoutes } from "./settings/setting.routes.js";
+import { publicLoginDomainRoutes, settingRoutes } from "./settings/setting.routes.js";
 import { sellerListRoutes } from "./seller-lists/seller-list.routes.js";
 import { mailerPublicRoutes } from "./mailers/mailer.public.js";
 import { driveRoutes } from "./drive/drive.routes.js";
 import { pastClientRoutes } from "./past-clients/past-client.routes.js";
 import { toolSetupRoutes } from "./tool-setup/tool-setup.routes.js";
-import { publicRosterRoutes, userRoutes } from "./users/user.routes.js";
+import { inviteLinkRoutes, publicRosterRoutes, userRoutes } from "./users/user.routes.js";
 import { publicVendorRoutes, vendorRoutes } from "./vendors/vendor.routes.js";
 import { voiceFillRoutes } from "./voice-fill/voice-fill.routes.js";
 import { publicWhyRoutes, whyRoutes } from "./why/why.routes.js";
@@ -50,7 +50,9 @@ export function moduleRoutes(): Router {
   router.use("/google-mail", googleMailRoutes);
   router.use("/cron", cronRoutes);
   router.use("/users", userRoutes);
+  router.use("/invites", inviteLinkRoutes); // /join/<token>: choose a password (no sign-in)
   router.use("/settings", settingRoutes);
+  router.use("/public/login-domains", publicLoginDomainRoutes); // sign-up / invite forms check the email domain
   router.use("/desk", deskRoutes);
   router.use("/public/appointments", publicDeskRoutes);
   router.use("/listings", cmaListingRoutes); // /listings/:id/cma/* (before the other /listings routers)

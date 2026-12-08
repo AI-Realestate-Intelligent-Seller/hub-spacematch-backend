@@ -2,12 +2,16 @@
 import type { Request, Response } from "express";
 import type { AuthUser } from "../../types/auth.js";
 import { unauthorized } from "../../utils/http-error.js";
+import * as access from "./access-link.service.js";
 import * as service from "./user.service.js";
 import {
+  acceptLinkBody,
+  accessTokenParams,
   adminUpdateUserBody,
   invitationEmailParams,
   inviteBody,
   listUsersQuery,
+  onboardingBody,
   updateMeBody,
   userIdParams,
 } from "./user.validation.js";
@@ -48,7 +52,32 @@ export async function listInvitations(_req: Request, res: Response) {
 }
 
 export async function inviteUser(req: Request, res: Response) {
-  res.status(201).json(await service.inviteUser(actor(req), inviteBody.parse(req.body)));
+  res.status(201).json(await access.invite(actor(req), inviteBody.parse(req.body)));
+}
+
+export async function resendInvitation(req: Request, res: Response) {
+  const { email } = invitationEmailParams.parse(req.params);
+  res.json(await access.resendInvitation(actor(req), email));
+}
+
+export async function completeOnboarding(req: Request, res: Response) {
+  res.json(await service.completeOnboarding(actor(req), onboardingBody.parse(req.body)));
+}
+
+export async function finishTour(req: Request, res: Response) {
+  res.json(await service.finishTour(actor(req)));
+}
+
+/** Public: the /join/<token> page reads who the link is for. */
+export async function checkAccessLink(req: Request, res: Response) {
+  res.setHeader("Cache-Control", "no-store");
+  res.json(await access.checkLink(accessTokenParams.parse(req.params).token));
+}
+
+/** Public: choose a password with the link. */
+export async function acceptAccessLink(req: Request, res: Response) {
+  const { token } = accessTokenParams.parse(req.params);
+  res.json(await access.acceptLink(token, acceptLinkBody.parse(req.body).password));
 }
 
 export async function revokeInvitation(req: Request, res: Response) {

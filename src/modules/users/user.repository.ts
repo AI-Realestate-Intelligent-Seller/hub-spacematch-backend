@@ -1,9 +1,9 @@
-// All database queries for users and invitations. Only user.service.ts calls this file.
+// All database queries for users, invitations and access links. Only the users module services call this file.
 import { and, asc, eq, isNull, type SQL } from "drizzle-orm";
 import { getOrm } from "../../db/client.js";
 import { forgetUserSessions } from "../../integrations/cache/auth-cache.js";
 import { accounts, sessions } from "../auth/auth.model.js";
-import { type InvitationRow, type UserRow, userInvitations, users } from "./user.model.js";
+import { type AccessLinkRow, type InvitationRow, type UserRow, userAccessLinks, userInvitations, users } from "./user.model.js";
 
 export type Role = UserRow["role"];
 export type Status = UserRow["status"];
@@ -31,7 +31,7 @@ export async function listUsers(filter: { role?: Role; status?: Status }): Promi
 
 export async function updateUser(
   id: string,
-  patch: Partial<Pick<UserRow, "name" | "phone" | "title" | "licenseNo" | "bio" | "photoKey" | "driveFolderId" | "role" | "status" | "removedAt" | "lastLoginAt" | "addedBy">>,
+  patch: Partial<Pick<UserRow, "name" | "phone" | "title" | "licenseNo" | "bio" | "photoKey" | "driveFolderId" | "role" | "status" | "removedAt" | "lastLoginAt" | "addedBy" | "onboardedAt" | "tourCompletedAt">>,
 ): Promise<UserRow | undefined> {
   const [row] = await getOrm().update(users).set(patch).where(eq(users.id, id)).returning();
   // Role, status, name… are in the cached signed-in user: drop it (a login time alone changes nothing there).
@@ -82,14 +82,14 @@ export async function listInvitations(): Promise<InvitationRow[]> {
 }
 
 /** Creates or re-opens an invitation (idempotent: used by the admin screen and the seed). */
-export async function upsertInvitation(input: { email: string; role: Role; invitedBy: string; note?: string }): Promise<InvitationRow> {
+export async function upsertInvitation(input: { email: string; role: Role; invitedBy: string; name?: string; note?: string }): Promise<InvitationRow> {
   const email = input.email.toLowerCase();
   const [row] = await getOrm()
     .insert(userInvitations)
-    .values({ email, role: input.role, invitedBy: input.invitedBy, note: input.note })
+    .values({ email, role: input.role, invitedBy: input.invitedBy, name: input.name, note: input.note })
     .onConflictDoUpdate({
       target: userInvitations.email,
-      set: { role: input.role, invitedBy: input.invitedBy, note: input.note ?? null, revokedAt: null },
+      set: { role: input.role, invitedBy: input.invitedBy, name: input.name ?? null, note: input.note ?? null, revokedAt: null },
     })
     .returning();
   return row!;
@@ -109,4 +109,33 @@ export async function revokeInvitation(email: string): Promise<InvitationRow | u
     .where(eq(userInvitations.email, email.toLowerCase()))
     .returning();
   return row;
+}
+
+// ---------- One-time access links (invite / reset) ----------
+
+export async function insertAccessLink(values: typeof userAccessLinks.$inferInsert): Promise<void> {
+  await getOrm().insert(userAccessLinks).values(values);
+}
+
+export async function findAccessLinkByHash(tokenHash: string): Promise<AccessLinkRow | undefined> {
+  const [row] = await getOrm().select().from(userAccessLinks).where(eq(userAccessLinks.tokenHash, tokenHash)).limit(1);
+  return row;
+}
+
+/** Marks one link used. Returns false when it was already used (two tabs, double submit). */
+export async function useAccessLink(id: string): Promise<boolean> {
+  const rows = await getOrm()
+    .update(userAccessLinks)
+    .set({ usedAt: new Date() })
+    .where(and(eq(userAccessLinks.id, id), isNull(userAccessLinks.usedAt)))
+    .returning({ id: userAccessLinks.id });
+  return rows.length > 0;
+}
+
+/** Ends every unused link for an email (a new link replaces the old ones; revoking an invitation). */
+export async function expireAccessLinks(email: string): Promise<void> {
+  await getOrm()
+    .update(userAccessLinks)
+    .set({ usedAt: new Date() })
+    .where(and(eq(userAccessLinks.email, email.toLowerCase()), isNull(userAccessLinks.usedAt)));
 }

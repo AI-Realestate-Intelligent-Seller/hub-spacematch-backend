@@ -38,8 +38,22 @@ export const inviteBody = z
   .object({
     email: z.email().transform(v => v.trim().toLowerCase()),
     role: z.enum(ROLES).default("guest"),
+    name: z.string().trim().max(120).optional(),
     note: z.string().trim().max(500).optional(),
   })
   .strict();
 
 export const invitationEmailParams = z.object({ email: z.email().transform(v => v.toLowerCase()) });
+
+export const onboardingBody = z
+  .object({
+    name: z.string().trim().min(1).max(120),
+    phone: z.string().trim().min(1).max(40),
+    title: optionalText(120),
+    licenseNo: optionalText(60),
+    bio: optionalText(2000),
+  })
+  .strict();
+
+export const accessTokenParams = z.object({ token: z.string().min(20).max(100) });
+export const acceptLinkBody = z.object({ password: z.string().min(8, "Use at least 8 characters.").max(128) }).strict();

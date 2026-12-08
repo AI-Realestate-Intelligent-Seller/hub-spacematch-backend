@@ -199,7 +199,22 @@ export async function saveConnection(actor: AuthUser, kind: "owner" | "agent", c
     await google.revoke(open(old.refreshToken, PURPOSE)).catch(() => null);
   }
   if (kind === "owner") await ensureRoot();
+  else await agentFolderOnConnect(actor.email, t.email);
   return t.email;
+}
+
+/** An agent connected their Google account: make sure their Agent Videos folder exists and that the
+ *  connected Google account can edit it. Never fails the connection (the SpaceMatch Drive may not be
+ *  connected yet; staff can retry from Team roster). */
+async function agentFolderOnConnect(hubEmail: string, googleEmail: string) {
+  try {
+    const f = await ensureAgentFolder(hubEmail);
+    if (googleEmail.toLowerCase() !== hubEmail.toLowerCase()) {
+      await google.share(await ownerAccessToken(), f.id, googleEmail, "writer").catch(e => logger.warn("drive: couldn't share agent folder", { error: String(e) }));
+    }
+  } catch (e) {
+    logger.warn("drive: no agent folder on connect", { error: String(e) });
+  }
 }
 
 /** POST /drive/disconnect { kind } */

@@ -36,6 +36,8 @@ export const users = pgTable(
     addedBy: text(), // email of the admin who added them
     removedAt: timestamp({ withTimezone: true }),
     lastLoginAt: timestamp({ withTimezone: true }),
+    onboardedAt: timestamp({ withTimezone: true }), // finished the "your details" step after joining
+    tourCompletedAt: timestamp({ withTimezone: true }), // finished or skipped the Hub tour
     ...timestamps,
   },
   t => [index("users_role_idx").on(t.role), index("users_status_idx").on(t.status)],
@@ -47,11 +49,31 @@ export const userInvitations = pgTable("user_invitations", {
   email: text().primaryKey(), // lower-case
   role: userRole().notNull().default("guest"),
   invitedBy: text().notNull(), // email of the inviter, or "seed"
+  name: text(), // the invitee's name, when the inviter gave one
   note: text(),
   acceptedAt: timestamp({ withTimezone: true }),
   revokedAt: timestamp({ withTimezone: true }),
   ...timestamps,
 }).enableRLS();
 
+/** One-time links emailed to people: "invite" (join the Hub and choose a password) or "reset"
+ *  (choose a new password). Only the SHA-256 of the token is stored. */
+export const accessLinkPurpose = pgEnum("access_link_purpose", ["invite", "reset"]);
+export const userAccessLinks = pgTable(
+  "user_access_links",
+  {
+    id: text().primaryKey(),
+    email: text().notNull(), // lower-case
+    purpose: accessLinkPurpose().notNull(),
+    tokenHash: text().notNull().unique(),
+    expiresAt: timestamp({ withTimezone: true }).notNull(),
+    usedAt: timestamp({ withTimezone: true }),
+    createdBy: text().notNull(), // email of the admin/ops who sent it
+    createdAt: timestamp({ withTimezone: true }).notNull().defaultNow(),
+  },
+  t => [index("user_access_links_email_idx").on(t.email)],
+).enableRLS();
+
 export type UserRow = typeof users.$inferSelect;
+export type AccessLinkRow = typeof userAccessLinks.$inferSelect;
 export type InvitationRow = typeof userInvitations.$inferSelect;
