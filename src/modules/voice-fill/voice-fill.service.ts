@@ -30,6 +30,11 @@ export async function startSession(actor: AuthUser, input: SessionInput): Promis
   if (!key) throw new HttpError(501, "not_configured", "Voice fill isn't set up: the ElevenLabs key is missing.");
   // Checked here too, so the page hides the mic instead of failing after the agent has talked.
   if (!config.gemini.apiKey) throw new HttpError(501, "not_configured", "Voice fill isn't set up: the Gemini key is missing.");
+  return scribeSessionUrl(key, input);
+}
+
+/** A single-use WebSocket URL for ElevenLabs live transcription (also used by Jarvis's mic button). */
+export async function scribeSessionUrl(key: string, input: SessionInput): Promise<{ url: string }> {
   let res: Response;
   try {
     res = await fetch(`${ELEVEN}/v1/single-use-token/realtime_scribe?max_session_duration_seconds=${MAX_SESSION_SECONDS}`, {

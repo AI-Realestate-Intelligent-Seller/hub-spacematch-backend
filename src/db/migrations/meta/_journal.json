@@ -253,6 +253,20 @@
       "when": 1796733122757,
       "tag": "0035_welcome_email",
       "breakpoints": true
+    },
+    {
+      "idx": 36,
+      "version": "7",
+      "when": 1796796538062,
+      "tag": "0036_assistant_jarvis",
+      "breakpoints": true
+    },
+    {
+      "idx": 37,
+      "version": "7",
+      "when": 1796798361148,
+      "tag": "0037_assistant_actions",
+      "breakpoints": true
     }
   ]
 }

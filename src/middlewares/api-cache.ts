@@ -30,6 +30,7 @@ const NEVER: RegExp[] = [
   /^\/public\/login-domains$/, // admins change it in Settings: always current
   /^\/(drive\/(connect|callback|picker)|google-mail\/callback|dotloop\/(connect|callback))$/, // OAuth hand-offs and tokens
   /^\/card-payments(\/|$)/, // payment state must always be current
+  /^\/assistant(\/|$)/, // Jarvis conversations and usage: always current
 ];
 
 /** No sign-in: one cached copy per URL (token links only read; their opens are separate POSTs). */
@@ -104,7 +105,7 @@ const PUBLIC_RESOURCE: Record<string, string> = { reviews: "reviews", appointmen
 /** Writes that change nothing a cached page shows (beacons, push sign-ups). */
 const NO_INVALIDATE = [
   /^\/team\/activity$/, /^\/announcements\/push-subscriptions$/, /^\/public\/why\/[^/]+\/ping$/, /^\/public\/why\/ping$/,
-  /^\/portal\/[^/]+\/seen$/,
+  /^\/portal\/[^/]+\/seen$/, /^\/assistant(\/|$)/,
 ];
 
 const normalise = (path: string) => path.toLowerCase().replace(/\/+$/, "") || "/";

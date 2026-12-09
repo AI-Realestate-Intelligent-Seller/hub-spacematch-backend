@@ -42,6 +42,7 @@ import { fubRoutes } from "./fub/fub.routes.js";
 import { dotloopRoutes } from "./dotloop/dotloop.routes.js";
 import { cardPaymentRoutes } from "./card-payments/card-payment.routes.js";
 import { notificationRoutes } from "./notifications/notification.routes.js";
+import { assistantRoutes } from "./assistant/assistant.routes.js";
 
 export function moduleRoutes(): Router {
   const router = Router();
@@ -98,6 +99,7 @@ export function moduleRoutes(): Router {
   router.use("/dotloop", dotloopRoutes); // the agent's own dotloop (read-only loops)
   router.use("/card-payments", cardPaymentRoutes); // Pay by card (Stripe Checkout); the webhook is in app.ts
   router.use("/fub", fubRoutes); // the agent's own Follow Up Boss (copies Hub leads into it)
+  router.use("/assistant", assistantRoutes); // Kohda, the Hub assistant (kohda/ service when KOHDA_URL is set)
 
   return router;
 }

@@ -255,6 +255,17 @@ export const config = {
     fallbackModels: env.VOICE_FILL_FALLBACK_MODELS.split(",").map(m => m.trim()).filter(Boolean),
   },
 
+  /** Jarvis, the Hub assistant (assistant module): Claude with read-only tools over our own API. */
+  assistant: {
+    apiKey: env.ASSISTANT_ANTHROPIC_API_KEY ?? anthropicKey,
+    model: env.ASSISTANT_MODEL,
+    effort: env.ASSISTANT_EFFORT,
+    dailyLimit: env.ASSISTANT_DAILY_LIMIT,
+    voiceId: env.ASSISTANT_VOICE_ID,
+    ttsModel: env.ASSISTANT_TTS_MODEL,
+  },
+  kohda: { url: env.KOHDA_URL?.replace(/\/+$/, ""), serviceKey: env.KOHDA_SERVICE_KEY },
+
   /** Listing "Neighborhood & marketing plan" (listing-plans module): OpenAI. */
   listingPlans: {
     model: env.LISTING_PLAN_MODEL,

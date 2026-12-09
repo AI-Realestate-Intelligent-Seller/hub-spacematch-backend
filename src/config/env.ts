@@ -57,6 +57,19 @@ const EnvSchema = z.object({
   ANTHROPICS_API_KEY: optionalString,
   ANTHROPIC_API_KEY: optionalString,
   REEL_ANTHROPIC_MODEL: z.string().trim().min(1).default("claude-haiku-4-5"),
+  // Jarvis, the Hub assistant (assistant module). Its own key, so the reel planner choice isn't affected;
+  // falls back to ANTHROPIC_API_KEY.
+  ASSISTANT_ANTHROPIC_API_KEY: optionalString,
+  ASSISTANT_MODEL: z.string().trim().min(1).default("claude-opus-5-5"),
+  ASSISTANT_EFFORT: z.enum(["low", "medium", "high"]).default("medium"),
+  /** Questions per person per day (Chicago day). */
+  ASSISTANT_DAILY_LIMIT: z.coerce.number().int().min(1).max(1000).default(60),
+  // Read-aloud voice (ElevenLabs, same key as Voice Fill). Default: "George", a stock ElevenLabs voice.
+  ASSISTANT_VOICE_ID: z.string().trim().min(1).default("JBFqnCBsd6RMkjVDRZzb"),
+  ASSISTANT_TTS_MODEL: z.string().trim().min(1).default("eleven_flash_v2_5"),
+  // Kohda: the assistant as its own FastAPI service (kohda/). When both are set, /assistant/* goes to Kohda.
+  KOHDA_URL: optionalString,
+  KOHDA_SERVICE_KEY: optionalString,
   // Listing "Neighborhood & marketing plan": OpenAI models (OPENAI_KEY). The write-up model, and a cheaper one
   // for the web-research searches.
   LISTING_PLAN_MODEL: z.string().trim().min(1).default("gpt-5.5"),
