@@ -17,11 +17,18 @@ export interface MailMessage {
   html: string;
   /** Short label for logs, e.g. "auth-code:email-verification". Never put secrets here. */
   tag: string;
+  /** Where replies go instead of MAIL_REPLY_TO (e.g. the agent who sent a client a form). */
+  replyTo?: string;
+  /** Sender name shown before MAIL_FROM's address (e.g. "Maria Lopez via SpaceMatch"). */
+  fromName?: string;
 }
 
 export type MailResult = { status: "sent"; messageId: string } | { status: "logged" } | { status: "failed"; error: string };
 
 let transporter: Transporter | undefined;
+
+/** The bare address of MAIL_FROM ("SpaceMatch <hub@x.com>" → "hub@x.com"). */
+const fromAddress = (from = "") => /<([^>]+)>/.exec(from)?.[1] ?? from;
 
 function getTransporter(): Transporter {
   transporter ??= nodemailer.createTransport({
@@ -55,8 +62,8 @@ export async function sendMail(msg: MailMessage): Promise<MailResult> {
 
   try {
     const info = await getTransporter().sendMail({
-      from: config.mail.from,
-      replyTo: config.mail.replyTo,
+      from: msg.fromName ? { name: msg.fromName, address: fromAddress(config.mail.from) } : config.mail.from,
+      replyTo: msg.replyTo ?? config.mail.replyTo,
       to: msg.to,
       subject: msg.subject,
       text: msg.text,

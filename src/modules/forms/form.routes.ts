@@ -13,12 +13,14 @@ import { findActiveUser, listAssignableAgents } from "../users/user.service.js";
 import { FORMS, type FormDef, formById, formTitleOf } from "./form-catalog.js";
 import { pushFormReceived } from "./form.mail.js";
 import { formPrefills, formSubmissions as submissions, type FormSubmission } from "./form.model.js";
+import { sendMail } from "../../integrations/email/mailer.js";
 
 const id = z.string().min(1).max(120);
 const token = z.string().min(1).max(1000);
 const key = z.object({ formId: id, listingId: id.optional(), agentId: id.optional(), prefillId: id.optional() });
 const shareInput = z.object({
   listingId: id.optional(),
+  // "me": the person making the link (the assistant doesn't know user ids).
   agentId: id.optional(),
   // Answers filled in ahead of time (client forms): the client sees them in place and completes the rest.
   answers: z.record(z.string().max(80), z.string().trim().max(4000)).optional(),
@@ -166,12 +168,12 @@ formRoutes.get("/catalog/:formId", (req, res) => {
   res.json({ id: def.id, group: def.group, title: def.title, blurb: def.blurb, audience: def.audience, fields: def.fields.map(fieldView) });
 });
 
-formRoutes.post("/:formId/share", async (req, res) => {
-  const actor = req.user!;
-  const formId = id.parse(req.params.formId);
+/** A signed link to a form (optionally for a listing or an agent, and with answers filled in ahead of time). */
+async function makeLink(actor: AuthUser, formId: string, input: z.infer<typeof shareInput>) {
   const def = formById(formId);
   if (!def) throw notFound("This form no longer exists.");
-  const { listingId, agentId, answers } = shareInput.parse(req.body);
+  const { listingId, answers } = input;
+  const agentId = input.agentId === "me" ? actor.id : input.agentId;
   if (formId === "open-house-signin" && !listingId) throw badRequest("Choose the listing for this open house.");
   if (listingId) await manageableListing(actor, listingId);
   if (agentId) {
@@ -186,7 +188,40 @@ formRoutes.post("/:formId/share", async (req, res) => {
   }
   const data = Buffer.from(JSON.stringify({ formId, listingId, agentId: listingId || def.audience !== "client" ? undefined : agentId, prefillId })).toString("base64url");
   const link = `${data}.${sign(data)}`;
-  res.json({ link, url: `${config.appUrl}/f/${encodeURIComponent(formId)}?link=${encodeURIComponent(link)}`, prefilled: Object.keys(prefill) });
+  return { def, link, url: `${config.appUrl}/f/${encodeURIComponent(formId)}?link=${encodeURIComponent(link)}`, prefilled: Object.keys(prefill) };
+}
+
+formRoutes.post("/:formId/share", async (req, res) => {
+  const { link, url, prefilled } = await makeLink(req.user!, id.parse(req.params.formId), shareInput.parse(req.body));
+  res.json({ link, url, prefilled });
+});
+
+// The Hub emails the client the form link (from "<agent> via SpaceMatch"; replies go to the agent).
+const esc = (s: string) => s.replace(/[&<>"']/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c]!);
+const emailInput = shareInput.extend({
+  to: z.email().max(200),
+  name: z.string().trim().max(120).optional(),
+  message: z.string().trim().max(1500).optional(),
+});
+formRoutes.post("/:formId/email", async (req, res) => {
+  const actor = req.user!;
+  const { to, name, message, ...share } = emailInput.parse(req.body);
+  const { def, url, prefilled } = await makeLink(actor, id.parse(req.params.formId), share);
+  const hello = name ? `Hi ${name.split(/\s+/)[0]},` : "Hi,";
+  const note = message || `Here's a quick form from SpaceMatch: ${def.title}. It only takes a few minutes.`;
+  const sent = await sendMail({
+    to,
+    subject: `${def.title} — from ${actor.name}`,
+    fromName: `${actor.name} via SpaceMatch`,
+    replyTo: actor.email,
+    tag: `form-email:${def.id}`,
+    text: `${hello}\n\n${note}\n\n${url}\n\n${actor.name}\nSpaceMatch`,
+    html: `<p>${esc(hello)}</p><p>${esc(note).replace(/\n/g, "<br>")}</p>`
+      + `<p><a href="${esc(url)}" style="display:inline-block;padding:10px 18px;border-radius:8px;background:#0A0A0A;color:#fff;text-decoration:none;font-weight:600">Open ${esc(def.title)}</a></p>`
+      + `<p style="color:#666;font-size:13px">Or copy this link: ${esc(url)}</p><p>${esc(actor.name)}<br>SpaceMatch</p>`,
+  });
+  if (sent.status === "failed") throw serviceUnavailable("The email couldn't be sent right now. Try again, or share the link instead.");
+  res.json({ sent: sent.status === "sent", logged: sent.status === "logged", to, url, prefilled });
 });
 formRoutes.get("/inbox", async (req, res) => {
   const actor = req.user!;

@@ -43,12 +43,14 @@ import { dotloopRoutes } from "./dotloop/dotloop.routes.js";
 import { cardPaymentRoutes } from "./card-payments/card-payment.routes.js";
 import { notificationRoutes } from "./notifications/notification.routes.js";
 import { assistantRoutes } from "./assistant/assistant.routes.js";
+import { documentRoutes } from "./documents/document.routes.js";
 
 export function moduleRoutes(): Router {
   const router = Router();
 
   router.use("/health", healthRoutes);
   router.use("/forms", formRoutes);
+  router.use("/documents", documentRoutes); // PDFs made for the person (Kohda)
   router.use("/google-mail", googleMailRoutes);
   router.use("/cron", cronRoutes);
   router.use("/users", userRoutes);
