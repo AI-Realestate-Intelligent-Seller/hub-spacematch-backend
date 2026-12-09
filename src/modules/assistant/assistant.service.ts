@@ -4,7 +4,7 @@
 // Actions (phase 2) pause the loop: they're saved as pending and shown with Confirm / Cancel. Confirm runs them
 // (as the person) and the loop carries on with their results; Cancel, or asking something else, records "not done".
 import { randomUUID } from "node:crypto";
-import type Anthropic from "@anthropic-ai/sdk";
+import type { Block, Client, Message, ModelReply, TextBlock, ToolResultBlock, ToolUseBlock, Usage } from "./assistant.api-types.js";
 import { and, asc, count, desc, eq, gte, inArray, sql } from "drizzle-orm";
 import { config } from "../../config/index.js";
 import { getOrm } from "../../db/client.js";
@@ -23,17 +23,14 @@ const MAX_STEPS = 8;
 const MAX_QUESTIONS = 30;
 const DAY = 24 * 60 * 60 * 1000;
 
-type Block = Anthropic.Beta.BetaContentBlockParam;
-type Message = Anthropic.Beta.BetaMessageParam;
-
-let SDK: typeof Anthropic | undefined;
-let client: Anthropic | undefined;
+let client: Client | undefined;
 /** Loaded on first use: the server boots without the SDK being touched. */
-async function anthropic(): Promise<Anthropic> {
+async function anthropic(): Promise<Client> {
   if (!config.assistant.apiKey) throw serviceUnavailable(`${ASSISTANT_NAME} isn't set up yet (no Anthropic key).`);
   if (!client) {
-    SDK = (await import("@anthropic-ai/sdk")).default;
-    client = new SDK({ apiKey: config.assistant.apiKey });
+    // Typed here, not from the SDK's own types (see assistant.api-types.ts).
+    const { Anthropic } = (await import("@anthropic-ai/sdk")) as unknown as { Anthropic: new (options: { apiKey: string }) => Client };
+    client = new Anthropic({ apiKey: config.assistant.apiKey });
   }
   return client;
 }
@@ -104,7 +101,7 @@ function present(rows: AssistantMessageRow[], actions: AssistantActionRow[]): Ch
     const blocks = row.content as Block[];
     if (row.role === "user") {
       if (!row.asked) continue; // lookup results
-      const texts = blocks.filter((b): b is Anthropic.Beta.BetaTextBlockParam => b.type === "text");
+      const texts = blocks.filter((b): b is TextBlock => b.type === "text");
       items.push({ role: "user", text: texts.at(-1)?.text ?? "", at: row.createdAt.toISOString() });
       continue;
     }
@@ -130,7 +127,7 @@ async function append(threadId: string, role: "user" | "assistant", content: unk
   await getOrm().insert(assistantMessages).values({ threadId, role, content, asked: extra.asked ? 1 : 0, usage: extra.usage });
 }
 
-function usageOf(u: Anthropic.Beta.BetaUsage): Record<string, number> {
+function usageOf(u: Usage): Record<string, number> {
   return {
     input: u.input_tokens,
     output: u.output_tokens,
@@ -142,20 +139,21 @@ function usageOf(u: Anthropic.Beta.BetaUsage): Record<string, number> {
 function apiFailure(error: unknown): HttpError {
   const message = error instanceof Error ? error.message : String(error);
   logger.warn("Assistant call failed", { status: (error as { status?: number }).status, error: message.slice(0, 300) });
-  if (SDK && (error instanceof SDK.AuthenticationError || error instanceof SDK.PermissionDeniedError)) {
+  // By the API's status code (the SDK's error classes would bring its types back in).
+  const status = (error as { status?: number }).status;
+  if (status === 401 || status === 403) {
     return serviceUnavailable(`${ASSISTANT_NAME}'s Anthropic key was rejected. Check the key in the server settings.`);
   }
-  if (SDK && error instanceof SDK.RateLimitError) return new HttpError(429, "rate_limited", `${ASSISTANT_NAME} is busy right now. Try again in a minute.`);
-  if (SDK && error instanceof SDK.BadRequestError && /credit|billing|balance/i.test(message)) {
+  if (status === 429) return new HttpError(429, "rate_limited", `${ASSISTANT_NAME} is busy right now. Try again in a minute.`);
+  if (status === 400 && /credit|billing|balance/i.test(message)) {
     return serviceUnavailable(`${ASSISTANT_NAME}'s Anthropic account is out of credit.`);
   }
   // Anthropic's own reason (no secrets in it) so a failure can be diagnosed from the browser too.
-  const status = (error as { status?: number }).status;
   return new HttpError(502, "assistant_failed", `${ASSISTANT_NAME} couldn't answer just now. Try again.`,
     { anthropicStatus: status ?? null, reason: message.slice(0, 500) });
 }
 
-type ToolResult = Anthropic.Beta.BetaToolResultBlockParam;
+type ToolResult = ToolResultBlock;
 const result = (id: string, content: string, error = false): ToolResult => ({ type: "tool_result", tool_use_id: id, content, ...(error ? { is_error: true } : {}) });
 
 /**
@@ -167,7 +165,7 @@ async function runLoop(caller: Caller, threadId: string): Promise<"answered" | "
   const history: Message[] = (await loadMessages(threadId)).map(r => ({ role: r.role, content: r.content as Block[] }));
   const tools = toolsFor(caller.user);
   for (let step = 0; step < MAX_STEPS; step++) {
-    let response: Anthropic.Beta.BetaMessage;
+    let response: ModelReply;
     try {
       response = await sdk.beta.messages.create({
         model: config.assistant.model,
@@ -183,15 +181,15 @@ async function runLoop(caller: Caller, threadId: string): Promise<"answered" | "
     } catch (error) {
       throw apiFailure(error);
     }
-    history.push({ role: "assistant", content: response.content as Block[] });
+    history.push({ role: "assistant", content: response.content });
     await append(threadId, "assistant", response.content, { usage: usageOf(response.usage) });
 
-    const calls = response.content.filter((b): b is Anthropic.Beta.BetaToolUseBlock => b.type === "tool_use");
+    const calls = response.content.filter((b): b is ToolUseBlock => b.type === "tool_use");
     // A refusal or a cut-off reply can leave a half-written call: never run it (repairOpenCalls answers it later).
     if (response.stop_reason !== "tool_use" || calls.length === 0) return "answered";
 
     const results: ToolResult[] = [];
-    const proposed: { call: Anthropic.Beta.BetaToolUseBlock; input: Record<string, unknown>; summary: string }[] = [];
+    const proposed: { call: ToolUseBlock; input: Record<string, unknown>; summary: string }[] = [];
     await Promise.all(calls.map(async call => {
       if (!isAction(call.name)) {
         const { text, error } = await runTool(caller, call.name, call.input);
@@ -237,7 +235,7 @@ async function closePending(threadId: string, status: "cancelled" | "expired", m
 async function repairOpenCalls(threadId: string) {
   const [last] = await getOrm().select().from(assistantMessages).where(eq(assistantMessages.threadId, threadId)).orderBy(desc(assistantMessages.seq)).limit(1);
   if (last?.role !== "assistant") return;
-  const open = (last.content as Block[]).filter((b): b is Anthropic.Beta.BetaToolUseBlockParam => b.type === "tool_use");
+  const open = (last.content as Block[]).filter((b): b is ToolUseBlock => b.type === "tool_use");
   if (open.length) await append(threadId, "user", open.map(b => result(b.id, "Not run.", true)));
 }
 

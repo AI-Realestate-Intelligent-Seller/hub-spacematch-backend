@@ -3,7 +3,7 @@
 //  - Lookups (GET) run right away.
 //  - Actions (POST/PATCH) never run when Claude asks: the person sees a Confirm card first (assistant.service).
 // Adding a tool = one entry below.
-import type Anthropic from "@anthropic-ai/sdk";
+import type { Tool } from "./assistant.api-types.js";
 import { z } from "zod";
 import { config } from "../../config/index.js";
 import type { AuthUser } from "../../types/auth.js";
@@ -277,17 +277,17 @@ TOOLS.push(
 const isStaff = (user: AuthUser) => user.role === "admin" || user.role === "ops";
 const byName = new Map(TOOLS.map(t => [t.name, t]));
 
-function schemaOf(input: z.ZodObject): Anthropic.Beta.BetaTool.InputSchema {
+function schemaOf(input: z.ZodObject): Tool["input_schema"] {
   const { $schema: _drop, ...schema } = z.toJSONSchema(input) as Record<string, unknown>;
-  return { ...schema, type: "object" } as Anthropic.Beta.BetaTool.InputSchema;
+  return { ...schema, type: "object" } as Tool["input_schema"];
 }
 
 // Built once: the same list (same order) every time keeps the prompt cache warm.
-const definitions = TOOLS.map(t => ({ def: t, tool: { name: t.name, description: t.description, input_schema: schemaOf(t.input) } satisfies Anthropic.Beta.BetaTool }));
+const definitions = TOOLS.map(t => ({ def: t, tool: { name: t.name, description: t.description, input_schema: schemaOf(t.input) } satisfies Tool }));
 const everyone = definitions.filter(d => !d.def.staffOnly).map(d => d.tool);
 const staffTools = definitions.map(d => d.tool);
 
-export const toolsFor = (user: AuthUser): Anthropic.Beta.BetaTool[] => (isStaff(user) ? staffTools : everyone);
+export const toolsFor = (user: AuthUser): Tool[] => (isStaff(user) ? staffTools : everyone);
 export const toolLabel = (name: string) => byName.get(name)?.label ?? "Looked something up";
 export const isAction = (name: string) => Boolean(byName.get(name)?.method);
 
