@@ -1,7 +1,8 @@
 // CMA request rules (was convex/cma.ts + cmaWorker.ts). Agents submit (2 per agent / 40 per team
 // each month; over the limit goes to an admin), edit afterwards (a finished CMA goes back for a
 // rebuild) and can set their own list price. The CMA builder works through /cma-worker/*.
-import { objectSize, signedDownloadUrl, signedUploadUrl } from "../../integrations/storage/storage.client.js";
+import { copyObject, objectSize, putObject, signedDownloadUrl, signedUploadUrl } from "../../integrations/storage/storage.client.js";
+import { chatUpload, readUpload } from "../assistant/assistant.uploads.js";
 import { normalizeAddressFields } from "../../shared/address.js";
 import type { AuthUser } from "../../types/auth.js";
 import { badRequest, conflict, forbidden, notFound } from "../../utils/http-error.js";
@@ -10,7 +11,7 @@ import { listEmailsByRoles } from "../users/user.service.js";
 import { mailApprovalNeeded, notifyAgentStatus } from "./cma.mail.js";
 import type { CmaAttachment, CmaRequestRow } from "./cma.model.js";
 import * as repo from "./cma.repository.js";
-import type { RequestInput } from "./cma.validation.js";
+import { MAX_UPLOAD_BYTES, type RequestInput } from "./cma.validation.js";
 
 export const AGENT_CAP = 2;
 export const TEAM_CAP = 40;
@@ -147,6 +148,17 @@ export async function createUpload(actor: AuthUser, f: { name: string; size: num
   const safe = f.name.replace(/[^\w.-]+/g, "_").slice(-120);
   const key = `${uploadPrefix(actor)}${newId()}-${safe}`;
   return { key, uploadUrl: await signedUploadUrl(key, f.contentType), contentType: f.contentType };
+}
+
+/** A file attached in the Kohda chat, copied in as an attachment: returns what goes in the request's attachments. */
+export async function uploadFromChat(actor: AuthUser, ref: string) {
+  const up = await chatUpload(actor, ref);
+  if (up.size > MAX_UPLOAD_BYTES) throw badRequest("Files can be 50 MB at most.");
+  const safe = up.name.replace(/[^\w.-]+/g, "_").slice(-120);
+  const key = `${uploadPrefix(actor)}${newId()}-${safe}`;
+  if (up.parts === 1) await copyObject(up.keys[0]!, key, up.mimeType);
+  else await putObject(key, (await readUpload(actor, ref, { maxBytes: MAX_UPLOAD_BYTES, what: "file" })).body, up.mimeType);
+  return { storageId: key, name: up.name, size: up.size, contentType: up.mimeType };
 }
 
 export async function submit(actor: AuthUser, input: RequestInput) {

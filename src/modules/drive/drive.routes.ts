@@ -58,6 +58,12 @@ driveRoutes.post("/upload", async (req, res) => {
   res.json(await service.uploadSession(req.user!, uploadBody.parse(req.body ?? {})));
 });
 
+// A video attached in the Kohda chat → the agent's My videos folder (the worker copies it).
+const fromUploadBody = z.object({ upload: z.string().regex(/^up:[\w-]{10,40}$/), note: z.string().max(500).optional(), as: z.string().email().optional() }).strict();
+driveRoutes.post("/from-upload", async (req, res) => {
+  res.status(202).json(await service.importFromChat(req.user!, fromUploadBody.parse(req.body ?? {})));
+});
+
 driveRoutes.get("/picker", async (req, res) => {
   res.json(await service.pickerConfig(req.user!));
 });
@@ -75,7 +81,9 @@ driveRoutes.get("/connect", async (req, res) => {
   if (!driveConfigured()) throw serviceUnavailable("Google Drive isn't set up yet (Google sign-in settings).");
   const kind = z.enum(["owner", "agent"]).parse(req.query.kind ?? "agent");
   if (kind === "owner" && req.user!.role !== "admin") throw forbidden("Only an admin can connect the SpaceMatch Drive.");
-  const back = typeof req.query.back === "string" && BACKS.includes(req.query.back) ? req.query.back : kind === "owner" ? "/settings" : "/my-videos";
+  // back: a known page, or (from the Kohda chat) any plain Hub page path, so the chat picks up where it was.
+  const wanted = typeof req.query.back === "string" ? req.query.back : "";
+  const back = BACKS.includes(wanted) || /^\/[\w/-]{0,200}$/.test(wanted) && !wanted.startsWith("//") ? wanted : kind === "owner" ? "/settings" : "/my-videos";
   const state = randomBytes(32).toString("base64url");
   const verifier = randomBytes(32).toString("base64url");
   const payload = Buffer.from(JSON.stringify({ userId: req.user!.id, kind, back, state, verifier, expires: Date.now() + TTL })).toString("base64url");

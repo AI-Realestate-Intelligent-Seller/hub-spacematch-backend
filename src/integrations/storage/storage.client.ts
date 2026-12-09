@@ -1,6 +1,6 @@
 // File storage through the S3 API (Supabase Storage today, Cloudflare R2 possible later).
 // Modules never import the AWS SDK directly; they use this adapter.
-import { DeleteObjectCommand, GetObjectCommand, HeadBucketCommand, HeadObjectCommand, PutObjectCommand, S3Client } from "@aws-sdk/client-s3";
+import { CopyObjectCommand, DeleteObjectCommand, GetObjectCommand, HeadBucketCommand, HeadObjectCommand, PutObjectCommand, S3Client } from "@aws-sdk/client-s3";
 import { getSignedUrl } from "@aws-sdk/s3-request-presigner";
 import { config } from "../../config/index.js";
 import { serviceUnavailable } from "../../utils/http-error.js";
@@ -74,6 +74,21 @@ export async function signedDownloadUrl(key: string, expiresInSeconds = 3600, fi
 
 export async function deleteObject(key: string): Promise<void> {
   await getStorage().send(new DeleteObjectCommand({ Bucket: config.storage.bucket, Key: key }));
+}
+
+/** Copies a stored file to another key inside the bucket (no bytes through the API). */
+export async function copyObject(from: string, to: string, contentType?: string): Promise<void> {
+  await withStorageRetry(() => getStorage().send(new CopyObjectCommand({
+    Bucket: config.storage.bucket, Key: to, CopySource: `${config.storage.bucket}/${encodeURIComponent(from).replaceAll("%2F", "/")}`,
+    ...(contentType ? { ContentType: contentType, MetadataDirective: "REPLACE" as const } : {}),
+  })));
+}
+
+/** A stored file's bytes as a web stream (large files: never held in memory). */
+export async function objectStream(key: string, signal?: AbortSignal): Promise<ReadableStream<Uint8Array>> {
+  const result = await getStorage().send(new GetObjectCommand({ Bucket: config.storage.bucket, Key: key }), { abortSignal: signal });
+  if (!result.Body) throw new Error("Stored file has no body.");
+  return result.Body.transformToWebStream();
 }
 
 /** A temporary link the browser can PUT one file to (big files go straight to storage, not through the API). */

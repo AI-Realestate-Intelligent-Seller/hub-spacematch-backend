@@ -6,7 +6,8 @@ import { deleteVoiceAt, getVoice, REEL_CLONE, saveVoice } from "./reel-voice.js"
 import { z } from "zod";
 import { config } from "../../config/index.js";
 import { getOrm } from "../../db/client.js";
-import { objectSize, signedDownloadUrl, signedUploadUrl } from "../../integrations/storage/storage.client.js";
+import { copyObject, objectSize, signedDownloadUrl, signedUploadUrl } from "../../integrations/storage/storage.client.js";
+import { chatUpload, UPLOAD_CHUNK } from "../assistant/assistant.uploads.js";
 import type { AuthUser } from "../../types/auth.js";
 import { badRequest, conflict, forbidden, notFound, serviceUnavailable } from "../../utils/http-error.js";
 import { newId, randomString } from "../../utils/id.js";
@@ -161,6 +162,28 @@ export async function driveList(actor: AuthUser, as?: string) {
   return { email: owner, checkedAt: Date.now(), files: await driveClips(owner, driveFolderId) };
 }
 
+/**
+ * Files attached in the Kohda chat ("up:<id>") become this owner's Reel Studio files ("hub:<id>"): the parts are
+ * copied inside storage (same part size), once: the same upload always maps to the same file.
+ */
+async function adoptUploads(actor: AuthUser, owner: string, refs: string[]): Promise<Map<string, string>> {
+  if (CHUNK !== UPLOAD_CHUNK) throw new Error("Reel and chat upload part sizes differ.");
+  const out = new Map<string, string>();
+  for (const ref of new Set(refs.filter(r => r.startsWith("up:")))) {
+    const up = await chatUpload(actor, ref);
+    if (!/^(video|audio|image)\//.test(up.mimeType)) throw badRequest(`"${up.name}" isn't a video, photo or audio file.`);
+    const id = `chat-${up.id}`;
+    const [existing] = await getOrm().select({ ready: reelAssets.ready }).from(reelAssets).where(and(eq(reelAssets.id, id), eq(reelAssets.owner, owner)));
+    if (!existing?.ready) {
+      await Promise.all(up.keys.map((key, part) => copyObject(key, assetKey(id, part))));
+      await getOrm().insert(reelAssets).values({ id, owner, name: up.name, size: up.size, mimeType: up.mimeType, parts: up.parts, ready: 1 })
+        .onConflictDoUpdate({ target: reelAssets.id, set: { ready: 1 } });
+    }
+    out.set(ref, `hub:${id}`);
+  }
+  return out;
+}
+
 export const placeBody = z.object({
   requestId: z.uuid(),
   testPayment: z.boolean().optional(),
@@ -204,12 +227,12 @@ export const placeBody = z.object({
     /** Music under the reel: a library track or the agent's own upload; volume 0.05–1 (ducked under speech). */
     soundtrack: z.discriminatedUnion("source", [
       z.object({ source: z.literal("library"), track: z.string().max(80), volume: z.number().min(0.05).max(1) }),
-      z.object({ source: z.literal("upload"), asset: z.string().regex(/^hub:[\w-]+$/), volume: z.number().min(0.05).max(1) }),
+      z.object({ source: z.literal("upload"), asset: z.string().regex(/^(hub|up):[\w-]+$/), volume: z.number().min(0.05).max(1) }),
     ]).optional(),
     sample: z.object({ storageId: z.string().max(128), fileName: z.string().max(180).optional(), size: z.number().optional(), match: z.array(z.enum(["edit", "story"])).max(2) }).optional(),
   }),
   clips: z.array(z.object({
-    id: z.string().regex(/^(hub|drive):[\w-]+$/).max(160), role: z.string().max(30).optional(),
+    id: z.string().regex(/^(hub|drive|up):[\w-]+$/).max(160), role: z.string().max(30).optional(),
     audio: z.enum(["keep", "mute"]).optional(), volume: z.number().min(0).max(2).optional(),
     trim: z.object({ start: z.number().min(0), end: z.number().positive() }).refine(t => t.end - t.start >= 0.5, "A trimmed clip must keep at least half a second").optional(),
   })).min(1).max(10),
@@ -224,6 +247,24 @@ function makePayment(kind: Payment["kind"], amount: number, test = false): Payme
 export async function place(actor: AuthUser, input: z.infer<typeof placeBody>) {
   if (input.testPayment && !canTest(actor)) throw forbidden("Test payment access required.");
   const { owner, name, phone, photoKey, driveFolderId } = await account(actor, input.as);
+  // Files attached in the Kohda chat: copied into this owner's Reel Studio files first.
+  const soundRef = input.options.soundtrack?.source === "upload" ? input.options.soundtrack.asset : undefined;
+  const adopted = await adoptUploads(actor, owner, [
+    ...input.clips.map(c => c.id), ...(soundRef ? [soundRef] : []),
+    ...(input.options.effectPicks ?? []).flatMap(p => (p.kind === "media" ? [p.asset] : [])),
+  ]);
+  if (adopted.size) {
+    const swap = (id: string) => adopted.get(id) ?? id;
+    input = {
+      ...input,
+      clips: input.clips.map(c => ({ ...c, id: swap(c.id) })),
+      options: {
+        ...input.options,
+        ...(input.options.soundtrack?.source === "upload" ? { soundtrack: { ...input.options.soundtrack, asset: swap(input.options.soundtrack.asset) } } : {}),
+        ...(input.options.effectPicks ? { effectPicks: input.options.effectPicks.map(p => (p.kind === "media" ? { ...p, asset: swap(p.asset) } : p)) } : {}),
+      },
+    };
+  }
   const tier = tiers[input.tier];
   if (input.clips.length > tier.maxClips) throw badRequest(`This package allows up to ${tier.maxClips} clips.`);
   if (input.options.effectPicks?.some(p => p.placement.at === "custom" && [p.placement, ...(p.placement.also ?? [])].some(x => x.clip >= input.clips.length))) {
@@ -497,7 +538,7 @@ export async function transition(actor: AuthUser, id: string, input: z.infer<typ
 // ---------- My voice (cloned agent voice) ----------
 
 export const myVoiceBody = z.object({
-  assetId: z.string().regex(/^(hub:)?[\w-]{1,64}$/),
+  assetId: z.string().regex(/^((hub|up):)?[\w-]{1,64}$/),
   name: z.string().trim().min(2).max(60),
   consent: z.literal(true, { error: "Confirm that this is your own voice and you agree to it being cloned." }),
   as: z.email().optional(),
@@ -519,7 +560,9 @@ export async function startVoiceClone(actor: AuthUser, input: z.infer<typeof myV
   const provider = config.reelStudio.cloneProvider;
   if (!provider) throw serviceUnavailable("Voice cloning is not configured.");
   const { owner } = await account(actor, input.as);
-  const assetId = input.assetId.replace(/^hub:/, "");
+  // A recording attached in the Kohda chat is copied into their Reel Studio files first.
+  const ref = input.assetId.startsWith("up:") ? (await adoptUploads(actor, owner, [input.assetId])).get(input.assetId)! : input.assetId;
+  const assetId = ref.replace(/^hub:/, "");
   const [asset] = await getOrm().select().from(reelAssets).where(and(eq(reelAssets.id, assetId), eq(reelAssets.owner, owner), eq(reelAssets.ready, 1)));
   if (!asset) throw badRequest("Upload your recording first.");
   const prev = await getVoice(owner);

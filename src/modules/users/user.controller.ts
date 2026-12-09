@@ -2,6 +2,7 @@
 import type { Request, Response } from "express";
 import type { AuthUser } from "../../types/auth.js";
 import { forbidden, unauthorized } from "../../utils/http-error.js";
+import { fromUpload, readUpload } from "../assistant/assistant.uploads.js";
 import * as access from "./access-link.service.js";
 import * as service from "./user.service.js";
 import * as viewAs from "./view-as.service.js";
@@ -39,7 +40,11 @@ export async function getCmaHeadshot(req: Request, res: Response) {
 }
 
 export async function putCmaHeadshot(req: Request, res: Response) {
-  res.json(await service.putCmaHeadshot(actor(req), req.body));
+  const me = actor(req);
+  // The image itself (Settings), or { upload: "up:…" }: a photo attached in the Kohda chat.
+  const body = Buffer.isBuffer(req.body) ? req.body
+    : (await readUpload(me, fromUpload.parse(req.body).upload, { maxBytes: 3 * 1024 ** 2, types: /^image\//, what: "headshot" })).body;
+  res.json(await service.putCmaHeadshot(me, body));
 }
 
 export async function listUsers(req: Request, res: Response) {

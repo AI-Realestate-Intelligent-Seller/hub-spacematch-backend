@@ -1,4 +1,4 @@
-import { createHmac, timingSafeEqual } from "node:crypto";
+import { createHmac, randomBytes, timingSafeEqual } from "node:crypto";
 import { and, count, desc, eq, isNull, or } from "drizzle-orm";
 import { Router } from "express";
 import { z } from "zod";
@@ -10,14 +10,19 @@ import { badRequest, forbidden, notFound, serviceUnavailable } from "../../utils
 import { enqueue } from "../jobs/job.service.js";
 import { listingInfoById, manageableListing } from "../listings/listing.service.js";
 import { findActiveUser, listAssignableAgents } from "../users/user.service.js";
-import { formById, formTitleOf } from "./form-catalog.js";
+import { FORMS, type FormDef, formById, formTitleOf } from "./form-catalog.js";
 import { pushFormReceived } from "./form.mail.js";
-import { formSubmissions as submissions, type FormSubmission } from "./form.model.js";
+import { formPrefills, formSubmissions as submissions, type FormSubmission } from "./form.model.js";
 
 const id = z.string().min(1).max(120);
 const token = z.string().min(1).max(1000);
-const key = z.object({ formId: id, listingId: id.optional(), agentId: id.optional() });
-const shareInput = key.omit({ formId: true });
+const key = z.object({ formId: id, listingId: id.optional(), agentId: id.optional(), prefillId: id.optional() });
+const shareInput = z.object({
+  listingId: id.optional(),
+  agentId: id.optional(),
+  // Answers filled in ahead of time (client forms): the client sees them in place and completes the rest.
+  answers: z.record(z.string().max(80), z.string().trim().max(4000)).optional(),
+});
 const submission = z.object({
   submissionId: z.uuid(),
   link: token.optional(),
@@ -43,6 +48,22 @@ function claim(formId: string, link: string) {
   const parsed = key.safeParse(JSON.parse(Buffer.from(data, "base64url").toString("utf8")));
   if (!parsed.success || parsed.data.formId !== formId) throw notFound("This form link is invalid.");
   return parsed.data;
+}
+
+/** Pre-filled answers: only this form's fields, with valid values; blanks dropped. Required fields are the client's to finish. */
+function prefillOf(def: FormDef, raw: Record<string, string>, hasListing: boolean) {
+  const out: Record<string, string> = {};
+  for (const [fieldId, value] of Object.entries(raw)) {
+    const field = def.fields.find(f => f.id === fieldId);
+    if (!field) throw badRequest(`“${fieldId}” isn't a field of ${def.title}.`);
+    if (!value || (fieldId === "propertyAddress" && hasListing)) continue;
+    if (field.type === "email" && !z.email().safeParse(value).success) throw badRequest(`Enter a valid email for “${field.label}”.`);
+    if (field.options && (field.type === "checks" ? value.split(", ") : [value]).some(option => !field.options?.includes(option))) {
+      throw badRequest(`Choose one of the options for “${field.label}”: ${field.options.join(", ")}.`);
+    }
+    out[fieldId] = value;
+  }
+  return out;
 }
 
 async function destination(formId: string, link?: string, agentSlug?: string) {
@@ -75,8 +96,12 @@ formRoutes.get("/:formId/context", async (req, res) => {
   const formId = id.parse(req.params.formId);
   if (!formById(formId)) throw notFound("This form no longer exists.");
   const { listing, agent } = await destination(formId, token.parse(req.query.link));
+  const prefillId = req.query.link ? claim(formId, token.parse(req.query.link)).prefillId : undefined;
+  const [prefill] = prefillId
+    ? await getOrm().select({ answers: formPrefills.answers }).from(formPrefills).where(and(eq(formPrefills.id, prefillId), eq(formPrefills.formId, formId)))
+    : [];
   res.setHeader("Cache-Control", "no-store");
-  res.json({ address: listing?.address ?? null, agentName: agent?.name ?? null });
+  res.json({ address: listing?.address ?? null, agentName: agent?.name ?? null, answers: prefill?.answers ?? {} });
 });
 
 formRoutes.post("/:formId/submissions", async (req, res) => {
@@ -130,20 +155,38 @@ formRoutes.use(requireAuth);
 formRoutes.get("/agents", async (_req, res) => {
   res.json({ items: (await listAssignableAgents()).map(({ id, name }) => ({ id, name })) });
 });
+// The form list for the assistant (the app renders from its own copy): which forms exist, and one form's fields.
+const fieldView = (f: FormDef["fields"][number]) => ({ id: f.id, label: f.label, type: f.type, required: f.required ?? false, ...(f.options ? { options: f.options } : {}) });
+formRoutes.get("/catalog", (_req, res) => {
+  res.json({ items: FORMS.map(f => ({ id: f.id, group: f.group, title: f.title, blurb: f.blurb, audience: f.audience, needsListing: f.id === "open-house-signin", askedAddress: f.fields.some(x => x.id === "propertyAddress") })) });
+});
+formRoutes.get("/catalog/:formId", (req, res) => {
+  const def = formById(id.parse(req.params.formId));
+  if (!def) throw notFound("No such form.");
+  res.json({ id: def.id, group: def.group, title: def.title, blurb: def.blurb, audience: def.audience, fields: def.fields.map(fieldView) });
+});
+
 formRoutes.post("/:formId/share", async (req, res) => {
   const actor = req.user!;
   const formId = id.parse(req.params.formId);
   const def = formById(formId);
   if (!def) throw notFound("This form no longer exists.");
-  const { listingId, agentId } = shareInput.parse(req.body);
+  const { listingId, agentId, answers } = shareInput.parse(req.body);
   if (formId === "open-house-signin" && !listingId) throw badRequest("Choose the listing for this open house.");
   if (listingId) await manageableListing(actor, listingId);
   if (agentId) {
     const recipient = await findActiveUser(agentId);
     if (!recipient || recipient.role === "guest") throw badRequest("Choose an active agent.");
   }
-  const data = Buffer.from(JSON.stringify({ formId, listingId, agentId: listingId || def.audience !== "client" ? undefined : agentId })).toString("base64url");
-  res.json({ link: `${data}.${sign(data)}` });
+  const prefill = answers ? prefillOf(def, answers, Boolean(listingId)) : {};
+  let prefillId: string | undefined;
+  if (Object.keys(prefill).length) {
+    prefillId = randomBytes(12).toString("base64url");
+    await getOrm().insert(formPrefills).values({ id: prefillId, formId, answers: prefill, createdBy: actor.id });
+  }
+  const data = Buffer.from(JSON.stringify({ formId, listingId, agentId: listingId || def.audience !== "client" ? undefined : agentId, prefillId })).toString("base64url");
+  const link = `${data}.${sign(data)}`;
+  res.json({ link, url: `${config.appUrl}/f/${encodeURIComponent(formId)}?link=${encodeURIComponent(link)}`, prefilled: Object.keys(prefill) });
 });
 formRoutes.get("/inbox", async (req, res) => {
   const actor = req.user!;

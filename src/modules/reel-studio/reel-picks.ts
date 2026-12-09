@@ -55,7 +55,7 @@ export const effectPicksSchema = z.array(z.discriminatedUnion("kind", [
   }),
   z.object({ kind: z.literal("sfx"), sound, placement: placementSchema, volume: z.number().finite().min(0.1).max(2).optional() }),
   z.object({
-    kind: z.literal("media"), asset: z.string().regex(/^(?:hub|broll):[\w-]+$/).max(80), placement: placementSchema,
+    kind: z.literal("media"), asset: z.string().regex(/^(?:hub|broll|up):[\w-]+$/).max(80), placement: placementSchema,
     seconds: z.number().finite().min(1).max(15).optional(), fit: z.enum(["cover", "contain"]).optional(),
     motion: z.enum(["kenburns", "none"]).optional(), hint: z.string().trim().max(120).optional(),
   }),

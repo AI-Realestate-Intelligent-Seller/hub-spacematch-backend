@@ -2,6 +2,7 @@
 import type { Request, Response } from "express";
 import type { AuthUser } from "../../types/auth.js";
 import { badRequest, unauthorized } from "../../utils/http-error.js";
+import { fromUpload, readUpload } from "../assistant/assistant.uploads.js";
 import * as service from "./feedback.service.js";
 import { createFeedbackBody, decideBody, feedbackIdParams } from "./feedback.validation.js";
 
@@ -16,7 +17,14 @@ export async function list(req: Request, res: Response) {
 }
 /** Raw image bytes in the body; Content-Type is the image type. */
 export async function uploadShot(req: Request, res: Response) {
-  if (!Buffer.isBuffer(req.body)) throw badRequest("Send the screenshot as an image (PNG, JPG, WebP or GIF).");
+  if (!Buffer.isBuffer(req.body)) {
+    // { upload: "up:…" }: a screenshot attached in the Kohda chat.
+    if (req.body && typeof req.body === "object" && "upload" in req.body) {
+      const { body, upload } = await readUpload(actor(req), fromUpload.parse(req.body).upload, { maxBytes: 4 * 1024 ** 2, types: /^image\//, what: "screenshot" });
+      return void res.status(201).json(await service.uploadShot(actor(req), body, upload.mimeType));
+    }
+    throw badRequest("Send the screenshot as an image (PNG, JPG, WebP or GIF).");
+  }
   res.status(201).json(await service.uploadShot(actor(req), req.body, (req.headers["content-type"] ?? "").split(";")[0]!.trim()));
 }
 export async function create(req: Request, res: Response) {

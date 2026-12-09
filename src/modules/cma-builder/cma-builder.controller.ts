@@ -3,6 +3,7 @@ import type { Request, Response } from "express";
 import type { AuthUser } from "../../types/auth.js";
 import { unauthorized } from "../../utils/http-error.js";
 import { approvedFacts } from "./cma-builder.public.js";
+import { fromUpload, readUpload } from "../assistant/assistant.uploads.js";
 import * as service from "./cma-builder.service.js";
 import type { ReportFormat } from "./report-export.js";
 import * as v from "./cma-builder.validation.js";
@@ -84,7 +85,11 @@ export async function selection(req: Request, res: Response) {
   res.json(await service.setSelection(actor(req), reportId(req), v.selectionBody.parse(req.body).selectedIds));
 }
 export async function importCsv(req: Request, res: Response) {
-  res.json(await service.importCsv(actor(req), reportId(req), v.importBody.parse(req.body).csv));
+  // { csv } (pasted or picked in the app), or { upload: "up:…" }: a CSV attached in the Kohda chat.
+  const csv = req.body && typeof req.body === "object" && "upload" in req.body
+    ? (await readUpload(actor(req), fromUpload.parse(req.body).upload, { maxBytes: 900_000, types: /^(text\/|application\/(csv|vnd\.ms-excel|octet-stream))/, what: "CSV file" })).body.toString("utf8")
+    : v.importBody.parse(req.body).csv;
+  res.json(await service.importCsv(actor(req), reportId(req), csv));
 }
 export async function calculate(req: Request, res: Response) {
   res.json(await service.calculate(actor(req), reportId(req)));

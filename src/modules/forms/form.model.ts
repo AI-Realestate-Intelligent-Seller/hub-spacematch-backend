@@ -1,5 +1,6 @@
 import { boolean, index, jsonb, pgTable, text, timestamp } from "drizzle-orm/pg-core";
 import { listings } from "../listings/listing.model.js";
+import { users } from "../users/user.model.js";
 
 export const formSubmissions = pgTable("form_submissions", {
   id: text().primaryKey(),
@@ -24,3 +25,13 @@ export const formSubmissions = pgTable("form_submissions", {
 ]).enableRLS();
 
 export type FormSubmission = typeof formSubmissions.$inferSelect;
+
+// Answers an agent filled in ahead of time for a client form link (POST /forms/:formId/share with answers).
+// The signed link carries only this row's id; the client's form opens with these answers in place.
+export const formPrefills = pgTable("form_prefills", {
+  id: text().primaryKey(),
+  formId: text().notNull(),
+  answers: jsonb().$type<Record<string, string>>().notNull(),
+  createdBy: text().references(() => users.id, { onDelete: "cascade" }),
+  createdAt: timestamp({ withTimezone: true }).notNull().defaultNow(),
+}).enableRLS();

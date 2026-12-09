@@ -4,6 +4,7 @@ import type { NextFunction, Request, Response } from "express";
 import { config } from "../../config/index.js";
 import type { AuthUser } from "../../types/auth.js";
 import { HttpError, unauthorized } from "../../utils/http-error.js";
+import { fromUpload } from "../assistant/assistant.uploads.js";
 import * as service from "./cma.service.js";
 import { approvalBody, cmaIdParams, listPriceBody, quotaQuery, requestBody, STATUSES, uploadBody, workerFilesBody, workerStatusBody, workerUploadBody } from "./cma.validation.js";
 import { z } from "zod";
@@ -25,6 +26,10 @@ export async function get(req: Request, res: Response) {
   res.json(await service.get(actor(req), idOf(req)));
 }
 export async function upload(req: Request, res: Response) {
+  // { upload: "up:…" }: a file attached in the Kohda chat, copied in. Otherwise a link the browser PUTs the file to.
+  if (req.body && typeof req.body === "object" && "upload" in req.body) {
+    return void res.status(201).json(await service.uploadFromChat(actor(req), fromUpload.parse(req.body).upload));
+  }
   res.status(201).json(await service.createUpload(actor(req), uploadBody.parse(req.body)));
 }
 export async function submit(req: Request, res: Response) {

@@ -10,7 +10,7 @@ export const REQUEST_TIMEOUT_MS = 20_000;
  *  and the team Today refresh, which reads Lofty for several agents in a row. */
 const LONG_ROUTES = [
   /\/social\/fetch$/, /\/cron\//, /^\/api\/v1\/today\/refresh$/, /^\/api\/v1\/dotloop\/sync$/, // team Today refresh reads several agents
-  /^\/api\/v1\/assistant\/(ask|threads\/[^/]+\/confirm)$/, // Kohda: several model calls and lookups (its proxy waits up to 170 s)
+  /^\/api\/v1\/assistant\/(ask|threads\/[^/]+\/confirm|uploads\/from-drive)$/, // Kohda: several model calls and lookups (its proxy waits up to 170 s)
 ];
 const LONG_TIMEOUT_MS = 300_000;
 

@@ -21,14 +21,15 @@ import type { Caller } from "./assistant.tools.js";
 import * as service from "./assistant.service.js";
 import * as voice from "./assistant.voice.js";
 import { kohda, kohdaEnabled } from "./kohda.client.js";
+import * as uploads from "./assistant.uploads.js";
 
 const id = z.string().uuid();
 const speakBody = z.object({ text: z.string().trim().min(1).max(8000) });
-// Files the person attached in the chat, already uploaded through Reel Studio (POST /reel-studio/assets): Kohda only gets their ids.
+// Files the person attached in the chat, already uploaded (POST /assistant/uploads, assistant.uploads.ts): Kohda only gets their ids.
 const attachment = z.object({
-  id: z.string().regex(/^hub:[\w-]{1,64}$/, "Unknown file."),
+  id: z.string().regex(/^up:[\w-]{10,40}$/, "Unknown file."),
   name: z.string().trim().min(1).max(180),
-  mimeType: z.string().regex(/^(video|audio|image)\/[\w.+-]+$/, "Only videos, photos and audio can be attached."),
+  mimeType: z.string().regex(/^[\w.+-]+\/[\w.+-]+$/, "Unknown file type."),
   size: z.number().int().min(0).optional(),
 });
 const askBody = z.object({ threadId: id.optional(), text: z.string().trim().min(1, "Type a question.").max(4000), attachments: z.array(attachment).max(10).optional() });
@@ -56,7 +57,7 @@ const path = (threadId: string, rest = "") => `/threads/${encodeURIComponent(id.
 
 assistantRoutes.get("/status", async (req, res) => {
   if (!kohdaEnabled()) return void res.json(await service.status(req.user!));
-  // files: the chat's paperclip (Kohda only; uploads need Reel Studio's file storage).
+  // files: the chat's paperclip (Kohda only; needs file storage).
   res.json({ ...(await kohda<Record<string, unknown>>(req, "GET", "/status")), voice: voice.voiceReady(), files: config.storage.isConfigured });
 });
 assistantRoutes.get("/threads", async (req, res) => {
@@ -72,6 +73,15 @@ assistantRoutes.post("/ask", async (req, res) => {
   const body = askBody.parse(req.body);
   res.json(kohdaEnabled() ? await kohda(req, "POST", "/ask", body) : await service.ask(callerOf(req), body));
 });
+// The chat's paperclip: the browser uploads straight to storage, then sends the id with the question.
+assistantRoutes.post("/uploads", async (req, res) => { res.status(201).json(await uploads.beginUpload(req.user!, uploads.uploadBody.parse(req.body))); });
+// Files picked from the person's own Google Drive (Google's picker in the chat): copied in, returned as attachments.
+const fromDriveBody = z.object({ fileIds: z.array(z.string().regex(/^[\w-]{10,200}$/)).min(1).max(10) }).strict();
+assistantRoutes.post("/uploads/from-drive", async (req, res) => {
+  const { filesToChat } = await import("../drive/drive.service.js");
+  res.status(201).json({ items: await filesToChat(req.user!, fromDriveBody.parse(req.body).fileIds) });
+});
+assistantRoutes.post("/uploads/:id/complete", async (req, res) => { res.json(await uploads.finishUpload(req.user!, String(req.params.id))); });
 assistantRoutes.post("/listen", async (_req, res) => { res.json(await voice.listenSession()); });
 assistantRoutes.post("/speak", async (req, res) => {
   const audio = await voice.speak(speakBody.parse(req.body).text);

@@ -159,6 +159,44 @@ export async function startUpload(token: string, o: { folderId: string; name: st
   return location;
 }
 
+/** Sends a file's bytes to an upload session from startUpload, as one streamed request. */
+export async function sendUpload(session: string, body: ReadableStream<Uint8Array>, size: number, mimeType: string, signal?: AbortSignal): Promise<DriveFile> {
+  const up = await fetch(session, {
+    method: "PUT",
+    headers: { "Content-Length": String(size), "Content-Type": mimeType },
+    body,
+    // @ts-expect-error Node's fetch needs duplex for a streamed request body
+    duplex: "half",
+    signal,
+  });
+  if (!up.ok) throw await driveError(up);
+  return (await up.json()) as DriveFile;
+}
+
+/** Google Docs, Sheets and Slides have no file to download: they're exported (as PDF, or CSV for a sheet). */
+const EXPORTS: Record<string, { mimeType: string; ext: string }> = {
+  "application/vnd.google-apps.document": { mimeType: "application/pdf", ext: "pdf" },
+  "application/vnd.google-apps.presentation": { mimeType: "application/pdf", ext: "pdf" },
+  "application/vnd.google-apps.drawing": { mimeType: "application/pdf", ext: "pdf" },
+  "application/vnd.google-apps.spreadsheet": { mimeType: "text/csv", ext: "csv" },
+};
+
+/** One file's bytes as a stream, with the name and type to save it under. */
+export async function download(token: string, fileId: string, signal?: AbortSignal): Promise<{ name: string; mimeType: string; body: ReadableStream<Uint8Array> }> {
+  const meta = await getFile(token, fileId);
+  if (meta.trashed) throw new DriveError(`“${meta.name}” is in the Google Drive trash.`, 400);
+  const id = encodeURIComponent(fileId);
+  const exported = EXPORTS[meta.mimeType];
+  if (!exported && meta.mimeType.startsWith("application/vnd.google-apps.")) throw new DriveError(`“${meta.name}” is a Google ${meta.mimeType.split(".").pop()} and can't be brought in.`, 400);
+  const url = exported
+    ? `${API}/files/${id}/export?mimeType=${encodeURIComponent(exported.mimeType)}`
+    : `${API}/files/${id}?alt=media&supportsAllDrives=true`;
+  const r = await fetch(url, { headers: { Authorization: `Bearer ${token}` }, signal });
+  if (!r.ok || !r.body) throw await driveError(r);
+  const name = exported && !meta.name.toLowerCase().endsWith(`.${exported.ext}`) ? `${meta.name}.${exported.ext}` : meta.name;
+  return { name, mimeType: exported?.mimeType ?? (/^[\w.+-]+\/[\w.+-]+$/.test(meta.mimeType) ? meta.mimeType : "application/octet-stream"), body: r.body };
+}
+
 /** Copies a file the source account can read into the target account's folder, streaming bytes through. */
 export async function copyAcross(sourceToken: string, fileId: string, targetToken: string, folderId: string, origin: string, signal?: AbortSignal): Promise<DriveFile> {
   const meta = await getFile(sourceToken, fileId);

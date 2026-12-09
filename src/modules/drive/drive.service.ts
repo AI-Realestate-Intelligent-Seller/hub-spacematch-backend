@@ -12,6 +12,7 @@ import { badRequest, forbidden, serviceUnavailable } from "../../utils/http-erro
 import { logger } from "../../utils/logger.js";
 import { open, seal } from "../../utils/secret-box.js";
 import { wakeWorker } from "../cma-builder/worker-wake.js";
+import { chatUpload, uploadStream } from "../assistant/assistant.uploads.js";
 import { enqueue } from "../jobs/job.service.js";
 import { getSetting, setSetting } from "../settings/setting.service.js";
 import { findActiveUserByEmail } from "../users/user.service.js";
@@ -19,6 +20,7 @@ import * as users from "../users/user.repository.js";
 import * as repo from "./drive.repository.js";
 
 export const JOB_IMPORT = "drive.import";
+export const JOB_FROM_CHAT = "drive.from-chat";
 const PURPOSE = "drive-refresh-token";
 const ROOT_KEY = "drive.root";
 const MAX_UPLOAD = 10 * 1024 ** 3; // 10 GB per video
@@ -174,6 +176,51 @@ export async function importPicked(actor: AuthUser, fileIds: string[]) {
   for (const fileId of fileIds) await enqueue(JOB_IMPORT, { email: actor.email.toLowerCase(), fileId });
   await wakeWorker("drive import");
   return { queued: fileIds.length };
+}
+
+/**
+ * POST /drive/from-upload { upload, note?, as? }: a video attached in the Kohda chat goes into the agent's folder
+ * (My videos). The worker streams it from storage to Drive (it can be gigabytes).
+ */
+export async function importFromChat(actor: AuthUser, input: { upload: string; note?: string; as?: string }) {
+  needConfigured();
+  const up = await chatUpload(actor, input.upload);
+  if (!up.mimeType.startsWith("video/")) throw badRequest("Only videos can be added to My videos.");
+  if (up.size > MAX_UPLOAD) throw badRequest("Videos can be up to 10 GB.");
+  const email = await subject(actor, input.as);
+  await ensureAgentFolder(email);
+  await enqueue(JOB_FROM_CHAT, { email, uploaderId: actor.id, upload: input.upload, note: input.note ?? "" });
+  await wakeWorker("drive from chat");
+  return { queued: 1, name: up.name };
+}
+
+/** Job "drive.from-chat" (worker). */
+export async function runFromChat(p: { email: string; uploaderId: string; upload: string; note?: string }) {
+  const up = await chatUpload({ id: p.uploaderId }, p.upload);
+  const folder = await ensureAgentFolder(p.email);
+  const signal = AbortSignal.timeout(14 * 60_000);
+  const session = await google.startUpload(await ownerAccessToken(), {
+    folderId: folder.id, name: up.name.replace(/[\\/]/g, "-").slice(0, 200), mimeType: up.mimeType, size: up.size, origin: config.appUrl,
+    description: p.note ? p.note.slice(0, 500) : undefined,
+  });
+  const f = await google.sendUpload(session, uploadStream(up, signal), up.size, up.mimeType, signal);
+  logger.info("drive: added video from chat", { email: p.email, newId: f.id, name: f.name });
+}
+
+/** Files picked from the person's own Google Drive in the Kohda chat: copied into chat storage, one after another,
+ * and returned as attachments (the same as files picked with the paperclip). Up to 1 GB each, so it fits one request. */
+export async function filesToChat(actor: AuthUser, fileIds: string[]) {
+  needConfigured();
+  const token = await agentAccessToken(actor.email);
+  if (!token) throw badRequest("Connect your Google Drive first.");
+  const { saveUpload } = await import("../assistant/assistant.uploads.js");
+  const signal = AbortSignal.timeout(270_000);
+  const out = [];
+  for (const fileId of fileIds) {
+    const file = await google.download(token, fileId, signal);
+    out.push(await saveUpload(actor, file, file.body, 1024 ** 3));
+  }
+  return out;
 }
 
 /** Job "drive.import" (worker): stream one picked video from the agent's Drive into their folder. */

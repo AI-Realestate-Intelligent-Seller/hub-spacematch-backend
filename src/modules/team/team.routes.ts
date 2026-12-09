@@ -1,6 +1,7 @@
 import express, { Router } from "express";
 import { z } from "zod";
 import { requireAuth } from "../../middlewares/auth.js";
+import { fromUpload, readUpload } from "../assistant/assistant.uploads.js";
 import * as adoption from "./adoption.service.js";
 import * as roster from "./roster.service.js";
 
@@ -18,7 +19,10 @@ teamRoutes.use((_req, res, next) => { res.set("Cache-Control", "no-store"); next
 teamRoutes.get("/roster", async (req, res) => { res.json(await roster.roster(req.user!)); });
 teamRoutes.post("/roster", async (req, res) => { res.json(await roster.saveAgent(req.user!, input.parse(req.body))); });
 teamRoutes.put("/roster/:email/photo", express.raw({ type: "image/jpeg", limit: "3mb" }), async (req, res) => {
-  res.json(await roster.setPhoto(req.user!, email.parse(req.params.email), req.body));
+  // A JPEG body (Team page), or { upload: "up:…" }: a photo attached in the Kohda chat.
+  const body = Buffer.isBuffer(req.body) ? req.body
+    : (await readUpload(req.user!, fromUpload.parse(req.body).upload, { maxBytes: 3 * 1024 ** 2, types: /^image\/jpeg$/, what: "photo (JPEG)" })).body;
+  res.json(await roster.setPhoto(req.user!, email.parse(req.params.email), body));
 });
 teamRoutes.post("/roster/:email/remove", async (req, res) => { res.json(await roster.removeAgent(req.user!, email.parse(req.params.email))); });
 teamRoutes.post("/roster/:email/restore", async (req, res) => { res.json(await roster.restoreAgent(req.user!, email.parse(req.params.email))); });
