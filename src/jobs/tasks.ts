@@ -17,6 +17,7 @@ import { syncAll as syncDotloop } from "../modules/dotloop/dotloop.service.js";
 import { scanDeskIntake } from "../modules/desk/desk.intake.js";
 import { cleanupReelUploads } from "../modules/reel-studio/reel-cleanup.js";
 import { refreshAllWeb, refreshPaidAds } from "../modules/listing-ads/listing-ad.feeds.js";
+import { syncOpenTasks } from "../modules/coding/coding.service.js";
 import { jobHandlers } from "./handlers.js";
 
 export const TASKS: Record<string, () => Promise<unknown>> = {
@@ -72,4 +73,6 @@ export const TASKS: Record<string, () => Promise<unknown>> = {
   /** Mon + Thu ~8am Chicago (vercel.json): read each live listing's Zillow page through Firecrawl (views, saves,
    *  status, price, details) in the worker. Skipped while FIRECRAWL_API_KEY is unset (Zillow blocks the plain browser). */
   "zillow-pages": () => queueZillowChecks(),
+  /** Every 5 minutes: Coding desk tasks move on (and notify) even when nobody has the page open. */
+  "coding-sync": () => syncOpenTasks(),
 };

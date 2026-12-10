@@ -49,7 +49,8 @@ function createAuth(database: ReturnType<typeof getOrm>, client: AuthClient) {
       ? createHmac("sha256", config.auth.secret).update("spacematch-admin-session").digest("hex")
       : config.auth.secret,
     // Frontend origins allowed to call auth endpoints with cookies.
-    trustedOrigins: [...config.cors.origins],
+    // Previews are opened on their own vercel.app address (test data only).
+    trustedOrigins: [...config.cors.origins, ...(config.isPreview ? ["https://*.vercel.app"] : [])],
 
     logger: {
       level: "warn",

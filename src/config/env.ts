@@ -1,6 +1,7 @@
 // Loads and validates every environment variable once, at startup.
 // This is the ONLY file in the codebase that reads process.env.
 import "dotenv/config";
+import { createHash } from "node:crypto";
 import { readFileSync } from "node:fs";
 import { parse as parseDotenv } from "dotenv";
 import { z } from "zod";
@@ -70,6 +71,20 @@ const EnvSchema = z.object({
   // Kohda: the assistant as its own FastAPI service (kohda/). When both are set, /assistant/* goes to Kohda.
   KOHDA_URL: optionalString,
   KOHDA_SERVICE_KEY: optionalString,
+  // Coding desk (coding module, admins only): the AI works in Anthropic's cloud, the backend writes to GitHub.
+  // Agent + environment ids come from `npm run coding:setup`.
+  CODING_ANTHROPIC_API_KEY: optionalString,
+  CODING_AGENT_ID: optionalString,
+  CODING_ENVIRONMENT_ID: optionalString,
+  /** Used by the backend only: branches, pull requests, merging. */
+  CODING_GITHUB_TOKEN: optionalString,
+  /** Read-only: the AI's machine clones the repos with it, so it can never push. */
+  CODING_GITHUB_READ_TOKEN: optionalString,
+  CODING_FRONTEND_REPO: z.string().trim().regex(/^[\w.-]+\/[\w.-]+$/).default("AI-Realestate-Intelligent-Seller/hub-spacematch-frontend"),
+  CODING_BACKEND_REPO: z.string().trim().regex(/^[\w.-]+\/[\w.-]+$/).default("AI-Realestate-Intelligent-Seller/hub-spacematch-backend"),
+  /** The team in Vercel's preview addresses (…-<team>.vercel.app). */
+  CODING_VERCEL_TEAM: z.string().trim().min(1).default("linchpinglobaldev-1894s-projects"),
+  GITHUB_API_URL: z.url().default("https://api.github.com"),
   // Listing "Neighborhood & marketing plan": OpenAI models (OPENAI_KEY). The write-up model, and a cheaper one
   // for the web-research searches.
   LISTING_PLAN_MODEL: z.string().trim().min(1).default("gpt-5.5"),
@@ -279,8 +294,26 @@ const EnvSchema = z.object({
 
 export type Env = z.infer<typeof EnvSchema>;
 
+/**
+ * Vercel preview deployments (a Coding desk branch, before it's approved) must never touch live data or send anything.
+ * So in a preview the normal variables are ignored: only PREVIEW_* ones count (PREVIEW_DATABASE_URL → DATABASE_URL),
+ * which point at the test database. Everything not set that way (email, Stripe, Lofty…) is simply off.
+ */
+export function previewValues(source: NodeJS.ProcessEnv): NodeJS.ProcessEnv {
+  const values: NodeJS.ProcessEnv = { NODE_ENV: "production" };
+  for (const [name, value] of Object.entries(source)) if (name.startsWith("PREVIEW_")) values[name.slice("PREVIEW_".length)] = value;
+  const host = source.VERCEL_BRANCH_URL || source.VERCEL_URL;
+  if (host) {
+    values.API_URL ??= `https://${host}`;
+    values.APP_URL ??= `https://${host}`;
+  }
+  // Sign-in on previews needs a secret of its own; derived, so there is one thing less to set up.
+  if (!values.AUTH_SECRET && values.DATABASE_URL) values.AUTH_SECRET = createHash("sha256").update(`preview:${values.DATABASE_URL}`).digest("hex");
+  return values;
+}
+
 function loadEnv(): Env {
-  const values = { ...process.env };
+  const values = process.env.VERCEL_ENV === "preview" ? previewValues(process.env) : { ...process.env };
   values.REEL_SCRIBE_KEY = values.ELEVEN_LABS_API_KEY?.trim() || values.REEL_SCRIBE_KEY?.trim() || values.ELEVENLABS_API_KEY?.trim();
   if (!values.REEL_SCRIBE_KEY && values.NODE_ENV !== "production") {
     // The ElevenLabs CLI can write its key to the workspace root.
@@ -304,3 +337,5 @@ function loadEnv(): Env {
 }
 
 export const env = loadEnv();
+/** True on a Vercel preview deployment (test data only). */
+export const isPreview = process.env.VERCEL_ENV === "preview";

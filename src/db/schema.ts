@@ -37,3 +37,4 @@ export * from "../modules/dotloop/dotloop.model.js";
 export * from "../modules/card-payments/card-payment.model.js";
 export * from "../modules/notifications/notification.model.js";
 export * from "../modules/assistant/assistant.model.js";
+export * from "../modules/coding/coding.model.js";

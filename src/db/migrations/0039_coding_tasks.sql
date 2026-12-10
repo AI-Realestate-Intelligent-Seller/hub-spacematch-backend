@@ -1,0 +1,35 @@
+CREATE TABLE "coding_tasks" (
+	"id" text PRIMARY KEY NOT NULL,
+	"number" integer GENERATED ALWAYS AS IDENTITY (sequence name "coding_tasks_number_seq" INCREMENT BY 1 MINVALUE 1 MAXVALUE 2147483647 START WITH 1 CACHE 1),
+	"title" text NOT NULL,
+	"details" text NOT NULL,
+	"done_when" text,
+	"shot_keys" jsonb DEFAULT '[]'::jsonb NOT NULL,
+	"model" text NOT NULL,
+	"status" text DEFAULT 'working' NOT NULL,
+	"problem" text,
+	"note" text,
+	"session_id" text,
+	"session_rounds" integer DEFAULT 0 NOT NULL,
+	"output_id" text,
+	"budget_cents" integer NOT NULL,
+	"cost_cents" integer DEFAULT 0 NOT NULL,
+	"earlier_cost_cents" integer DEFAULT 0 NOT NULL,
+	"summary" text,
+	"repos" jsonb DEFAULT '{}'::jsonb NOT NULL,
+	"log" jsonb DEFAULT '[]'::jsonb NOT NULL,
+	"last_event_at" text,
+	"requests" jsonb DEFAULT '[]'::jsonb NOT NULL,
+	"created_by" text NOT NULL,
+	"approved_by" text,
+	"approved_at" timestamp with time zone,
+	"waiting_since" timestamp with time zone,
+	"locked_until" timestamp with time zone,
+	"synced_at" timestamp with time zone,
+	"created_at" timestamp with time zone DEFAULT now() NOT NULL,
+	"updated_at" timestamp with time zone DEFAULT now() NOT NULL,
+	CONSTRAINT "coding_tasks_number_unique" UNIQUE("number")
+);
+--> statement-breakpoint
+ALTER TABLE "coding_tasks" ENABLE ROW LEVEL SECURITY;--> statement-breakpoint
+CREATE INDEX "coding_tasks_status_idx" ON "coding_tasks" USING btree ("status");

@@ -1,0 +1,34 @@
+# Runs on every pull request. The Coding desk only offers Approve when this passes.
+name: checks
+on: pull_request
+permissions:
+  contents: read
+concurrency:
+  group: checks-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  checks:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - name: Install
+        run: npm ci
+      - name: Type-check and build
+        run: npm run build
+      - name: Tests
+        env:
+          CMA_BROWSER_EXECUTABLE: /usr/bin/google-chrome # part of GitHub's machines; some CMA tests open a page
+        run: |
+          npm run test:coding
+          npm run test:cma
+          npm run test:connectors
+          npm run test:zillow
+          npm run test:showingtime
+          npm run test:seller-lists

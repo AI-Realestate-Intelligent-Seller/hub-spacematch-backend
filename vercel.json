@@ -102,6 +102,10 @@
       "schedule": "*/10 * * * *"
     },
     {
+      "path": "/api/v1/cron/coding-sync",
+      "schedule": "*/5 * * * *"
+    },
+    {
       "path": "/api/v1/cron/reel-uploads-cleanup",
       "schedule": "0 10 * * *"
     },

@@ -1,5 +1,5 @@
 // Typed, grouped configuration. Modules import `config`, never process.env.
-import { env } from "./env.js";
+import { env, isPreview } from "./env.js";
 
 /** "a@x.com, b@y.com" or '"a@x.com", "b@y.com"' or '["a@x.com"]' → ["a@x.com", "b@y.com"]. */
 function splitList(value: string): string[] {
@@ -22,6 +22,8 @@ export const config = {
   env: env.NODE_ENV,
   isProduction: env.NODE_ENV === "production",
   isTest: env.NODE_ENV === "test",
+  /** A Vercel preview (Coding desk branch): test database, no live integrations. */
+  isPreview,
   port: env.PORT,
   apiUrl: env.API_URL,
   appUrl: env.APP_URL.replace(/\/+$/, ""),
@@ -265,6 +267,18 @@ export const config = {
     ttsModel: env.ASSISTANT_TTS_MODEL,
   },
   kohda: { url: env.KOHDA_URL?.replace(/\/+$/, ""), serviceKey: env.KOHDA_SERVICE_KEY },
+
+  /** Coding desk (coding module): coding tasks for the AI, admins only. */
+  coding: {
+    apiKey: env.CODING_ANTHROPIC_API_KEY ?? env.ASSISTANT_ANTHROPIC_API_KEY ?? anthropicKey,
+    agentId: env.CODING_AGENT_ID,
+    environmentId: env.CODING_ENVIRONMENT_ID,
+    githubToken: env.CODING_GITHUB_TOKEN,
+    githubReadToken: env.CODING_GITHUB_READ_TOKEN,
+    githubApi: env.GITHUB_API_URL.replace(/\/+$/, ""),
+    vercelTeam: env.CODING_VERCEL_TEAM,
+    repos: { backend: env.CODING_BACKEND_REPO, frontend: env.CODING_FRONTEND_REPO },
+  },
 
   /** Listing "Neighborhood & marketing plan" (listing-plans module): OpenAI. */
   listingPlans: {
