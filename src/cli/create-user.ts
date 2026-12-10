@@ -3,6 +3,7 @@
 // The password is typed (hidden) in the terminal, never passed as an argument or logged.
 // Goes through the same sign-up rules as the API (allowed domain or invitation → role).
 import { createInterface } from "node:readline";
+import { config } from "../config/index.js";
 import { closeDb } from "../db/client.js";
 import { getAuth } from "../modules/auth/auth.js";
 import { findUserByEmail, setEmailVerified } from "../modules/users/user.repository.js";
@@ -46,7 +47,10 @@ async function main() {
   }
 
   const existing = await findUserByEmail(email);
-  if (existing) {
+  // The test database (npm run preview:setup): no emails are sent there, so running it again sets a new password.
+  const reset = existing && config.isPreview ? existing : null;
+  if (reset) console.log(`${email} already exists on the test database. Choose a new password for it.`);
+  if (existing && !reset) {
     console.error(
       `An account for ${email} already exists (role: ${existing.role}). ` +
         "To set a new password use the reset flow: POST /api/v1/auth/email-otp/request-password-reset.",
@@ -65,6 +69,13 @@ async function main() {
   if (password.length < 8) {
     console.error("Password must be at least 8 characters. Nothing was created.");
     process.exitCode = 1;
+    return;
+  }
+
+  if (reset) {
+    const { password: hasher, internalAdapter } = await getAuth().$context;
+    await internalAdapter.updatePassword(reset.id, await hasher.hash(password));
+    console.log(`New password saved for ${email} (role: ${reset.role}). Use it to sign in on previews.`);
     return;
   }
 

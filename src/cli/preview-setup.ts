@@ -1,6 +1,7 @@
 // npm run preview:setup -- --email you@example.com --name "Your Name"
 // Gets the TEST database (PREVIEW_DATABASE_URL in backend/.env) ready for Coding desk previews: creates the tables and
-// an admin account to sign in with on previews. Never touches the live database. Asks for a password (typed, hidden).
+// an admin account to sign in with on previews. Never touches the live database. Asks for a password (typed, hidden);
+// run it again with the same email to choose a new one.
 import "dotenv/config";
 
 const test = process.env.PREVIEW_DATABASE_URL?.trim();
