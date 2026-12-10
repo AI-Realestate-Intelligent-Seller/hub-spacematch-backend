@@ -35,7 +35,7 @@ cmaReportRoutes.post("/:id/refresh", c.refresh);
 cmaReportRoutes.post("/:id/retry", c.retry);
 cmaReportRoutes.post("/:id/cancel", c.cancel);
 cmaReportRoutes.get("/:id/preview", c.preview); //   HTML report (sandboxed)
-cmaReportRoutes.get("/:id/pdf", c.pdf); //           { status: ready|rendering, url }
+cmaReportRoutes.get("/:id/pdf", c.pdf); //           { status: ready|rendering, url }; ?view=1 = open it in a tab (waits, then shows the file)
 
 // ---------- /api/v1/portal/:token/cma (seller link, public: published data only) ----------
 export const cmaSellerRoutes = Router();

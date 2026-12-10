@@ -72,6 +72,16 @@ export async function signedDownloadUrl(key: string, expiresInSeconds = 3600, fi
   return getSignedUrl(getStorage(), new GetObjectCommand({ Bucket: config.storage.bucket, Key: key, ResponseContentDisposition: filename ? `attachment; filename="${filename}"` : undefined }), { expiresIn: expiresInSeconds });
 }
 
+/**
+ * A temporary link that stays the same for up to half its life (valid for between half and all of `expiresInSeconds`),
+ * so the browser keeps the image it already has instead of downloading it again under a new link.
+ */
+export async function stableDownloadUrl(key: string, expiresInSeconds: number): Promise<string> {
+  const step = (expiresInSeconds * 1000) / 2;
+  const signingDate = new Date(Math.floor(Date.now() / step) * step);
+  return getSignedUrl(getStorage(), new GetObjectCommand({ Bucket: config.storage.bucket, Key: key }), { expiresIn: expiresInSeconds, signingDate });
+}
+
 export async function deleteObject(key: string): Promise<void> {
   await getStorage().send(new DeleteObjectCommand({ Bucket: config.storage.bucket, Key: key }));
 }

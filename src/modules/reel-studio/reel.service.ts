@@ -6,7 +6,7 @@ import { deleteVoiceAt, getVoice, REEL_CLONE, saveVoice } from "./reel-voice.js"
 import { z } from "zod";
 import { config } from "../../config/index.js";
 import { getOrm } from "../../db/client.js";
-import { copyObject, objectSize, signedDownloadUrl, signedUploadUrl } from "../../integrations/storage/storage.client.js";
+import { copyObject, objectSize, signedDownloadUrl, signedUploadUrl, stableDownloadUrl } from "../../integrations/storage/storage.client.js";
 import { chatUpload, UPLOAD_CHUNK } from "../assistant/assistant.uploads.js";
 import type { AuthUser } from "../../types/auth.js";
 import { badRequest, conflict, forbidden, notFound, serviceUnavailable } from "../../utils/http-error.js";
@@ -71,7 +71,7 @@ export async function brollFor(actor: AuthUser, as?: string) {
     const size = await objectSize(personalKey(profile, kind));
     return {
       cid: personalCid(kind), cat: "personal", dur: 5, agent: profile.name, isNew: false, available: !!size,
-      thumb: size ? await signedDownloadUrl(personalPosterKey(profile, kind), 12 * 3600) : null, ...personalMeta(profile, kind),
+      thumb: size ? await stableDownloadUrl(personalPosterKey(profile, kind), 12 * 3600) : null, ...personalMeta(profile, kind),
     };
   })) : [];
   const making = personal.some(c => !c.available);

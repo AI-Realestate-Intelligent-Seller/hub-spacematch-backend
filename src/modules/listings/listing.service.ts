@@ -138,6 +138,8 @@ export async function listListings(actor: AuthUser, scope: "mine" | "all") {
       showings: showingCount(ev),
       numbersThisWeek: !!wk && wk.enteredByEmail !== "auto",
       adsRunning: running.get(l.id) ?? 0,
+      // Saved social video links ("Instagram Reel" in Details is links.reel); only the ones that are set.
+      videos: Object.fromEntries(([["instagram", l.links.reel], ["youtube", l.links.youtube], ["tiktok", l.links.tiktok], ["facebook", l.links.facebook]] as const).filter(([, url]) => url)),
       sellerLastSeenAt: l.sellerLastSeenAt,
       updatedAt: l.updatedAt,
     };

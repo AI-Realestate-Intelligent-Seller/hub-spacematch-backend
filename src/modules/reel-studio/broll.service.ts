@@ -1,6 +1,6 @@
 import { ListObjectsV2Command } from "@aws-sdk/client-s3";
 import { config } from "../../config/index.js";
-import { getStorage, objectSize, signedDownloadUrl } from "../../integrations/storage/storage.client.js";
+import { getStorage, objectSize, signedDownloadUrl, stableDownloadUrl } from "../../integrations/storage/storage.client.js";
 import { notFound } from "../../utils/http-error.js";
 import { BROLL, BROLL_CATS, BROLL_DRIVE_URL } from "./broll.catalog.js";
 
@@ -50,11 +50,11 @@ export const forgetStoredBroll = () => { stored = undefined; };
 
 export async function brollCatalog() {
   const { videos, posters } = config.storage.isConfigured ? await storedClips() : { videos: new Set<string>(), posters: new Set<string>() };
-  // Signing is local (no request per link); posters stay valid for 12 hours.
+  // Signing is local (no request per link); posters keep the same link for 6 hours (valid 6-12), so browsers reuse the images.
   const clips = await Promise.all(BROLL.map(async clip => ({
     ...clip,
     available: videos.has(clip.cid),
-    thumb: posters.has(clip.cid) ? await signedDownloadUrl(brollPosterKey(clip.cid), 12 * 3600) : null,
+    thumb: posters.has(clip.cid) ? await stableDownloadUrl(brollPosterKey(clip.cid), 12 * 3600) : null,
   })));
   return { clips, categories: BROLL_CATS, available: videos.size };
 }

@@ -1,7 +1,7 @@
 // HTTP only: validate input, call the service, send the result.
 import type { Request, Response } from "express";
 import type { AuthUser } from "../../types/auth.js";
-import { unauthorized } from "../../utils/http-error.js";
+import { HttpError, unauthorized } from "../../utils/http-error.js";
 import { approvedFacts } from "./cma-builder.public.js";
 import { fromUpload, readUpload } from "../assistant/assistant.uploads.js";
 import * as service from "./cma-builder.service.js";
@@ -124,7 +124,44 @@ export async function preview(req: Request, res: Response) {
 export async function pdf(req: Request, res: Response) {
   const format = req.query.format === "pptx" ? "pptx" : "pdf";
   const download = req.query.download === "1";
+  if (req.query.view === "1") return viewPdf(req, res, format, download);
   sendReportFile(res, await service.pdf(actor(req), reportId(req), format, download), format, download);
+}
+
+/**
+ * ?view=1: a link a person can open in a browser tab (Kohda's "Open the PDF" button). It goes to the file when it's
+ * ready; while it's being made, a small page checks again every few seconds. The link itself never expires.
+ */
+async function viewPdf(req: Request, res: Response, format: ReportFormat, download: boolean) {
+  let result: Awaited<ReturnType<typeof service.pdf>>;
+  try {
+    result = await service.pdf(actor(req), reportId(req), format, download);
+  } catch (error) {
+    if (!(error instanceof HttpError)) throw error;
+    const retry = error.status === 503;
+    sendWaitPage(res, error.status, "The report isn't available yet", `${error.message}${retry ? " This page keeps trying." : ""}`, retry ? 15 : 0);
+    return;
+  }
+  if (result.status === "ready") {
+    res.setHeader("Cache-Control", "no-store");
+    res.redirect(result.url);
+    return;
+  }
+  if (result.status === "rendering") {
+    sendWaitPage(res, 200, "Preparing your report…", "It opens here by itself, usually within a minute.", 4);
+    return;
+  }
+  sendReportFile(res, result, format, download);
+}
+
+function sendWaitPage(res: Response, status: number, title: string, text: string, refreshSeconds: number) {
+  const esc = (s: string) => s.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
+  res.setHeader("Cache-Control", "no-store");
+  res.status(status);
+  sendReportHtml(res, `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">${
+    refreshSeconds ? `<meta http-equiv="refresh" content="${refreshSeconds}">` : ""}<title>${esc(title)}</title></head>
+<body style="margin:0;min-height:100vh;display:grid;place-items:center;background:#fffdf9;color:#30281e;font:16px/1.5 system-ui,sans-serif">
+<main style="max-width:26rem;padding:2rem;text-align:center"><h1 style="font-size:1.35rem;margin:0 0 .5rem">${esc(title)}</h1><p style="margin:0;color:#6d6052">${esc(text)}</p></main></body></html>`);
 }
 
 function sendReportFile(res: Response, result: Awaited<ReturnType<typeof service.pdf>>, format: ReportFormat, download: boolean) {

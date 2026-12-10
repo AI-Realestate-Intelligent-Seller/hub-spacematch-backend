@@ -15,8 +15,18 @@ function key(): string {
   return k;
 }
 
+/** What the person speaks (the chat's language button). "auto" lets ElevenLabs detect it, which tends to write spoken
+ *  Urdu in Hindi letters; picking Urdu keeps it in Urdu. */
+export const LISTEN_LANGUAGES = ["auto", "en", "ur", "hi"] as const;
+export type ListenLanguage = (typeof LISTEN_LANGUAGES)[number];
+
 /** A single-use WebSocket URL for the mic button. */
-export const listenSession = () => scribeSessionUrl(key(), { languageCode: "en", vadSilenceSeconds: 1.2 });
+export const listenSession = (language: ListenLanguage = "auto") =>
+  scribeSessionUrl(key(), { languageCode: language === "auto" ? undefined : language, vadSilenceSeconds: 1.2 });
+
+/** The usual (fast, half-price) model can't speak Urdu, so text in Urdu script is read by Eleven v3. */
+const URDU_TTS_MODEL = "eleven_v3";
+export const ttsModelFor = (text: string) => (/[\u0600-\u06FF]/.test(text) ? URDU_TTS_MODEL : config.assistant.ttsModel);
 
 /** Chat formatting → something that sounds right when read out. */
 export function speakable(text: string): string {
@@ -40,7 +50,7 @@ export async function speak(text: string): Promise<Buffer> {
     res = await fetch(url, {
       method: "POST",
       headers: { "xi-api-key": key(), "Content-Type": "application/json", Accept: "audio/mpeg" },
-      body: JSON.stringify({ text: input, model_id: config.assistant.ttsModel }),
+      body: JSON.stringify({ text: input, model_id: ttsModelFor(input) }),
       signal: AbortSignal.timeout(30_000),
     });
   } catch (error) {
