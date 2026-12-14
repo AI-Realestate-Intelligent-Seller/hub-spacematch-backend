@@ -173,6 +173,9 @@ export async function list() {
 }
 
 /** One task, brought up to date first. */
+/** The stored task (as is, not the page's view of it). */
+export const loadTask = (id: string) => load(id);
+
 export async function get(id: string) {
   const t = await load(id);
   const stale = !t.syncedAt || since(t.syncedAt) > SYNC_EVERY_MS;
@@ -332,6 +335,15 @@ export const reject = (id: string) => act(id, async t => {
 // ---- Approve ----------------------------------------------------------------------------------------------
 
 const mergedAny = (t: CodingTask) => REPOS.some(r => t.repos[r]?.merged);
+
+/** What approving a task outside the task page needs: the commits being approved, and its warnings (Slack). */
+export function approvalOf(t: CodingTask) {
+  return {
+    heads: Object.fromEntries(changed(t).map(r => [r, t.repos[r]!.head])) as z.infer<typeof approveBody>["heads"],
+    databaseChange: changed(t).some(r => t.repos[r]!.files.some(f => MIGRATION.test(f.path))),
+    cautions: cautions(t),
+  };
+}
 
 export const approve = (actor: AuthUser, id: string, input: z.infer<typeof approveBody>) => act(id, async before => {
   if (before.status !== "ready" && !(before.status === "attention" && WATCHED.includes(before.problem))) throw conflict("This task isn't waiting for approval.");

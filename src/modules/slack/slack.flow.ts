@@ -3,10 +3,13 @@
 //   2. the AI plans it (coding.plan.ts); the bot's "on it" message shows progress, then the plan is posted with
 //      "Build it" / "Cancel" buttons. A reply in the thread changes the request and plans again;
 //   3. "Build it" (or "ok build") starts the Coding desk task with that plan;
-//   4. the task's news (ready to preview, needs you, live) is posted in the thread; replies ask for changes.
-// Approve stays in the Hub: it puts code on the live site.
+//   4. the task's news (ready to preview, needs you, live) is posted in the thread; replies ask for changes;
+//   5. "Approve" / "Reject" on the ready message (or a reply "approve" / "reject") finish it, as in the Hub.
+//      The buttons carry the commits that were announced, so a newer version is never approved unseen;
+//      a task that changes the database is approved only with the button, which asks to confirm that.
 // Plans are followed by the coding-sync cron (syncSlackThreads); the thread's row is in slack_threads.
 import { and, eq, isNull, lt, or, sql } from "drizzle-orm";
+import { z } from "zod";
 import { config } from "../../config/index.js";
 import { getOrm } from "../../db/client.js";
 import type { AuthUser } from "../../types/auth.js";
@@ -15,7 +18,7 @@ import { newId } from "../../utils/id.js";
 import { logger } from "../../utils/logger.js";
 import { type CodingTask, codingTasks } from "../coding/coding.model.js";
 import { planBody, planStatus, startPlan, stopPlan } from "../coding/coding.plan.js";
-import { askForChanges, create, DEFAULT_BUDGET, onTaskNews, previewUrlOf, taskBody, uploadShot } from "../coding/coding.service.js";
+import { approvalOf, approve, approveBody, askForChanges, create, DEFAULT_BUDGET, onTaskNews, previewUrlOf, reject, taskBody, uploadShot } from "../coding/coding.service.js";
 import { draftFromVoice } from "../coding/coding.voice.js";
 import { findActiveUserByEmail } from "../users/user.service.js";
 import * as slack from "./slack.client.js";
@@ -31,19 +34,23 @@ export type SlackEvent = {
   type?: string; subtype?: string; bot_id?: string; user?: string; channel?: string; channel_type?: string;
   ts?: string; thread_ts?: string; text?: string; files?: slack.SlackFile[];
 };
-type Action = { type?: string; user?: { id?: string }; actions?: { action_id?: string; value?: string }[] };
+type Action = {
+  type?: string; user?: { id?: string }; actions?: { action_id?: string; value?: string }[];
+  container?: { channel_id?: string; message_ts?: string }; message?: { text?: string; blocks?: slack.Block[] };
+};
 
 // ---- Words and formatting (pure, tested) --------------------------------------------------------------------
 
 export const stripMentions = (text: string) => text.replace(/<@[A-Z0-9]+(\|[^>]*)?>/g, "").replace(/\s+/g, " ").trim();
 
 /** What a short reply means. Anything else is more detail for the request. */
-export function intentOf(text: string): "build" | "cancel" | "retry" | "approve" | null {
+export function intentOf(text: string): "build" | "cancel" | "retry" | "approve" | "reject" | null {
   const t = text.trim().toLowerCase().replace(/[.!]+$/, "");
   if (/^(ok(ay)?[, ]+)?(build( it)?|go( ahead)?|start( it)?|ship it|do it|yes( please)?|looks good,? build( it)?|:\+1:|👍)$/.test(t)) return "build";
   if (/^(cancel|stop|never ?mind|forget it|don'?t build( it)?)$/.test(t)) return "cancel";
   if (/^(try again|retry|again|plan again)$/.test(t)) return "retry";
-  if (t.length < 40 && /\bapprove\b/.test(t)) return "approve";
+  if (/^(reject( it)?|discard( it)?|throw it away)$/.test(t)) return "reject";
+  if (t.length < 40 && /\bapprove\b/.test(t) && !/\b(don'?t|not|never)\b/.test(t)) return "approve";
   return null;
 }
 
@@ -285,8 +292,10 @@ async function taskReply(t: SlackThread, actor: AuthUser, text: string, intent: 
   const [task] = t.taskId ? await db().select().from(codingTasks).where(eq(codingTasks.id, t.taskId)) : [];
   if (!task) return;
   const open = link(taskUrl(task.id), "the task in the Hub");
-  if (intent === "approve") {
-    await slack.post(t.channel, t.threadTs, `Approving puts it on the live site, so that's done in the Hub: ${open}.`);
+  if (intent === "approve") return approveTask(t, actor, task, null);
+  if (intent === "reject") return rejectTask(t, actor, task);
+  if (intent === "cancel") {
+    await slack.post(t.channel, t.threadTs, `To throw this task away, reply *reject* (or press *Reject* on the ready message). ${open}.`);
     return;
   }
   if (task.status === "live" || task.status === "rejected") {
@@ -307,12 +316,102 @@ async function taskReply(t: SlackThread, actor: AuthUser, text: string, intent: 
   }
 }
 
+/** Approve from Slack: merges, then Vercel puts it live ("It's live" follows in the thread).
+ *  `heads` = the commits on the button the admin pressed; null = a typed "approve" (the newest version). */
+async function approveTask(t: SlackThread, actor: AuthUser, task: CodingTask, heads: Record<string, string> | null, databaseUpdated = false) {
+  const open = link(taskUrl(task.id), "the task in the Hub");
+  if (task.status !== "ready") {
+    const why = task.status === "live" || task.status === "deploying" ? "It's already approved." : task.status === "rejected" ? "It was rejected." : "It isn't ready to approve yet.";
+    await slack.post(t.channel, t.threadTs, `${why} ${open}.`);
+    return false;
+  }
+  const now = approvalOf(task);
+  if (now.databaseChange && !databaseUpdated) {
+    await slack.post(t.channel, t.threadTs, `This one changes the database. Update the live database first, then press *Approve* on the ready message (it asks you to confirm that), or approve in ${open}.`);
+    return false;
+  }
+  try {
+    await approve(actor, task.id, approveBody.parse({ heads: heads ?? now.heads, databaseUpdated }));
+    await slack.post(t.channel, t.threadTs, `Approved by ${esc(actor.name)}. Merged; Vercel is putting it live, usually within a few minutes. I'll post here when it's live.`);
+    return true;
+  } catch (e) {
+    await slack.post(t.channel, t.threadTs, `I couldn't approve it: ${said(e, "something went wrong.")} You can also do it in ${open}.`);
+    return false;
+  }
+}
+
+async function rejectTask(t: SlackThread, actor: AuthUser, task: CodingTask) {
+  try {
+    await reject(task.id);
+    await slack.post(t.channel, t.threadTs, `Rejected by ${esc(actor.name)}. Nothing reached the live site; the AI's work was thrown away.`);
+    return true;
+  } catch (e) {
+    await slack.post(t.channel, t.threadTs, `I couldn't reject it: ${said(e, "something went wrong.")} ${link(taskUrl(task.id), "Open it in the Hub")}.`);
+    return false;
+  }
+}
+
+/** The "Ready to preview" message: the summary, links and Approve / Reject (each asks to confirm). */
+function readyBlocks(t: SlackThread, task: CodingTask): slack.Block[] {
+  const preview = previewUrlOf(task);
+  const { heads, databaseChange, cautions } = approvalOf(task);
+  const summary = task.summary ? `\n${esc(task.summary.slice(0, 2500))}${task.summary.length > 2500 ? "…" : ""}` : "";
+  const value = JSON.stringify({ t: t.id, h: heads, d: databaseChange });
+  const notes = [
+    databaseChange && ":warning: *It changes the database.* Update the live database first; Approve asks you to confirm that.",
+    ...cautions.map(c => `:warning: ${esc(c)}`),
+  ].filter((x): x is string => Boolean(x));
+  return [
+    { type: "section", text: { type: "mrkdwn", text: `*Ready to preview:* ${esc(task.title)}${summary}`.slice(0, 3000) } },
+    // The preview opens signed in from the Hub's task page (one click); its own address asks for a Vercel login.
+    { type: "section", text: { type: "mrkdwn", text: preview ? `${link(taskUrl(task.id), "Preview it")} (press *Open preview* there: it signs you in)` : link(taskUrl(task.id), "Open it in the Hub") } },
+    ...(notes.length ? [{ type: "context", elements: [{ type: "mrkdwn", text: notes.join("\n").slice(0, 3000) }] }] : []),
+    {
+      type: "actions",
+      elements: [
+        {
+          type: "button", action_id: "coding_approve", style: "primary", value,
+          text: { type: "plain_text", text: "Approve and put live" },
+          confirm: {
+            title: { type: "plain_text", text: "Put it on the live site?" },
+            text: { type: "mrkdwn", text: databaseChange ? "This task changes the database. *Have you updated the live database?* Approving merges the code and Vercel puts it live." : "Approving merges the code and Vercel puts it live within a few minutes." },
+            confirm: { type: "plain_text", text: databaseChange ? "Database updated, approve" : "Approve" },
+            deny: { type: "plain_text", text: "Not yet" },
+          },
+        },
+        {
+          type: "button", action_id: "coding_reject", style: "danger", value,
+          text: { type: "plain_text", text: "Reject" },
+          confirm: {
+            title: { type: "plain_text", text: "Reject this task?" },
+            text: { type: "mrkdwn", text: "The AI's work is thrown away. Nothing reaches the live site." },
+            confirm: { type: "plain_text", text: "Reject" },
+            deny: { type: "plain_text", text: "Keep it" },
+          },
+        },
+      ],
+    },
+    { type: "context", elements: [{ type: "mrkdwn", text: "Or reply in this thread to ask for changes." }] },
+  ];
+}
+
+/** After a button worked: the same message, its buttons replaced by what happened. */
+async function closeButtons(payload: Action, outcome: string) {
+  const channel = payload.container?.channel_id;
+  const ts = payload.container?.message_ts;
+  if (!channel || !ts) return;
+  const kept = (payload.message?.blocks ?? []).filter(b => (b as { type?: string }).type !== "actions");
+  await slack.update(channel, ts, payload.message?.text ?? outcome, [...kept, { type: "context", elements: [{ type: "mrkdwn", text: outcome }] }]);
+}
+
 // ---- Buttons ------------------------------------------------------------------------------------------------
 
 export async function handleAction(payload: Action) {
   if (payload.type !== "block_actions") return;
   const action = payload.actions?.[0];
-  if (!action?.value || !payload.user?.id || !["coding_build", "coding_cancel"].includes(action.action_id ?? "")) return;
+  if (!action?.value || !payload.user?.id) return;
+  if (action.action_id === "coding_approve" || action.action_id === "coding_reject") return taskAction(payload, action.action_id, action.value);
+  if (!["coding_build", "coding_cancel"].includes(action.action_id ?? "")) return;
   const [t] = await db().select().from(slackThreads).where(eq(slackThreads.id, action.value));
   if (!t) return;
   const actor = await adminFor(payload.user.id);
@@ -321,6 +420,32 @@ export async function handleAction(payload: Action) {
     return;
   }
   await locked(t.id, row => (action.action_id === "coding_build" ? build(row, actor) : row.state === "ready" || row.state === "failed" ? cancel(row, actor) : Promise.resolve()));
+}
+
+const taskValue = z.object({ t: z.string(), h: approveBody.shape.heads, d: z.boolean().default(false) });
+
+async function taskAction(payload: Action, id: "coding_approve" | "coding_reject", raw: string) {
+  let value: z.infer<typeof taskValue>;
+  try {
+    value = taskValue.parse(JSON.parse(raw));
+  } catch {
+    return;
+  }
+  const [t] = await db().select().from(slackThreads).where(eq(slackThreads.id, value.t));
+  if (!t?.taskId) return;
+  const actor = await adminFor(payload.user!.id!);
+  if (!actor) {
+    await slack.post(t.channel, t.threadTs, NOT_ADMIN);
+    return;
+  }
+  await locked(t.id, async row => {
+    const [task] = await db().select().from(codingTasks).where(eq(codingTasks.id, row.taskId!));
+    if (!task) return;
+    const done = id === "coding_approve"
+      ? await approveTask(row, actor, task, value.h, value.d) // the button asked to confirm the database
+      : await rejectTask(row, actor, task);
+    if (done) await closeButtons(payload, id === "coding_approve" ? `Approved by ${esc(actor.name)}.` : `Rejected by ${esc(actor.name)}.`);
+  });
 }
 
 // ---- Following plans (cron) and task news -------------------------------------------------------------------
@@ -376,9 +501,7 @@ async function taskNews(task: CodingTask) {
   await save(t, { lastNews: key });
   const hub = link(taskUrl(task.id), "Open it in the Hub");
   if (task.status === "ready") {
-    const preview = previewUrlOf(task);
-    const summary = task.summary ? `\n${esc(task.summary.slice(0, 1500))}${task.summary.length > 1500 ? "…" : ""}\n` : "\n";
-    await slack.post(t.channel, t.threadTs, `*Ready to preview:* ${esc(task.title)}${summary}${preview ? `${link(preview, "Open the preview")} · ` : ""}${link(taskUrl(task.id), "Approve or ask for changes in the Hub")}. Or reply here to ask for changes.`);
+    await slack.post(t.channel, t.threadTs, `Ready to preview: ${task.title}`, readyBlocks(t, task));
   } else if (task.status === "attention") {
     await slack.post(t.channel, t.threadTs, `*Needs you:* ${esc(task.note ?? "the task stopped.")} ${hub}.${task.problem === "budget" ? " The budget can be raised there." : ""}`);
   } else if (task.status === "live") {

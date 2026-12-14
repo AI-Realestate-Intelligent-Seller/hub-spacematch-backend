@@ -283,6 +283,8 @@ export const config = {
     githubReadToken: env.CODING_GITHUB_READ_TOKEN,
     githubApi: env.GITHUB_API_URL.replace(/\/+$/, ""),
     vercelTeam: env.CODING_VERCEL_TEAM,
+    previewSecret: env.DESK_PREVIEW_SECRET,
+    previewBypass: env.CODING_PREVIEW_BYPASS,
     repos: { backend: env.CODING_BACKEND_REPO, frontend: env.CODING_FRONTEND_REPO },
   },
 
@@ -293,7 +295,9 @@ export const config = {
   },
 
   /** OpenAI (integrations/openai). REEL_PLANNER_KEY, OPENAI_API_KEY or OPENAI_KEY. */
-  openai: { apiKey: openaiKey },
+  openai: { apiKey: openaiKey, imageModels: splitList(env.OPENAI_IMAGE_MODELS), imageQuality: env.OPENAI_IMAGE_QUALITY },
+  /** Kohda's image editing: providers in order, the rest as backups (modules/assistant/assistant.images.ts). */
+  images: { providers: splitList(env.IMAGE_PROVIDERS).filter((p): p is "openai" | "gemini" => p === "openai" || p === "gemini") },
 
   /** CMA portal data (property-intelligence/portals): which portals, proxy tier, cache, photos per report. */
   cmaPortals: {
@@ -315,7 +319,7 @@ export const config = {
   sellerLists: { cookAppToken: env.COOK_COUNTY_APP_TOKEN },
 
   /** Google Gemini (integrations/gemini). */
-  gemini: { apiKey: env.GEMINI_API_KEY },
+  gemini: { apiKey: env.GEMINI_API_KEY, imageModels: splitList(env.GEMINI_IMAGE_MODELS) },
 
   /** Firecrawl page fetches (integrations/firecrawl). "Connect to Zillow" uses it when the key is set. */
   firecrawl: {

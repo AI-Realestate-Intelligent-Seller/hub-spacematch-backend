@@ -14,6 +14,7 @@ import { authHandler } from "./modules/auth/auth.routes.js";
 import { moduleRoutes } from "./modules/index.js";
 import { cardWebhookRoute } from "./modules/card-payments/card-payment.routes.js";
 import { slackRoutes } from "./modules/slack/slack.routes.js";
+import { deskPreviewRoutes } from "./modules/coding/coding.preview.js";
 
 type HelmetFactory = () => RequestHandler;
 
@@ -52,6 +53,8 @@ export function createApp(): Express {
   app.use("/api/v1/card-payments/webhook", cardWebhookRoute);
   // Slack signs the exact bytes too (events and button clicks).
   app.use("/api/v1/slack", slackRoutes);
+  // Coding desk previews only: the one-click sign-in (coding.preview.ts). Not cached; 404 outside previews.
+  app.use("/api/v1/desk-preview", deskPreviewRoutes);
 
   app.use(express.json({ limit: "1mb" }));
 

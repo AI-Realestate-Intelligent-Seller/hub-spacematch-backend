@@ -83,6 +83,11 @@ const EnvSchema = z.object({
   CODING_FRONTEND_REPO: z.string().trim().regex(/^[\w.-]+\/[\w.-]+$/).default("AI-Realestate-Intelligent-Seller/hub-spacematch-frontend"),
   CODING_BACKEND_REPO: z.string().trim().regex(/^[\w.-]+\/[\w.-]+$/).default("AI-Realestate-Intelligent-Seller/hub-spacematch-backend"),
   /** The team in Vercel's preview addresses (…-<team>.vercel.app). */
+  // One-click previews (coding.preview.ts). Shared secret for the sign-in ticket: set it here AND as
+  // PREVIEW_DESK_PREVIEW_SECRET in the backend's Vercel Preview settings (same value). Any long random string.
+  DESK_PREVIEW_SECRET: optionalString,
+  // hub-spacematch-frontend › Settings › Deployment Protection › Protection Bypass for Automation (skips Vercel's login).
+  CODING_PREVIEW_BYPASS: optionalString,
   CODING_VERCEL_TEAM: z.string().trim().min(1).default("linchpinglobaldev-1894s-projects"),
   GITHUB_API_URL: z.url().default("https://api.github.com"),
   // Listing "Neighborhood & marketing plan": OpenAI models (OPENAI_KEY). The write-up model, and a cheaper one
@@ -111,6 +116,13 @@ const EnvSchema = z.object({
   COOK_COUNTY_APP_TOKEN: optionalString,
   // Google AI Studio key for Gemini (https://aistudio.google.com/apikey).
   GEMINI_API_KEY: optionalString,
+  // Kohda's image editing and making (POST /assistant/images): providers in order (the next is the backup when one
+  // can't, e.g. no quota), then each provider's models, tried in order (a missing one is skipped).
+  IMAGE_PROVIDERS: z.string().trim().default("openai,gemini"),
+  OPENAI_IMAGE_MODELS: z.string().trim().default("gpt-image-2"),
+  // low | medium | high | auto: higher looks better and costs more.
+  OPENAI_IMAGE_QUALITY: z.enum(["low", "medium", "high", "auto"]).default("medium"),
+  GEMINI_IMAGE_MODELS: z.string().trim().default("gemini-2.5-flash-image,gemini-3-pro-image-preview"),
   // Fish Audio: free voice cloning + text-to-speech for "My voice" (reels are dubbed sentence by sentence).
   FISH_API_KEY: optionalString,
   FISH_MODEL: z.string().trim().min(1).default("s2.1-pro-free"),

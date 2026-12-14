@@ -15,6 +15,8 @@
 //   DELETE /assistant/threads/:id
 //   POST   /assistant/listen { language? } → { url }   (single-use ElevenLabs live-transcription socket for the mic)
 //   POST   /assistant/speak { text }  → audio/mpeg (an answer read aloud)
+//   GET    /assistant/uploads/:id/content  → an image the person attached or Kohda made (theirs only), for the chat and Kohda
+//   POST   /assistant/images { prompt, upload?, name? } → a new upload: the attached image edited, or a new image (Gemini)
 import type { Request } from "express";
 import { Router } from "express";
 import { z } from "zod";
@@ -25,6 +27,7 @@ import * as service from "./assistant.service.js";
 import * as voice from "./assistant.voice.js";
 import { kohda, kohdaAnswer, kohdaEnabled } from "./kohda.client.js";
 import * as uploads from "./assistant.uploads.js";
+import * as images from "./assistant.images.js";
 import { HttpError } from "../../utils/http-error.js";
 
 const id = z.string().uuid();
@@ -44,7 +47,13 @@ const cap = z.number().int().min(1).max(10_000).nullable();
 const settingsBody = z.object({
   limitsOn: z.boolean(), messagesPerDay: cap, chatsPerDay: cap, messagesPerChat: cap,
   webSearch: z.boolean(), searchesPerQuestion: z.number().int().min(1).max(10), searchesPerDay: cap,
-}).strict();
+  webFetch: z.boolean(), fetchesPerQuestion: z.number().int().min(1).max(10),
+  // Sites for search and fetch: "only" these, or "block" these (Anthropic takes one list or the other). A bare site name
+  // like zillow.com, which covers its subdomains.
+  sitesMode: z.enum(["any", "only", "block"]),
+  sites: z.array(z.string().regex(/^(?=.{4,253}$)([a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]{2,63}$/, "Enter site names like zillow.com (no https://, paths or *).")).max(100),
+}).strict().refine(s => s.sitesMode === "any" || s.sites.length > 0, { message: "List at least one site, or allow any site.", path: ["sites"] })
+  .refine(s => new Set(s.sites).size === s.sites.length, { message: "A site is listed twice.", path: ["sites"] });
 
 /** The asker's own sign-in, passed to Jarvis's lookups so they see exactly what this person sees. */
 const FORWARD = ["cookie", "authorization", "x-spacematch-client"];
@@ -95,6 +104,12 @@ assistantRoutes.post("/uploads/from-drive", async (req, res) => {
   res.status(201).json({ items: await filesToChat(req.user!, fromDriveBody.parse(req.body).fileIds) });
 });
 assistantRoutes.post("/uploads/:id/complete", async (req, res) => { res.json(await uploads.finishUpload(req.user!, String(req.params.id))); });
+assistantRoutes.get("/uploads/:id/content", async (req, res) => {
+  const image = await images.imageContent(req.user!, z.string().regex(/^[\w-]{10,40}$/, "Unknown file.").parse(req.params.id));
+  // An upload never changes, so the browser may keep it (it's the person's own: private).
+  res.set({ "Content-Type": image.mimeType, "Cache-Control": "private, max-age=86400", "X-Content-Type-Options": "nosniff", "Content-Security-Policy": "default-src 'none'; sandbox" }).send(image.body);
+});
+assistantRoutes.post("/images", async (req, res) => { res.status(201).json(await images.makeImage(req.user!, images.imageBody.parse(req.body))); });
 assistantRoutes.post("/listen", async (req, res) => { res.json(await voice.listenSession(listenBody.parse(req.body ?? {}).language)); });
 assistantRoutes.post("/speak", async (req, res) => {
   const audio = await voice.speak(speakBody.parse(req.body).text);

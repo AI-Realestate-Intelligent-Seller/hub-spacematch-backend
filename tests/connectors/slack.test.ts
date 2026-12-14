@@ -23,6 +23,9 @@ test("Slack replies: what short answers mean, mentions removed, the plan as Slac
   for (const no of ["cancel", "Never mind.", "don't build it"]) assert.equal(intentOf(no), "cancel", no);
   assert.equal(intentOf("try again"), "retry");
   assert.equal(intentOf("approve it"), "approve");
+  assert.equal(intentOf("I approve"), "approve");
+  assert.equal(intentOf("don't approve yet"), null);
+  for (const r of ["reject", "Reject it.", "discard it"]) assert.equal(intentOf(r), "reject", r);
   assert.equal(intentOf("build it but put the button on the left"), null);
   assert.equal(intentOf("yes, and also add a filter for agents"), null);
   assert.equal(stripMentions("<@U012AB3CD> add a  filter <@U999|bob>"), "add a filter");

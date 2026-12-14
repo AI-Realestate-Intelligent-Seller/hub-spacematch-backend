@@ -14,6 +14,7 @@
 //   POST /coding/tasks/:id/reject
 import express, { Router } from "express";
 import { z } from "zod";
+import { previewLink } from "./coding.preview.js";
 import { requireAuth, requireRole } from "../../middlewares/auth.js";
 import { HttpError } from "../../utils/http-error.js";
 import * as service from "./coding.service.js";
@@ -36,6 +37,9 @@ codingRoutes.get("/tasks/:id", async (req, res) => void res.json(await service.g
 codingRoutes.post("/tasks/:id/changes", async (req, res) => void res.json(await service.askForChanges(req.user!, idOf(req), service.changesBody.parse(req.body).text)));
 codingRoutes.post("/tasks/:id/retry", async (req, res) => void res.json(await service.retry(idOf(req))));
 codingRoutes.post("/tasks/:id/budget", async (req, res) => void res.json(await service.raiseBudget(idOf(req), service.budgetBody.parse(req.body).budgetCents)));
+// One click into the task's preview, signed in (coding.preview.ts). to: the page to open there.
+codingRoutes.post("/tasks/:id/preview-link", async (req, res) =>
+  void res.json(previewLink(req.user!, await service.loadTask(idOf(req)), typeof req.body?.to === "string" ? req.body.to : undefined)));
 codingRoutes.post("/tasks/:id/approve", async (req, res) => void res.json(await service.approve(req.user!, idOf(req), service.approveBody.parse(req.body))));
 codingRoutes.post("/tasks/:id/reject", async (req, res) => void res.json(await service.reject(idOf(req))));
 
