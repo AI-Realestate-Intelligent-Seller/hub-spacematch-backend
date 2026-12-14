@@ -23,7 +23,8 @@ import { type SlackThread, slackThreads } from "./slack.model.js";
 
 export type HubUser = { id: string; email: string; name: string; role: string };
 type Button = { label: string; kind: "reply" | "open" | "copy" | "text" | "email"; value: string };
-type Reply = { role: "assistant"; text: string; steps: string[]; buttons?: Button[]; sources?: { title: string; url: string }[]; images?: { name: string }[] };
+type Reply = { role: "assistant"; text: string; steps: string[]; buttons?: Button[]; sources?: { title: string; url: string }[]; images?: { name: string }[];
+  coding?: ({ kind: "plan"; title: string } | { kind: "task"; id: string; number?: number; title: string })[] };
 type Thread = { id: string; title: string; messages: (Reply | { role: "user" })[]; pending: { id: string; label: string; summary: string; fields: [string, string][] }[] };
 
 const db = () => getOrm();
@@ -100,6 +101,12 @@ export function answerBlocks(row: Pick<SlackThread, "id">, reply: Reply): slack.
   const extra: string[] = [];
   if (reply.sources?.length) extra.push(`Sources: ${reply.sources.slice(0, 6).map(s => `<${s.url}|${s.title.replace(/[<>|]/g, "")}>`).join(" · ")}`);
   if (reply.images?.length) extra.push(`Made ${reply.images.length === 1 ? "an image" : `${reply.images.length} images`}: <${config.appUrl}|open Kohda in the Hub> to see and download.`);
+  // The Hub chat follows a plan or task live under the reply; Slack can't, so it gets the place to follow it.
+  for (const w of reply.coding ?? []) {
+    extra.push(w.kind === "task"
+      ? `:hourglass_flowing_sand: Follow task #${w.number ?? ""} live: <${config.appUrl}/admin-panel/coding/${w.id}|open it on the Coding desk>. It's ready when it says *Ready to preview*.`
+      : `:hourglass_flowing_sand: Planning${w.title ? ` "${w.title.replace(/[<>|]/g, "")}"` : ""}: it usually takes a few minutes. Ask me "is the plan ready?" here, or ask in Kohda in the Hub, where the plan shows up by itself.`);
+  }
   if (extra.length) blocks.push({ type: "context", elements: extra.map(text => ({ type: "mrkdwn", text: text.slice(0, 2900) })) });
   const buttons = (reply.buttons ?? []).slice(0, 10);
   const shown = buttons.flatMap((b, i): slack.Block[] => {
