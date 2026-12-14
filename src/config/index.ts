@@ -109,6 +109,12 @@ export const config = {
     webhookSecret: env.STRIPE_WEBHOOK_SECRET,
   },
 
+  slack: {
+    botToken: env.SLACK_BOT_TOKEN,
+    signingSecret: env.SLACK_SIGNING_SECRET,
+    isConfigured: Boolean(env.SLACK_BOT_TOKEN && env.SLACK_SIGNING_SECRET),
+  },
+
   forms: {
     escalationTo: env.FORM_ESCALATION_TO.split(",").map(e => e.trim().toLowerCase()).filter(Boolean),
   },

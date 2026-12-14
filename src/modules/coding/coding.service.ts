@@ -24,7 +24,7 @@ const SYNC_EVERY_MS = 5_000;
 export const DEFAULT_BUDGET = 500;
 export const MAX_BUDGET = 2500;
 /** Less than this left isn't worth starting a new session with. */
-const MIN_START = 50;
+export const MIN_START = 50;
 const SHOT_TYPES: Record<string, string> = { "image/png": "png", "image/jpeg": "jpg", "image/webp": "webp", "image/gif": "gif" };
 const NAMES: Record<Repo, string> = { backend: "the API", frontend: "the website" };
 
@@ -35,6 +35,9 @@ export const taskBody = z.object({
   model: z.enum(Object.keys(ai.MODELS) as [ai.CodingModel, ...ai.CodingModel[]]).default("claude-opus-5-5"),
   budgetCents: z.number().int().min(100, "The budget must be at least $1.").max(MAX_BUDGET, `The budget can be $${MAX_BUDGET / 100} at most.`).default(DEFAULT_BUDGET),
   shotKeys: z.array(z.string().max(200)).max(5, "Up to 5 screenshots.").default([]),
+  /** The approved plan, and the session that wrote it: the build continues there (coding.plan.ts). */
+  plan: z.string().trim().max(20_000).optional(),
+  planSessionId: z.string().regex(/^[\w-]{10,80}$/, "Unknown plan.").optional(),
 }).strict();
 export const changesBody = z.object({ text: z.string().trim().min(3, "Describe what should change.").max(5000) }).strict();
 export const budgetBody = z.object({ budgetCents: z.number().int().max(MAX_BUDGET, `The budget can be $${MAX_BUDGET / 100} at most.`) }).strict();
@@ -59,7 +62,7 @@ function missingSettings() {
     CODING_GITHUB_TOKEN: c.githubToken, CODING_GITHUB_READ_TOKEN: c.githubReadToken,
   }).filter(([, v]) => !v).map(([name]) => name);
 }
-function needSetup() {
+export function needSetup() {
   const missing = missingSettings();
   if (missing.length) throw serviceUnavailable(`The Coding desk isn't set up yet. Missing on the backend: ${missing.join(", ")}.`);
 }
@@ -105,6 +108,16 @@ async function act(id: string, run: (t: CodingTask) => Promise<CodingTask>) {
 
 const line = (t: CodingTask, ...texts: string[]) => [...t.log, ...texts.map(text => ({ at: new Date().toISOString(), text }))].slice(-80);
 
+/** Others who want to hear when a task needs a person, is ready or is live (the Slack thread it came from).
+ *  Registered by those modules, so the desk doesn't depend on them. A listener that fails is only logged. */
+type TaskNews = (t: CodingTask) => Promise<void>;
+const newsListeners: TaskNews[] = [];
+export const onTaskNews = (listener: TaskNews) => void newsListeners.push(listener);
+
+/** The website preview of the task's branch, once Vercel has built it. */
+export const previewUrlOf = (t: CodingTask) =>
+  t.repos.frontend?.preview?.state === "passed" && !mergedAny(t) ? github.previewUrl("frontend", branchOf(t)) : null;
+
 /** Puts the task in a waiting-for-a-person state and tells whoever added it (once per change). */
 async function park(t: CodingTask, status: "ready" | "attention" | "live", note: string | null, problem: Problem | null = null, extra: Patch = {}) {
   const news = t.status !== status || t.problem !== problem;
@@ -112,6 +125,7 @@ async function park(t: CodingTask, status: "ready" | "attention" | "live", note:
   if (news) {
     const title = status === "ready" ? `Ready to preview: ${t.title}` : status === "live" ? `Now live: ${t.title}` : `Needs you: ${t.title}`;
     await notify(t.createdBy, "team", { title, body: note ?? "Open the Coding desk to look at it.", url: `/admin-panel/coding/${t.id}` }, 86_400);
+    for (const listener of newsListeners) await listener(row).catch(e => logger.warn("coding desk: news listener failed", { task: t.number, error: String((e as Error)?.message ?? e).slice(0, 200) }));
   }
   return row;
 }
@@ -137,7 +151,7 @@ async function view(t: CodingTask) {
     modelName: ai.MODELS[t.model as ai.CodingModel] ?? t.model,
     spentCents: spent(t),
     canResume: Boolean(sessionId),
-    previewUrl: t.repos.frontend?.preview?.state === "passed" && !mergedAny(t) ? github.previewUrl("frontend", branchOf(t)) : null,
+    previewUrl: previewUrlOf(t),
     databaseChange: changed(t).some(r => t.repos[r]!.files.some(f => MIGRATION.test(f.path))),
     cautions: cautions(t),
     shots: await Promise.all(shotKeys.map(k => signedDownloadUrl(k).catch(() => null))).then(urls => urls.filter((u): u is string => Boolean(u))),
@@ -167,7 +181,19 @@ export async function get(id: string) {
 
 // ---- Starting and steering --------------------------------------------------------------------------------
 
-const shotPrefix = (u: Pick<AuthUser, "id">) => `coding/${u.id}/`;
+export const shotPrefix = (u: Pick<AuthUser, "id">) => `coding/${u.id}/`;
+/** The name a screenshot gets on the AI's machine. */
+export const shotName = (key: string, i: number) => `screenshot-${i + 1}.${key.split(".").pop()}`;
+
+/** The task's screenshots, read from storage, for a new session (missing ones are left out). */
+export async function loadShots(keys: string[]) {
+  const shots = await Promise.all(keys.map(async (key, i) => {
+    const ext = key.split(".").pop()!;
+    const body = await readReportObject(key);
+    return body ? { name: shotName(key, i), type: Object.keys(SHOT_TYPES).find(k => SHOT_TYPES[k] === ext)!, body } : null;
+  }));
+  return shots.filter(s => s !== null);
+}
 
 export async function uploadShot(actor: AuthUser, body: unknown, type: string) {
   if (!config.storage.isConfigured) throw serviceUnavailable("File storage isn't set up, so screenshots can't be added.");
@@ -185,15 +211,11 @@ async function begin(t: CodingTask, request?: string): Promise<CodingTask> {
   if (left < MIN_START) throw badRequest("The budget for this task is used up. Raise it first.");
   const work = { status: "working", problem: null, note: null, waitingSince: null } as const;
   try {
-    const shots = await Promise.all(t.shotKeys.map(async (key, i) => {
-      const ext = key.split(".").pop()!;
-      const body = await readReportObject(key);
-      return body ? { name: `screenshot-${i + 1}.${ext}`, type: Object.keys(SHOT_TYPES).find(k => SHOT_TYPES[k] === ext)!, body } : null;
-    }));
+    const shots = await loadShots(t.shotKeys);
     const onBranch = REPOS.every(r => t.repos[r]);
     const session = await ai.startSession(t, {
       budgetCents: left,
-      shots: shots.filter(s => s !== null),
+      shots,
       branch: onBranch ? branchOf(t) : null,
       text: names => [
         ai.taskText(t, names),
@@ -209,11 +231,37 @@ async function begin(t: CodingTask, request?: string): Promise<CodingTask> {
   }
 }
 
+/** A task whose plan was approved: the session that planned it builds it (it has read the code already). */
+async function beginFromPlan(t: CodingTask, sessionId: string, planCost: number): Promise<CodingTask> {
+  try {
+    await ai.setBudget(sessionId, t.budgetCents);
+    await ai.startBuild(sessionId, ai.taskText(t, t.shotKeys.map((k, i) => ai.uploadPath(shotName(k, i)))));
+  } catch (e) {
+    // The planning session can't go on (ended, or Anthropic refused): build in a new one with the plan in the request.
+    logger.info("coding desk: plan session can't build, starting a new one", { task: t.number, error: String((e as Error)?.message ?? e).slice(0, 200) });
+    return begin(await save(t, { earlierCostCents: planCost }));
+  }
+  return save(t, {
+    status: "working", problem: null, note: null, waitingSince: null, sessionId, sessionRounds: 1, outputId: null,
+    lastEventAt: new Date().toISOString(), earlierCostCents: 0, costCents: planCost, log: line(t, "Plan approved. The AI started building it"),
+  });
+}
+
 export async function create(actor: AuthUser, input: z.infer<typeof taskBody>) {
   needSetup();
   if (input.shotKeys.some(k => !k.startsWith(shotPrefix(actor)))) throw badRequest("A screenshot couldn't be attached. Add it again.");
-  const [row] = await db().insert(codingTasks).values({ ...input, doneWhen: input.doneWhen || null, id: newId(), createdBy: actor.email }).returning();
-  return view(await begin(row!));
+  const { planSessionId, ...values } = input;
+  let planCost = 0;
+  if (planSessionId) {
+    const [used] = await db().select({ id: codingTasks.id }).from(codingTasks).where(eq(codingTasks.sessionId, planSessionId));
+    if (used) throw conflict("This plan already became a task. Build a new plan.");
+    const session = await ai.getSession(planSessionId).catch(() => null);
+    if (session?.metadata && !session.metadata.coding_plan) throw badRequest("Unknown plan.");
+    planCost = Math.ceil(Number(session?.usage?.list_cost?.amount ?? 0));
+    if (planCost > values.budgetCents - MIN_START) throw badRequest(`Planning already used $${(planCost / 100).toFixed(2)}. Set the budget higher than that to start.`);
+  }
+  const [row] = await db().insert(codingTasks).values({ ...values, plan: values.plan || null, doneWhen: values.doneWhen || null, id: newId(), createdBy: actor.email }).returning();
+  return view(await (planSessionId ? beginFromPlan(row!, planSessionId, planCost) : begin(row!)));
 }
 
 async function again(t: CodingTask, text: string) {

@@ -42,6 +42,8 @@ export const codingTasks = pgTable(
     details: text().notNull(),
     /** Optional checklist from the admin: when is this finished? */
     doneWhen: text(),
+    /** The plan the admin approved before the task started (plain text), if they asked for one. */
+    plan: text(),
     /** Storage keys of attached screenshots. */
     shotKeys: jsonb().$type<string[]>().notNull().default([]),
     model: text().notNull(),

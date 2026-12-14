@@ -243,6 +243,9 @@ const EnvSchema = z.object({
   STRIPE_RESTRICTED_KEY: optionalString,
   STRIPE_SECRET_KEY: optionalString,
   STRIPE_WEBHOOK_SECRET: optionalString,
+  // Slack app (Coding desk in Slack): Bot User OAuth Token (xoxb-…) and Signing Secret, from api.slack.com/apps.
+  SLACK_BOT_TOKEN: optionalString,
+  SLACK_SIGNING_SECRET: optionalString,
   // New Leads reply alerts (email + push). Off unless "on", so local tests never email the team.
   NEW_LEADS_ALERTS: z.enum(["on", "off"]).default("off"),
   // Who gets them (comma-separated). Default: Michael, Cristina (smm@), Anthony (tc@).

@@ -13,6 +13,7 @@ import { requestTimeout } from "./middlewares/request-timeout.js";
 import { authHandler } from "./modules/auth/auth.routes.js";
 import { moduleRoutes } from "./modules/index.js";
 import { cardWebhookRoute } from "./modules/card-payments/card-payment.routes.js";
+import { slackRoutes } from "./modules/slack/slack.routes.js";
 
 type HelmetFactory = () => RequestHandler;
 
@@ -49,6 +50,8 @@ export function createApp(): Express {
 
   // Stripe signs the exact bytes it sends, so its webhook gets the raw body (before express.json()).
   app.use("/api/v1/card-payments/webhook", cardWebhookRoute);
+  // Slack signs the exact bytes too (events and button clicks).
+  app.use("/api/v1/slack", slackRoutes);
 
   app.use(express.json({ limit: "1mb" }));
 

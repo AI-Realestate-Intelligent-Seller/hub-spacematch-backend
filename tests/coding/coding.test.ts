@@ -7,7 +7,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
 import { previewValues } from "../../src/config/env.js";
-import { eventLine, SUBMIT_SCRIPT } from "../../src/modules/coding/coding.agent.js";
+import { eventLine, planFileName, planLine, planRequest, SUBMIT_SCRIPT, taskText } from "../../src/modules/coding/coding.agent.js";
 import { previewAddress } from "../../src/modules/coding/coding.github.js";
 import { isForbidden } from "../../src/modules/coding/coding.service.js";
 
@@ -113,4 +113,27 @@ test("progress lines are short and readable", () => {
   assert.equal(eventLine({ id: "1", type: "agent.tool_use", name: "edit", input: { file_path: "/workspace/frontend/src/a.tsx" } }), "Changed frontend/src/a.tsx");
   assert.equal(eventLine({ id: "1", type: "agent.tool_use", name: "read", input: { file_path: "/workspace/frontend/src/a.tsx" } }), null);
   assert.equal(eventLine({ id: "1", type: "agent.message", content: [{ type: "text", text: "Adding\n the  button" }] }), "Adding the button");
+});
+
+test("plan first: progress lines, the planning request and the approved plan in the build", () => {
+  const use = (name: string, input: Record<string, unknown>) => planLine({ id: "e", type: "agent.tool_use", name, input });
+  assert.equal(use("read", { file_path: "/workspace/frontend/src/pages/InboxPage.tsx" }), "Reading frontend/src/pages/InboxPage.tsx");
+  assert.equal(use("read", { file_path: "/mnt/session/uploads/screenshot-1.png" }), "Looking at your screenshots");
+  assert.equal(use("grep", { pattern: "x" }), "Searching the code");
+  assert.equal(use("write", { file_path: "/mnt/session/outputs/plan-1765700000.md" }), "Writing up the plan");
+  assert.equal(use("bash", { command: "cd /workspace/backend && npm ci" }), "Getting the project ready");
+  assert.equal(use("bash", { command: "python3 x.py" }), null);
+  assert.equal(planLine({ id: "m", type: "agent.message", content: [{ type: "text", text: "Plan ready." }] }), null);
+
+  const file = planFileName(1_765_700_000_123);
+  assert.equal(file, "plan-1765700000.md");
+  const ask = planRequest("# Add a filter", file, false);
+  assert.match(ask, /PLANNING ONLY/);
+  assert.match(ask, /\/mnt\/session\/outputs\/plan-1765700000\.md/);
+  assert.match(ask, /don't run submit\.py/);
+  assert.match(planRequest("# x", file, true), /changed the request/);
+
+  const build = taskText({ title: "Add a filter", details: "On the Inbox page.", doneWhen: null, plan: "What you'll get:\n- A filter" }, []);
+  assert.match(build, /## The plan the admin approved\nWhat you'll get:/);
+  assert.doesNotMatch(taskText({ title: "t", details: "d", doneWhen: null }, []), /approved/);
 });

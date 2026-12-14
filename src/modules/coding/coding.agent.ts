@@ -17,6 +17,7 @@ export type Session = {
   id: string;
   status: "rescheduling" | "running" | "idle" | "terminated";
   usage?: { list_cost?: { amount: string } | null };
+  metadata?: Record<string, string> | null;
   outcome_evaluations?: { result: string; explanation: string | null }[];
 };
 export type AgentEvent = {
@@ -62,6 +63,7 @@ export function anthropic() {
 
 export const folder = (repo: Repo) => `/workspace/${repo}`;
 const UPLOADS = "/mnt/session/uploads";
+export const uploadPath = (name: string) => `${UPLOADS}/${name}`;
 
 /** Runs on the AI's machine: collects every change in both repos into one file for the Hub. */
 export const SUBMIT_SCRIPT = `#!/usr/bin/env python3
@@ -152,18 +154,49 @@ const RUBRIC = `- Everything the request asks for is done, including each point 
 
 const outcome = (description: string) => ({ type: "user.define_outcome", description, rubric: { type: "text", content: RUBRIC }, max_iterations: 3 });
 
-export function taskText(t: Pick<CodingTask, "title" | "details" | "doneWhen">, shots: string[]) {
+export function taskText(t: Pick<CodingTask, "title" | "details" | "doneWhen"> & { plan?: string | null }, shots: string[]) {
   return [
     `# ${t.title}`, t.details,
     t.doneWhen && `## Finished when\n${t.doneWhen}`,
     shots.length && `## Screenshots from the admin\n${shots.join("\n")}`,
+    t.plan && `## The plan the admin approved\n${t.plan}\n\nBuild what this plan says. Where the plan and the request above differ, the request wins.`,
   ].filter(Boolean).join("\n\n");
+}
+
+// ---- Plan first -------------------------------------------------------------------------------------------
+// Before a task starts, the admin can ask for a plan: the AI reads the code (no changes) and writes a short plan.
+// The build then continues in the same session, so the code isn't read twice and the plan's cost counts toward
+// the task's budget.
+
+const OUTPUTS = "/mnt/session/outputs";
+export const planFileName = (at = Date.now()) => `plan-${Math.floor(at / 1000)}.md`;
+
+export function planRequest(task: string, file: string, again: boolean) {
+  return [
+    again
+      ? "The admin changed the request. Read whatever else you need and write a new plan for the request below."
+      : "PLANNING ONLY. Before anything is built, the admin wants to approve a plan.",
+    "Don't change any file in the repositories and don't run submit.py. Read the code you need to understand the request: the pages, API routes and tables it touches.",
+    `Then write the plan with your file tool to ${OUTPUTS}/${file}. It is for the admin, who isn't a developer: plain, short language, no code. Use these labels, each on its own line, with lines starting with "- " under each:`,
+    "What you'll get: what the admin will see and be able to do when it's done.",
+    "Where: the pages or screens that change, by the names the admin sees.",
+    "How I'll build it: 3 to 6 short steps. Page and feature names are fine, file names aren't.",
+    "Questions: only what you really can't decide from the code; otherwise write \"- None\".",
+    "Assumptions: what you'll assume if nobody answers.",
+    "Size: small, medium or large; say if it changes the database, needs a new setting, or touches sign-in or payments.",
+    "Keep it under 300 words. When the file is written, reply only \"Plan ready.\"",
+    "",
+    "The request:",
+    "",
+    task,
+  ].join("\n");
 }
 
 const money = (cents: number) => ({ type: "limit", max_list_cost: { amount: String(Math.round(cents)), currency: "USD" } });
 
-/** Starts the AI on a task. `branch`: continue from the task's branch instead of main. */
-export async function startSession(task: CodingTask, opts: { budgetCents: number; shots: { name: string; type: string; body: Buffer }[]; text: (shots: string[]) => string; branch: string | null }) {
+/** Starts the AI on a task. `branch`: continue from the task's branch instead of main. `plan`: only plan
+ *  (a plain message, no outcome; the build is sent later to the same session). */
+export async function startSession(task: Pick<CodingTask, "model" | "title"> & { number?: number }, opts: { budgetCents: number; shots: { name: string; type: string; body: Buffer }[]; text: (shots: string[]) => string; branch: string | null; plan?: { metadata: Record<string, string> } }) {
   const { client, toFile } = await anthropic();
   const upload = async (body: Buffer, name: string, type: string) => ({ type: "file", file_id: (await client.files.upload({ file: await toFile(body, name, { type }) })).id, mount_path: `/${name}` });
   const files = [await upload(Buffer.from(SUBMIT_SCRIPT), "submit.py", "text/plain")];
@@ -171,8 +204,8 @@ export async function startSession(task: CodingTask, opts: { budgetCents: number
   return client.beta.sessions.create({
     agent: { type: "agent_with_overrides", id: config.coding.agentId, model: { id: task.model, effort: "medium" } },
     environment_id: config.coding.environmentId,
-    title: `Coding desk #${task.number}: ${task.title}`.slice(0, 200),
-    metadata: { coding_task: task.id },
+    title: (opts.plan ? `Coding desk plan: ${task.title}` : `Coding desk #${task.number}: ${task.title}`).slice(0, 200),
+    metadata: opts.plan ? { coding_plan: "1", ...opts.plan.metadata } : { coding_task: String(task.number) },
     budget: money(opts.budgetCents),
     resources: [
       ...REPOS.map(repo => ({
@@ -184,8 +217,73 @@ export async function startSession(task: CodingTask, opts: { budgetCents: number
       })),
       ...files,
     ],
-    initial_events: [outcome(opts.text(opts.shots.map(s => `${UPLOADS}/${s.name}`)))],
+    initial_events: [opts.plan ? message(opts.text(opts.shots.map(s => `${UPLOADS}/${s.name}`))) : outcome(opts.text(opts.shots.map(s => `${UPLOADS}/${s.name}`)))],
   });
+}
+
+const message = (text: string) => ({ type: "user.message", content: [{ type: "text", text }] });
+
+/** Another planning round in the same session (the admin changed the request). */
+export async function askPlanAgain(sessionId: string, text: string) {
+  const { client } = await anthropic();
+  await client.beta.sessions.events.send(sessionId, { events: [message(text)] });
+}
+
+/** The approved plan: the same session now builds the task. */
+export async function startBuild(sessionId: string, text: string) {
+  const { client } = await anthropic();
+  await client.beta.sessions.events.send(sessionId, { events: [outcome(text)] });
+}
+
+export async function getSession(sessionId: string) {
+  const { client } = await anthropic();
+  return client.beta.sessions.retrieve(sessionId);
+}
+
+/** The latest planning round: what happened since the last message we sent (oldest first), and how it ended. */
+export async function readPlanRound(sessionId: string) {
+  const { client } = await anthropic();
+  const session = await client.beta.sessions.retrieve(sessionId);
+  const round: AgentEvent[] = [];
+  for await (const e of client.beta.sessions.events.list(sessionId, { order: "desc", limit: 100, types: [...EVENT_TYPES, "user.message"] })) {
+    if (e.type === "user.message") break;
+    round.unshift(e);
+    if (round.length >= 300) break;
+  }
+  const idle = [...round].reverse().find(e => e.type === "session.status_idle");
+  return { session, events: round, stop: idle?.stop_reason?.type ?? null, idleAt: idle?.processed_at ?? null };
+}
+
+/** The plan file the AI wrote, by name. */
+export async function readPlanFile(sessionId: string, file: string) {
+  const { client } = await anthropic();
+  for await (const f of client.beta.files.list({ scope_id: sessionId, betas: ["managed-agents-2026-04-01"] })) {
+    if (f.filename === file) return f.size_bytes > 200_000 ? null : (await (await client.beta.files.download(f.id)).text()).trim();
+  }
+  return null;
+}
+
+/** One progress line while the AI plans, or null. */
+export function planLine(e: AgentEvent): string | null {
+  if (e.type === "agent.tool_use") {
+    const input = e.input ?? {};
+    const file = String(input.file_path ?? input.path ?? "").replace(/^\/workspace\//, "");
+    if (e.name === "read" && file) return file.startsWith("/mnt/") ? "Looking at your screenshots" : `Reading ${file}`;
+    if (e.name === "grep" || e.name === "glob") return "Searching the code";
+    if (e.name === "write" && file.includes("/outputs/")) return "Writing up the plan";
+    if (e.name === "bash") {
+      const command = String(input.command ?? "");
+      if (/npm (ci|install)/.test(command)) return "Getting the project ready";
+      return /\b(ls|cat|find|grep|rg|head|sed|tree)\b/.test(command) ? "Looking through the code" : null;
+    }
+    return null;
+  }
+  if (e.type === "agent.message") {
+    const text = (e.content ?? []).map(b => b.text ?? "").join(" ").replace(/\s+/g, " ").trim();
+    return text && !/^plan ready\.?$/i.test(text) ? clip(text, 200) : null;
+  }
+  if (e.type === "session.error") return `Problem: ${clip(e.error?.message ?? e.error?.type ?? "unknown", 200)}`;
+  return null;
 }
 
 export const changeText = (text: string) => `The admin looked at your work and asks for this change. Keep everything else as it is, update the summary so it describes the whole task, and submit again.\n\n${text}`;

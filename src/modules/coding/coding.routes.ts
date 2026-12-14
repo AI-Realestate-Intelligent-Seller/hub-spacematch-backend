@@ -1,7 +1,11 @@
 // /api/v1/coding (admins only): the Coding desk (admin panel). See coding.service.ts for the steps.
 //   GET  /coding/tasks                 → { missing, models, defaultBudgetCents, maxBudgetCents, tasks }
-//   POST /coding/tasks                 { title, details, doneWhen?, model?, budgetCents?, shotKeys? } → the task (the AI starts)
+//   POST /coding/tasks                 { title, details, doneWhen?, model?, budgetCents?, shotKeys?, plan?, planSessionId? } → the task (the AI starts)
 //   POST /coding/shots                 raw image (4 MB max) → { key }
+//   POST /coding/plans                 { title, details, doneWhen?, model?, budgetCents?, shotKeys?, sessionId? } → { sessionId, file }
+//   GET  /coding/plans/:session?file=  → { stage, note, steps, filesRead, costCents, plan?, error? }  (the page asks every few s)
+//   POST /coding/plans/:session/stop   the form was closed: stop the AI planning
+//   POST /coding/voice                 { transcript, current? } → { title, details, doneWhen, missing }  (spoken task → form)
 //   GET  /coding/tasks/:id             → the task, brought up to date (the page asks every few seconds)
 //   POST /coding/tasks/:id/changes     { text }   the AI continues on the same branch
 //   POST /coding/tasks/:id/retry       fix a failed start, check, preview build or conflict
@@ -13,6 +17,8 @@ import { z } from "zod";
 import { requireAuth, requireRole } from "../../middlewares/auth.js";
 import { HttpError } from "../../utils/http-error.js";
 import * as service from "./coding.service.js";
+import { planBody, planFile, planSession, planStatus, startPlan, stopPlan } from "./coding.plan.js";
+import { draftFromVoice, voiceBody } from "./coding.voice.js";
 
 const idOf = (req: express.Request) => z.string().regex(/^[\w-]{10,40}$/, "Unknown task.").parse(req.params.id);
 
@@ -22,6 +28,10 @@ codingRoutes.get("/tasks", async (_req, res) => void res.json(await service.list
 codingRoutes.post("/tasks", async (req, res) => void res.status(201).json(await service.create(req.user!, service.taskBody.parse(req.body))));
 codingRoutes.post("/shots", express.raw({ type: "image/*", limit: "4mb" }), async (req, res) =>
   void res.json(await service.uploadShot(req.user!, req.body, String(req.headers["content-type"] ?? "").split(";")[0]!.trim())));
+codingRoutes.post("/plans", async (req, res) => void res.status(201).json(await startPlan(req.user!, planBody.parse(req.body))));
+codingRoutes.get("/plans/:session", async (req, res) => void res.json(await planStatus(planSession.parse(req.params.session), planFile.parse(req.query.file))));
+codingRoutes.post("/plans/:session/stop", async (req, res) => void res.json(await stopPlan(planSession.parse(req.params.session))));
+codingRoutes.post("/voice", async (req, res) => void res.json(await draftFromVoice(voiceBody.parse(req.body))));
 codingRoutes.get("/tasks/:id", async (req, res) => void res.json(await service.get(idOf(req))));
 codingRoutes.post("/tasks/:id/changes", async (req, res) => void res.json(await service.askForChanges(req.user!, idOf(req), service.changesBody.parse(req.body).text)));
 codingRoutes.post("/tasks/:id/retry", async (req, res) => void res.json(await service.retry(idOf(req))));
