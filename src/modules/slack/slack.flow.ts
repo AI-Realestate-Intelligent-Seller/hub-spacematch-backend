@@ -406,7 +406,7 @@ function readyBlocks(t: SlackThread, task: CodingTask): slack.Block[] {
   return [
     { type: "section", text: { type: "mrkdwn", text: `*Ready to preview:* ${esc(task.title)}${summary}`.slice(0, 3000) } },
     // The preview opens signed in from the Hub's task page (one click); its own address asks for a Vercel login.
-    { type: "section", text: { type: "mrkdwn", text: preview ? `${link(taskUrl(task.id), "Preview it")} (press *Open preview* there: it signs you in)` : link(taskUrl(task.id), "Open it in the Hub") } },
+    { type: "section", text: { type: "mrkdwn", text: preview ? `${link(`${taskUrl(task.id)}?preview=1`, "Open preview")} (opens the test site, signed in)` : link(taskUrl(task.id), "Open it in the Hub") } },
     ...(notes.length ? [{ type: "context", elements: [{ type: "mrkdwn", text: notes.join("\n").slice(0, 3000) }] }] : []),
     {
       type: "actions",

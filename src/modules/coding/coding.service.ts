@@ -154,6 +154,8 @@ async function view(t: CodingTask) {
     previewUrl: previewUrlOf(t),
     databaseChange: changed(t).some(r => t.repos[r]!.files.some(f => MIGRATION.test(f.path))),
     cautions: cautions(t),
+    /** What an approval of this version sends as `heads` (Kohda reads it here). */
+    approveHeads: Object.fromEntries(changed(t).map(r => [r, t.repos[r]!.head])),
     shots: await Promise.all(shotKeys.map(k => signedDownloadUrl(k).catch(() => null))).then(urls => urls.filter((u): u is string => Boolean(u))),
   };
 }
