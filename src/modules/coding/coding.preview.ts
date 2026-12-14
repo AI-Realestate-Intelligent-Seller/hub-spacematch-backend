@@ -19,7 +19,10 @@ import type { AuthUser } from "../../types/auth.js";
 import { conflict, serviceUnavailable } from "../../utils/http-error.js";
 import { logger } from "../../utils/logger.js";
 import { getAuth } from "../auth/auth.js";
-import { findUserByEmail, upsertInvitation } from "../users/user.repository.js";
+import { getOrm } from "../../db/client.js";
+import { newId } from "../../utils/id.js";
+import { findUserByEmail } from "../users/user.repository.js";
+import { users } from "../users/user.model.js";
 import type { CodingTask } from "./coding.model.js";
 import { branchOf, previewUrlOf } from "./coding.service.js";
 
@@ -79,23 +82,34 @@ deskPreviewRoutes.get("/enter", async (req, res) => {
   const ticket = readTicket(String(req.query.ticket ?? ""), config.coding.previewSecret ?? "", process.env.VERCEL_GIT_COMMIT_REF);
   if (!ticket) return void page("This link has expired", "Preview links work for 5 minutes. Go back to the Coding desk and press Open preview again.");
 
-  let user = await findUserByEmail(ticket.email);
-  if (!user) {
-    // Same path as preview:setup: an admin invitation, then the account (no password: this link is how they sign in).
-    await upsertInvitation({ email: ticket.email, role: "admin", invitedBy: "desk-preview", note: "Opened a Coding desk preview" });
-    const { internalAdapter } = await getAuth("hub").$context;
-    await internalAdapter.createUser({ email: ticket.email, name: ticket.name || ticket.email, emailVerified: true }, { method: "admin" });
-    user = await findUserByEmail(ticket.email);
-  }
-  if (!user) return void page("Couldn't sign you in", "The preview couldn't create your account on the test database. Check the preview's logs.");
-  if (user.role !== "admin") return void page("Not an admin here", `${ticket.email} isn't an admin on the test database. Run npm run preview:setup for it, or open the preview with an admin account.`);
+  try {
+    let user = await findUserByEmail(ticket.email);
+    if (!user) {
+      // The ticket proves they're an admin on the live Hub, so they're added here as one directly (not through
+      // sign-up, whose domain rules belong to the test database). No password: this link is how they sign in.
+      await getOrm().insert(users).values({
+        id: newId(), email: ticket.email, name: ticket.name || ticket.email, emailVerified: true, role: "admin", status: "active", addedBy: "desk-preview",
+      }).onConflictDoNothing();
+      user = await findUserByEmail(ticket.email);
+    }
+    if (!user) return void page("Couldn't sign you in", "The preview couldn't create your account on the test database.");
+    if (user.role !== "admin" || user.status === "removed") {
+      return void page("Not an admin here", `${ticket.email} isn't an active admin on the test database. Run npm run preview:setup for it, or open the preview with an admin account.`);
+    }
 
-  for (const client of ["hub", "admin"] as const) {
-    const ctx = await getAuth(client).$context;
-    const session = await ctx.internalAdapter.createSession(user.id);
-    const cookie = ctx.authCookies.sessionToken;
-    res.append("Set-Cookie", await serializeSignedCookie(cookie.name, session.token, ctx.secret, cookie.attributes));
+    for (const client of ["hub", "admin"] as const) {
+      const ctx = await getAuth(client).$context;
+      const session = await ctx.internalAdapter.createSession(user.id);
+      const cookie = ctx.authCookies.sessionToken;
+      res.append("Set-Cookie", await serializeSignedCookie(cookie.name, session.token, ctx.secret, cookie.attributes));
+    }
+    logger.info("desk preview: signed in", { email: ticket.email, branch: ticket.branch });
+    res.redirect(302, safePath(req.query.to));
+  } catch (e) {
+    // Only someone with a fresh signed link from a live admin gets here, so the real reason is shown.
+    const why = String((e as Error)?.message ?? e).slice(0, 500);
+    logger.error("desk preview: sign-in failed", { email: ticket.email, branch: ticket.branch, error: why, stack: String((e as Error)?.stack ?? "").slice(0, 1500) });
+    res.removeHeader("Set-Cookie");
+    page("Couldn't sign you in to the preview", `${why} (this preview runs on the test database; its logs have the details).`);
   }
-  logger.info("desk preview: signed in", { email: ticket.email, branch: ticket.branch });
-  res.redirect(302, safePath(req.query.to));
 });

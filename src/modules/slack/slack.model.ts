@@ -1,10 +1,10 @@
-// Coding desk requests made in Slack: one row per Slack thread. The thread is where the plan, the questions and
-// the task's news go; replies in it steer the request (see slack.flow.ts).
+// Slack threads the bot is in: one row per thread. Either a Coding desk request (the plan, questions and the task's
+// news go there; replies steer it, slack.flow.ts) or a conversation with Kohda, the Hub assistant (slack.chat.ts).
 import { index, jsonb, pgTable, text, timestamp, uniqueIndex } from "drizzle-orm/pg-core";
 
 /** planning: the AI is writing the plan · ready: plan posted, waiting for "Build it" · failed: planning failed
- *  (a reply plans again) · started: a Coding desk task exists (taskId) · cancelled */
-export const SLACK_STATES = ["planning", "ready", "failed", "started", "cancelled"] as const;
+ *  (a reply plans again) · started: a Coding desk task exists (taskId) · cancelled · chat: a Kohda conversation */
+export const SLACK_STATES = ["planning", "ready", "failed", "started", "cancelled", "chat"] as const;
 export type SlackState = (typeof SLACK_STATES)[number];
 
 export const slackThreads = pgTable(
@@ -28,6 +28,8 @@ export const slackThreads = pgTable(
     plan: text(),
     error: text(),
     taskId: text(),
+    /** chat threads: Kohda's chat id (its history lives in Kohda). */
+    kohdaThreadId: text(),
     /** The bot's "working on it" message (updated with progress) and the plan message (its buttons). */
     statusTs: text(),
     planTs: text(),

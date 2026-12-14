@@ -7,8 +7,11 @@
 //   5. "Approve" / "Reject" on the ready message (or a reply "approve" / "reject") finish it, as in the Hub.
 //      The buttons carry the commits that were announced, so a newer version is never approved unseen;
 //      a task that changes the database is approved only with the button, which asks to confirm that.
+// Anything that isn't a change to the Hub (a question, "summarize my emails", a lookup) goes to Kohda instead,
+// as the Hub user behind the Slack account: slack.chat.ts. Admins' new messages are sorted by kindOf();
+// "feature:" / "bug:" forces the Coding desk, "ask:" forces Kohda. Everyone else always talks to Kohda.
 // Plans are followed by the coding-sync cron (syncSlackThreads); the thread's row is in slack_threads.
-import { and, eq, isNull, lt, or, sql } from "drizzle-orm";
+import { and, eq, inArray, isNull, lt, or, sql } from "drizzle-orm";
 import { z } from "zod";
 import { config } from "../../config/index.js";
 import { getOrm } from "../../db/client.js";
@@ -21,6 +24,7 @@ import { planBody, planStatus, startPlan, stopPlan } from "../coding/coding.plan
 import { approvalOf, approve, approveBody, askForChanges, create, DEFAULT_BUDGET, onTaskNews, previewUrlOf, reject, taskBody, uploadShot } from "../coding/coding.service.js";
 import { draftFromVoice } from "../coding/coding.voice.js";
 import { findActiveUserByEmail } from "../users/user.service.js";
+import { chatAction, chatReply, kindOf, startChat, stripPrefix } from "./slack.chat.js";
 import * as slack from "./slack.client.js";
 import { type SlackThread, slackThreads } from "./slack.model.js";
 
@@ -29,6 +33,7 @@ const PLAN_TIMEOUT_MS = 25 * MINUTE;
 const MAX_SHOTS = 5;
 const MAX_SHOT_BYTES = 4 * 1024 * 1024;
 const MAX_DETAILS = 10_000;
+const LOADER = ":hourglass_flowing_sand:";
 
 export type SlackEvent = {
   type?: string; subtype?: string; bot_id?: string; user?: string; channel?: string; channel_type?: string;
@@ -81,6 +86,21 @@ export function planMrkdwn(plan: string): string[] {
 const link = (url: string, label: string) => `<${url}|${label}>`;
 const taskUrl = (id: string) => `${config.appUrl}/admin-panel/coding/${id}`;
 const dollars = (cents: number) => `$${(cents / 100).toFixed(2)}`;
+/** "3 min" / "1 h 05 min" since a time. */
+export function since(from: Date, now = Date.now()) {
+  const min = Math.max(0, Math.floor((now - from.getTime()) / MINUTE));
+  return min < 60 ? `${min} min` : `${Math.floor(min / 60)} h ${String(min % 60).padStart(2, "0")} min`;
+}
+const WORKING = ["working", "checking", "deploying"] as const;
+const STAGE: Record<string, string> = {
+  working: "Building: the AI is writing the code",
+  checking: "Checking: tests and the preview build",
+  deploying: "Going live",
+};
+const spent = (task: { costCents?: number; spentCents?: number }) => task.costCents ?? task.spentCents ?? 0;
+/** The task's status message while it's being built (updated by the coding-sync cron). */
+const buildingLine = (task: Pick<CodingTask, "id" | "number" | "status" | "createdAt" | "note"> & { costCents?: number; spentCents?: number }) =>
+  `${LOADER} *Task #${task.number}* · ${STAGE[task.status] ?? task.status} (${since(task.createdAt)}${spent(task) ? ` · ${dollars(spent(task))} so far` : ""})${task.note ? `\n_${esc(task.note).slice(0, 300)}_` : ""}\n${link(taskUrl(task.id), "Open it in the Hub")}`;
 
 function planBlocks(t: SlackThread, plan: string, costCents: number): slack.Block[] {
   return [
@@ -117,7 +137,7 @@ const findThread = async (channel: string, threadTs: string) =>
 /** One step at a time per thread (a button click, a reply and the cron can meet). */
 async function claim(id: string) {
   for (let i = 0; i < 8; i++) {
-    const [row] = await db().update(slackThreads).set({ lockedUntil: sql`now() + interval '60 seconds'` })
+    const [row] = await db().update(slackThreads).set({ lockedUntil: sql`now() + interval '300 seconds'` })
       .where(and(eq(slackThreads.id, id), or(isNull(slackThreads.lockedUntil), lt(slackThreads.lockedUntil, sql`now()`)))).returning();
     if (row) return row;
     await new Promise(r => setTimeout(r, 750));
@@ -125,22 +145,30 @@ async function claim(id: string) {
   return null;
 }
 const release = (id: string) => db().update(slackThreads).set({ lockedUntil: null }).where(eq(slackThreads.id, id));
+/** Runs with the thread's row locked; false when it stayed busy (another message is still being handled). */
 async function locked(id: string, run: (t: SlackThread) => Promise<unknown>) {
   const t = await claim(id);
-  if (!t) return;
+  if (!t) return false;
   try {
     await run(t);
   } finally {
     await release(id);
   }
+  return true;
 }
 
-/** The Hub admin behind a Slack user (matched by the email on their Slack profile). */
-async function adminFor(slackUser: string): Promise<AuthUser | null> {
+/** The Hub user behind a Slack user (matched by the email on their Slack profile). */
+async function hubUserFor(slackUser: string): Promise<AuthUser | null> {
   const email = await slack.emailOf(slackUser);
   const u = email ? await findActiveUserByEmail(email) : undefined;
-  return u?.role === "admin" ? { id: u.id, email: u.email, name: u.name, role: u.role } : null;
+  return u ? { id: u.id, email: u.email, name: u.name, role: u.role } : null;
 }
+async function adminFor(slackUser: string): Promise<AuthUser | null> {
+  const u = await hubUserFor(slackUser);
+  return u?.role === "admin" ? u : null;
+}
+const NOT_USER = "I only work for people with a Hub account. Your Slack email has to be the one you sign in to the Hub with.";
+const BUSY = `${LOADER} I'm still on your last message here. Send this again once that answer is posted.`;
 const NOT_ADMIN = "Only Hub admins can ask me for changes to the Hub. Your Slack email has to be the one you sign in to the Hub with as an admin.";
 const said = (e: unknown, fallback: string) => (e instanceof HttpError ? e.message : fallback);
 
@@ -156,14 +184,26 @@ export async function handleEvent(e: SlackEvent) {
   const root = e.thread_ts ?? e.ts;
   const thread = await findThread(e.channel, root);
   if (e.type === "message" && !thread && !(dm && !e.thread_ts)) return; // ordinary chatter
-  const actor = await adminFor(e.user);
-  if (!actor) {
-    if (e.type === "app_mention" || dm) await slack.post(e.channel, root, NOT_ADMIN);
+  const text = stripMentions(e.text ?? "");
+  const user = await hubUserFor(e.user);
+  if (!user) {
+    if (e.type === "app_mention" || dm || thread) await slack.post(e.channel, root, NOT_USER);
     return;
   }
-  const text = stripMentions(e.text ?? "");
-  if (thread) return locked(thread.id, t => reply(t, actor, text, e));
-  return newRequest(actor, e, root, text);
+  if (thread?.state === "chat") {
+    if (!(await locked(thread.id, t => chatReply(t, user, text, e.files)))) await slack.post(e.channel, root, BUSY);
+    return;
+  }
+  if (thread) {
+    if (user.role !== "admin") return void (await slack.post(e.channel, root, NOT_ADMIN));
+    return void (await locked(thread.id, t => reply(t, user, text, e)));
+  }
+  // A new message: a change to the Hub (admins) or anything else (Kohda).
+  const kind = user.role === "admin" ? await kindOf(text) : "chat";
+  const asked = stripPrefix(text);
+  if (kind === "code") return newRequest(user, e, root, asked);
+  const row = await startChat(user, { channel: e.channel, user: e.user }, root, asked);
+  if (row) await locked(row.id, t => chatReply(t, user, asked, e.files));
 }
 
 async function saveShots(actor: AuthUser, files: slack.SlackFile[] = []) {
@@ -202,7 +242,7 @@ async function newRequest(actor: AuthUser, e: SlackEvent, root: string, text: st
     await slack.post(channel, root, "Tell me what should change in the Hub: which page, what happens now, and what should happen instead. Screenshots help.");
     return;
   }
-  const statusTs = await slack.post(channel, root, "On it. Reading your request…");
+  const statusTs = await slack.post(channel, root, `${LOADER} On it. Reading your request…`);
   const earlier = e.thread_ts && e.thread_ts !== e.ts ? await slack.threadMessages(channel, e.thread_ts, e.ts!) : [];
   const draft = await toTask(text, earlier.map(m => stripMentions(m.text ?? "")).filter(Boolean).join("\n"));
   const shotKeys = await saveShots(actor, e.files);
@@ -221,7 +261,7 @@ async function plan(t: SlackThread, actor: AuthUser, again: boolean) {
       title: t.title, details: t.details, doneWhen: t.doneWhen || undefined, shotKeys: t.shotKeys, budgetCents: DEFAULT_BUDGET,
       sessionId: again ? (t.sessionId ?? undefined) : undefined,
     }));
-    const note = "Planning: the AI is reading the code. I'll post the plan here, usually within a few minutes.";
+    const note = `${LOADER} Planning: the AI is reading the code. I'll post the plan here, usually within a few minutes.`;
     const statusTs = t.statusTs ?? (await slack.post(t.channel, t.threadTs, note));
     if (t.statusTs) await slack.update(t.channel, t.statusTs, note);
     return await save(t, { state: "planning", sessionId: started.sessionId, planFile: started.file, plan: null, error: null, planTs: null, statusTs });
@@ -261,7 +301,7 @@ async function changeRequest(t: SlackThread, actor: AuthUser, text: string, e: S
   }
   const shotKeys = [...t.shotKeys, ...(await saveShots(actor, e.files))].slice(0, MAX_SHOTS);
   await closePlanMessage(t, `Replaced by a new plan after ${actor.name}'s reply.`);
-  const statusTs = await slack.post(t.channel, t.threadTs, "Got it. Updating the plan…");
+  const statusTs = await slack.post(t.channel, t.threadTs, `${LOADER} Got it. Updating the plan…`);
   await plan(await save(t, { details: t.details + added, shotKeys, statusTs }), actor, true);
 }
 
@@ -272,10 +312,12 @@ async function build(t: SlackThread, actor: AuthUser) {
       title: t.title, details: t.details, doneWhen: t.doneWhen || undefined, budgetCents: DEFAULT_BUDGET, shotKeys: t.shotKeys,
       plan: t.plan, planSessionId: t.sessionId,
     }));
-    await save(t, { state: "started", taskId: task.id, lastNews: `${task.status}/${task.problem ?? ""}` });
     await closePlanMessage(t, `Started by ${actor.name}.`);
     const trouble = task.status === "attention" ? `\nBut it needs you first: ${task.note ?? "open it in the Hub."}` : "";
-    await slack.post(t.channel, t.threadTs, `Started task #${task.number}. The AI is building it; I'll post here when it's ready to preview. ${link(taskUrl(task.id), "Open it in the Hub")}${trouble}`);
+    const statusTs = trouble
+      ? await slack.post(t.channel, t.threadTs, `Started task #${task.number}. ${link(taskUrl(task.id), "Open it in the Hub")}${trouble}`)
+      : await slack.post(t.channel, t.threadTs, buildingLine(task));
+    await save(t, { state: "started", taskId: task.id, lastNews: `${task.status}/${task.problem ?? ""}`, statusTs });
   } catch (e) {
     await slack.post(t.channel, t.threadTs, `I couldn't start the task: ${said(e, "something went wrong.")}`);
   }
@@ -411,6 +453,7 @@ export async function handleAction(payload: Action) {
   const action = payload.actions?.[0];
   if (!action?.value || !payload.user?.id) return;
   if (action.action_id === "coding_approve" || action.action_id === "coding_reject") return taskAction(payload, action.action_id, action.value);
+  if (action.action_id?.startsWith("kohda_")) return kohdaAction(payload, action.action_id, action.value);
   if (!["coding_build", "coding_cancel"].includes(action.action_id ?? "")) return;
   const [t] = await db().select().from(slackThreads).where(eq(slackThreads.id, action.value));
   if (!t) return;
@@ -448,6 +491,29 @@ async function taskAction(payload: Action, id: "coding_approve" | "coding_reject
   });
 }
 
+/** Kohda's buttons: Confirm / Cancel a change it proposed, or one of its suggested replies. Only the asker may press them. */
+async function kohdaAction(payload: Action, id: string, value: string) {
+  if (id.startsWith("kohda_open_")) return; // a link: Slack opened it
+  let rowId = value;
+  if (id.startsWith("kohda_reply_")) {
+    try {
+      rowId = String((JSON.parse(value) as { t?: unknown }).t ?? "");
+    } catch {
+      return;
+    }
+  }
+  const [t] = await db().select().from(slackThreads).where(eq(slackThreads.id, rowId));
+  if (!t || t.state !== "chat") return;
+  if (payload.user!.id !== t.slackUser) {
+    await slack.post(t.channel, t.threadTs, "Only the person who asked can press these: Kohda acts with their Hub account.");
+    return;
+  }
+  const user = await hubUserFor(payload.user!.id!);
+  if (!user) return void (await slack.post(t.channel, t.threadTs, NOT_USER));
+  const where = { channel: payload.container?.channel_id, ts: payload.container?.message_ts };
+  if (!(await locked(t.id, row => chatAction(row, user, id, value, where)))) await slack.post(t.channel, t.threadTs, BUSY);
+}
+
 // ---- Following plans (cron) and task news -------------------------------------------------------------------
 
 async function followPlan(t: SlackThread) {
@@ -466,13 +532,13 @@ async function followPlan(t: SlackThread) {
     const row = await save(t, { state: "ready", plan: s.plan });
     const planTs = await slack.post(t.channel, t.threadTs, `Plan: ${t.title}`, planBlocks(row, s.plan, s.costCents));
     await save(row, { planTs });
-    if (t.statusTs) await slack.update(t.channel, t.statusTs, `Plan ready (read ${s.filesRead} files). It's below: *Build it*, or reply to change something.`);
+    if (t.statusTs) await slack.update(t.channel, t.statusTs, `:white_check_mark: Plan ready (read ${s.filesRead} files, ${since(t.updatedAt)}). It's below: *Build it*, or reply to change something.`);
     return;
   }
   if (s.stage === "failed") {
     await save(t, { state: "failed", error: s.error ?? "Planning failed." });
     await slack.post(t.channel, t.threadTs, `I couldn't finish the plan: ${s.error ?? "planning failed."}\nReply *try again*, or reply with more details.`);
-    if (t.statusTs) await slack.update(t.channel, t.statusTs, "Planning stopped.");
+    if (t.statusTs) await slack.update(t.channel, t.statusTs, ":x: Planning stopped.");
     return;
   }
   if (Date.now() - t.updatedAt.getTime() > PLAN_TIMEOUT_MS) {
@@ -481,7 +547,7 @@ async function followPlan(t: SlackThread) {
     await slack.post(t.channel, t.threadTs, "Planning took longer than 25 minutes, so I stopped it. Reply *try again*, or make the request smaller.");
     return;
   }
-  if (t.statusTs) await slack.update(t.channel, t.statusTs, `Planning: ${s.note}${s.costCents ? ` · ${dollars(s.costCents)} so far` : ""}. I'll post the plan here.`);
+  if (t.statusTs) await slack.update(t.channel, t.statusTs, `${LOADER} Planning (${since(t.updatedAt)}): ${s.note}${s.costCents ? ` · ${dollars(s.costCents)} so far` : ""}. I'll post the plan here.`);
 }
 
 /** Cron (with coding-sync): plans being written move on, and their progress shows in Slack. */
@@ -489,7 +555,12 @@ export async function syncSlackThreads() {
   if (!config.slack.isConfigured) return { skipped: "Slack isn't set up" };
   const rows = await db().select({ id: slackThreads.id }).from(slackThreads).where(eq(slackThreads.state, "planning")).limit(20);
   for (const r of rows) await locked(r.id, t => (t.state === "planning" ? followPlan(t) : Promise.resolve())).catch(e => logger.warn("slack: plan follow failed", { error: String(e).slice(0, 200) }));
-  return { planning: rows.length };
+  // Tasks being built: their status message shows the stage, the time and the spend so far.
+  const building = await db().select({ channel: slackThreads.channel, statusTs: slackThreads.statusTs, task: codingTasks }).from(slackThreads)
+    .innerJoin(codingTasks, eq(codingTasks.id, slackThreads.taskId))
+    .where(and(eq(slackThreads.state, "started"), inArray(codingTasks.status, [...WORKING]))).limit(20);
+  for (const b of building) if (b.statusTs) await slack.update(b.channel, b.statusTs, buildingLine(b.task)).catch(() => undefined);
+  return { planning: rows.length, building: building.length };
 }
 
 /** A task from Slack needs a person, is ready, or is live: say so in its thread (once per change). */
@@ -500,6 +571,10 @@ async function taskNews(task: CodingTask) {
   if (!t || t.lastNews === key) return;
   await save(t, { lastNews: key });
   const hub = link(taskUrl(task.id), "Open it in the Hub");
+  // The building loader stops: what happened, and how long it took.
+  const done: Record<string, string> = { ready: ":white_check_mark: Built", attention: ":warning: Stopped: it needs you", live: ":rocket: Live", rejected: ":wastebasket: Rejected" };
+  if (t.statusTs && done[task.status]) await slack.update(t.channel, t.statusTs, `${done[task.status]} · *Task #${task.number}* (${since(task.createdAt)}${task.costCents ? `, ${dollars(task.costCents)}` : ""}) ${hub}`).catch(() => undefined);
+  else if (t.statusTs && STAGE[task.status]) await slack.update(t.channel, t.statusTs, buildingLine(task)).catch(() => undefined);
   if (task.status === "ready") {
     await slack.post(t.channel, t.threadTs, `Ready to preview: ${task.title}`, readyBlocks(t, task));
   } else if (task.status === "attention") {

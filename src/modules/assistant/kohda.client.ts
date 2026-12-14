@@ -13,13 +13,19 @@ export const kohdaEnabled = () => Boolean(config.kohda.url && config.kohda.servi
 
 type Method = "GET" | "POST" | "PUT" | "DELETE";
 
-async function send(req: Request, method: Method, path: string, body: unknown, accept: string, timeoutMs: number): Promise<Response> {
-  const user = req.user!;
+type Who = { user: { id: string; name: string; email: string; role: string }; forward: Record<string, string> };
+
+function whoOf(req: Request): Who {
   const forward: Record<string, string> = {};
   for (const name of FORWARD) {
     const value = req.headers[name];
     if (typeof value === "string" && value) forward[name] = value;
   }
+  return { user: req.user!, forward };
+}
+
+async function send(req: Request | Who, method: Method, path: string, body: unknown, accept: string, timeoutMs: number): Promise<Response> {
+  const { user, forward } = "headers" in req ? whoOf(req) : req;
   try {
     return await fetch(`${config.kohda.url}${path}`, {
       method,
@@ -77,4 +83,32 @@ export async function kohdaAnswer(req: Request, res: ExpressResponse, path: stri
     if (!res.destroyed) res.write(`data: ${JSON.stringify({ type: "error", status: 502, error: { code: "kohda_unreachable", message: "The answer was cut off. Reopen the chat in a minute to see it." } })}\n\n`);
   }
   if (!res.destroyed) res.end();
+}
+
+export type KohdaEvent = { type: "start" } | { type: "text"; text: string } | { type: "steps"; steps: string[] } | { type: "done"; thread: unknown }
+  | { type: "error"; status: number; error: { code?: string; message?: string } };
+
+/**
+ * Kohda for someone outside a browser request (Slack): `forward` carries the sign-in their lookups run with.
+ * With `onEvent` the answer streams (steps as they happen); the finished thread is returned either way.
+ */
+export async function kohdaAs<T = unknown>(who: Who, method: Method, path: string, body?: unknown, onEvent?: (e: KohdaEvent) => void): Promise<T> {
+  if (!onEvent) return read<T>(await send(who, method, path, body, "application/json", 285_000));
+  const upstream = await send(who, method, path, body, "text/event-stream", 285_000);
+  if (!upstream.ok || !upstream.body || !upstream.headers.get("content-type")?.includes("text/event-stream")) return read<T>(upstream);
+  let buffer = "";
+  const decoder = new TextDecoder();
+  for await (const chunk of upstream.body) {
+    buffer += decoder.decode(chunk as Uint8Array, { stream: true });
+    const events = buffer.split("\n\n");
+    buffer = events.pop()!;
+    for (const raw of events) {
+      if (!raw.startsWith("data: ")) continue; // ": waiting" keeps the connection open
+      const event = JSON.parse(raw.slice(6)) as KohdaEvent;
+      if (event.type === "done") return event.thread as T;
+      if (event.type === "error") throw new HttpError(event.status, event.error.code ?? "kohda_failed", event.error.message ?? "Kohda couldn't answer just now.");
+      onEvent(event);
+    }
+  }
+  throw new HttpError(502, "kohda_cut_off", "Kohda's answer was cut off. Try again in a minute.");
 }

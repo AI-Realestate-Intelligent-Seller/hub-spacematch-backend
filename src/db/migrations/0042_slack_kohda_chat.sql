@@ -1,0 +1,1 @@
+ALTER TABLE "slack_threads" ADD COLUMN "kohda_thread_id" text;
