@@ -93,7 +93,7 @@ const AFFECTS: Record<string, readonly string[]> = {
   "tool-setup": ["team", "growth-score"],
   why: ["team"],
   learning: ["growth-score", "team"],
-  "new-leads": ["today", "cma"],
+  "new-leads": ["today", "cma", "forms"], // the Inbox lists Lofty leads too
   "google-mail": ["listings"],
   "voice-fill": [],
   dotloop: ["today", "listings"],

@@ -300,3 +300,69 @@ export async function orderCma(actor: AuthUser, id: string) {
 export function notYet(_what: "text"): never {
   throw new HttpError(501, "not_available", "Texts from the office line aren't connected on the new Hub yet. Call instead, or text from Lofty.");
 }
+
+// ---------- Inbox ----------
+// Lofty leads also show in the Hub Inbox next to form responses (staff only, same as this page).
+// Read from tracked_leads, which the sync above refreshes from Lofty every 5 minutes.
+
+export const LOFTY_INBOX_PREFIX = "lofty:";
+const HUMAN_TOUCH = new Set(["text_out", "call_out", "call_in", "hub_call", "hub_text"]);
+const inboxStatus = (r: TrackedLeadRow): "new" | "contacted" | "done" =>
+  r.handled ? "done" : r.comms.some(c => HUMAN_TOUCH.has(c.kind)) ? "contacted" : "new";
+
+function inboxView(r: TrackedLeadRow, now: number) {
+  const step = nextStep(asTrack(r), now);
+  const last = [...r.comms].reverse().find(c => c.kind === "text_in" && c.text);
+  const answers: Record<string, string> = {};
+  const put = (k: string, v?: string | null) => { if (v) answers[k] = v; };
+  put("Next step", step.title);
+  put("Source", r.source);
+  put("Lofty stage", r.stage);
+  put("Lofty owner", r.agentName);
+  put("Address", r.street);
+  put("Phone", r.phone);
+  put("Email", r.email);
+  put("Last reply", last?.text);
+  put("Tags", r.tags.join(", "));
+  put("Handled", r.handled ? `${r.handled === "not_lead" ? "Not a real lead" : "Done"}${r.handledBy ? ` (${r.handledBy})` : ""}` : null);
+  return {
+    _id: `${LOFTY_INBOX_PREFIX}${r.id}`,
+    _creationTime: r.createdAt.getTime(),
+    formId: "lofty",
+    formTitle: `Lofty lead · ${r.source}`,
+    listingId: null,
+    agentEmail: null,
+    agentName: r.agentName,
+    contactName: r.name,
+    contactEmail: r.email,
+    contactPhone: r.phone,
+    propertyAddress: r.street,
+    answers,
+    isLead: true,
+    status: inboxStatus(r),
+    notes: null,
+    lofty: { id: r.id, handled: r.handled, tone: step.tone },
+  };
+}
+export type LoftyInboxRow = ReturnType<typeof inboxView>;
+
+/** Lofty leads of the last 14 days for the Inbox; [] for agents. mine = owned in Lofty by this user. */
+export async function inboxRows(actor: AuthUser, mine: boolean): Promise<LoftyInboxRow[]> {
+  if (!canNewLeads(actor)) return [];
+  const rows = await getOrm()
+    .select()
+    .from(trackedLeads)
+    .where(gt(trackedLeads.createdAt, new Date(Date.now() - WINDOW_DAYS * DAY)))
+    .orderBy(desc(trackedLeads.createdAt))
+    .limit(400);
+  const now = Date.now();
+  const me = actor.name.trim().toLowerCase();
+  return rows.filter(r => !mine || (r.agentName ?? "").trim().toLowerCase() === me).map(r => inboxView(r, now));
+}
+
+/** One Lofty lead for the Inbox (?open=lofty:<id>); null if not visible. */
+export async function inboxRow(actor: AuthUser, inboxId: string): Promise<LoftyInboxRow | null> {
+  if (!canNewLeads(actor) || !inboxId.startsWith(LOFTY_INBOX_PREFIX)) return null;
+  const [r] = await getOrm().select().from(trackedLeads).where(eq(trackedLeads.id, inboxId.slice(LOFTY_INBOX_PREFIX.length))).limit(1);
+  return r ? inboxView(r, Date.now()) : null;
+}

@@ -14,6 +14,7 @@ import { FORMS, type FormDef, formById, formTitleOf } from "./form-catalog.js";
 import { pushFormReceived } from "./form.mail.js";
 import { formPrefills, formSubmissions as submissions, type FormSubmission } from "./form.model.js";
 import { sendMail } from "../../integrations/email/mailer.js";
+import { inboxRow as loftyInboxRow, inboxRows as loftyInboxRows, LOFTY_INBOX_PREFIX } from "../new-leads/new-leads.service.js";
 
 const id = z.string().min(1).max(120);
 const token = z.string().min(1).max(1000);
@@ -226,26 +227,42 @@ formRoutes.post("/:formId/email", async (req, res) => {
 formRoutes.get("/inbox", async (req, res) => {
   const actor = req.user!;
   const status = z.enum(["new", "contacted", "done", "all"]).optional().parse(req.query.status);
-  const scope = visible(actor, req.query.scope === "mine");
+  const mine = req.query.scope === "mine";
+  const scope = visible(actor, mine);
   const filter = status && status !== "all" ? and(scope, eq(submissions.status, status)) : scope;
   const db = getOrm();
-  const [rows, grouped] = await Promise.all([
+  const [rows, grouped, lofty] = await Promise.all([
     db.select().from(submissions).where(filter).orderBy(desc(submissions.createdAt)).limit(300),
     status ? db.select({ status: submissions.status, n: count() }).from(submissions).where(scope).groupBy(submissions.status) : [],
+    // Lofty leads (staff only; synced from Lofty every 5 minutes) sit next to form responses.
+    loftyInboxRows(actor, mine),
   ]);
   const counts = { new: 0, contacted: 0, done: 0, all: 0 };
   for (const group of grouped) {
     counts[group.status] = group.n;
     counts.all += group.n;
   }
+  for (const l of lofty) {
+    counts[l.status]++;
+    counts.all++;
+  }
+  const merged = [...rows.map(rowView), ...lofty.filter(l => !status || status === "all" || l.status === status)]
+    .sort((a, b) => b._creationTime - a._creationTime);
   res.setHeader("Cache-Control", "no-store");
-  res.json({ rows: rows.map(rowView), ...(status ? { counts } : {}), me: { isAdmin: actor.role === "admin", isOps: actor.role === "ops" } });
+  res.json({ rows: merged, ...(status ? { counts } : {}), me: { isAdmin: actor.role === "admin", isOps: actor.role === "ops" } });
 });
 formRoutes.get("/inbox/:id", async (req, res) => {
-  const [row] = await getOrm().select().from(submissions)
-    .where(and(visible(req.user!), eq(submissions.id, id.parse(req.params.id))));
-  if (!row) throw notFound();
+  const rowId = id.parse(req.params.id);
   res.setHeader("Cache-Control", "no-store");
+  if (rowId.startsWith(LOFTY_INBOX_PREFIX)) {
+    const lead = await loftyInboxRow(req.user!, rowId);
+    if (!lead) throw notFound();
+    res.json(lead);
+    return;
+  }
+  const [row] = await getOrm().select().from(submissions)
+    .where(and(visible(req.user!), eq(submissions.id, rowId)));
+  if (!row) throw notFound();
   res.json(rowView(row));
 });
 formRoutes.get("/counts", async (req, res) => {
