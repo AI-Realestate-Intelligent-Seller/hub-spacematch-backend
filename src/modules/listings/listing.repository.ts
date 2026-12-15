@@ -2,6 +2,7 @@
 // ShowingTime inbox. Only the listings services call this file.
 import { and, asc, count, desc, eq, gte, inArray } from "drizzle-orm";
 import { getOrm } from "../../db/client.js";
+import { users } from "../users/user.model.js";
 import { newId } from "../../utils/id.js";
 import {
   type ListingEventRow,
@@ -41,12 +42,25 @@ export async function findListingByToken(token: string): Promise<ListingRow | un
   return row;
 }
 
-/** Newest first. Pass agentEmail for one agent's listings; omit for the whole team. */
-export async function listListings(filter: { agentEmail?: string } = {}): Promise<ListingRow[]> {
-  return getOrm()
+/** Newest first. Omit the filter for staff-wide access. */
+export async function listListings(filter?: { agentEmail: string } | { brokerId: string }): Promise<ListingRow[]> {
+  const db = getOrm();
+  let condition;
+  if (filter && "brokerId" in filter) {
+    const agents = db.select({ email: users.email }).from(users).where(and(
+      eq(users.brokerId, filter.brokerId),
+      eq(users.role, "agent"),
+      eq(users.brokerStatus, "active"),
+      eq(users.status, "active"),
+    ));
+    condition = inArray(listings.agentEmail, agents);
+  } else if (filter) {
+    condition = eq(listings.agentEmail, filter.agentEmail);
+  }
+  return db
     .select()
     .from(listings)
-    .where(filter.agentEmail ? eq(listings.agentEmail, filter.agentEmail) : undefined)
+    .where(condition)
     .orderBy(desc(listings.createdAt))
     .limit(LIST_LIMIT);
 }

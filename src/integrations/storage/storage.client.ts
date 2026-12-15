@@ -72,6 +72,12 @@ export async function signedDownloadUrl(key: string, expiresInSeconds = 3600, fi
   return getSignedUrl(getStorage(), new GetObjectCommand({ Bucket: config.storage.bucket, Key: key, ResponseContentDisposition: filename ? `attachment; filename="${filename}"` : undefined }), { expiresIn: expiresInSeconds });
 }
 
+/** A temporary link that opens the file in the browser (e.g. a PDF in its viewer) instead of downloading it. */
+export async function signedViewUrl(key: string, expiresInSeconds: number, filename: string, contentType: string): Promise<string> {
+  return getSignedUrl(getStorage(), new GetObjectCommand({ Bucket: config.storage.bucket, Key: key, ResponseContentType: contentType,
+    ResponseContentDisposition: `inline; filename="${filename}"` }), { expiresIn: expiresInSeconds });
+}
+
 /**
  * A temporary link that stays the same for up to half its life (valid for between half and all of `expiresInSeconds`),
  * so the browser keeps the image it already has instead of downloading it again under a new link.

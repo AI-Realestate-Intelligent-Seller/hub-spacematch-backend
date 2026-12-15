@@ -1,7 +1,7 @@
 // Shapes of the saved Morning report (morning_reports.data). Built by morning-report.build.ts.
 export type ChangeField = "price" | "status" | "liveDate" | "mlsNumber";
 export type ReportCounts = { newLeads: number; newListings: number; listingChanges: number; activity: number; needsAttention: number };
-export type ReportLead = { id: string; origin: "lofty" | "desk"; name: string; source: string; agentName: string | null; at: number; status: string; urgent: boolean };
+export type ReportLead = { id: string; origin: "lofty" | "desk" | "form"; name: string; source: string; agentName: string | null; at: number; status: string; urgent: boolean };
 export type MorningReport = {
   date: string;
   windowStart: number;

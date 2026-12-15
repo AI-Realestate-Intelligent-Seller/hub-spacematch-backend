@@ -51,6 +51,10 @@ test("Slack chat: which way a message goes, Kohda's Markdown as Slack text, its 
   assert.equal(toMrkdwn("## Today\n**3 new** leads, see [the list](https://x.test/a?b=1&c=2)\n- one\n- two"),
     "*Today*\n*3 new* leads, see <https://x.test/a?b=1&c=2|the list>\n•  one\n•  two");
   assert.equal(toMrkdwn("a <b> & c"), "a &lt;b&gt; &amp; c");
+  assert.equal(toMrkdwn("*soon* and **now**, `a**b`"), "_soon_ and *now*, `a**b`");
+  assert.equal(toMrkdwn("| Room | Size |\n|---|---|\n| **Kitchen** | 12x14 |"), "```Room     Size\nKitchen  12x14```");
+  const steps = toMrkdwn("### Steps\n1. Open [the page](/listings)");
+  assert.ok(steps.startsWith("*Steps*\n1. Open <") && steps.endsWith("/listings|the page>"), steps);
 
   const blocks = answerBlocks({ id: "row1" }, {
     role: "assistant", text: "Done", steps: [],

@@ -75,12 +75,13 @@ export async function startPlan(actor: AuthUser, input: z.infer<typeof planBody>
   }
 
   try {
+    const [shots, hints] = await Promise.all([loadShots(input.shotKeys), ai.technicalHints(`${input.title}\n${input.details}`)]);
     const session = await ai.startSession({ model: input.model, title: input.title }, {
       budgetCents: Math.min(PLAN_CAP_CENTS, input.budgetCents),
-      shots: await loadShots(input.shotKeys),
+      shots,
       branch: null,
       plan: { metadata: { fp } },
-      text: names => ai.planRequest(request(names), file, false),
+      text: names => ai.planRequest([request(names), hints].filter(Boolean).join("\n\n"), file, false),
     });
     return { sessionId: session.id, file };
   } catch (e) {

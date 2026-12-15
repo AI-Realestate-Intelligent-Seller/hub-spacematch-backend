@@ -8,11 +8,13 @@ import type { AuthUser } from "../../types/auth.js";
 import { badRequest, conflict, forbidden, HttpError, notFound } from "../../utils/http-error.js";
 import { cmaReports } from "../cma-builder/cma-builder.model.js";
 import { deskLeads } from "../desk/desk.model.js";
+import { formTitleOf } from "../forms/form-catalog.js";
+import { formSubmissions as forms } from "../forms/form.model.js";
 import { listingEvents, listingMetrics, listings } from "../listings/listing.model.js";
 import { trackedLeads } from "../new-leads/new-leads.model.js";
 import { nextStep } from "../new-leads/new-leads.rules.js";
 import * as access from "../users/access-link.service.js";
-import type { UserRow } from "../users/user.model.js";
+import { users as accounts, type UserRow } from "../users/user.model.js";
 import * as users from "../users/user.repository.js";
 import { buildDashboard } from "./broker.stats.js";
 
@@ -50,7 +52,7 @@ export async function isBrokerOf(actor: AuthUser, agentEmail: string) {
 async function teamMember(broker: UserRow, agentId: string) {
   if (agentId === broker.id) return broker;
   const a = await users.findUserById(agentId);
-  if (!a || a.brokerId !== broker.id || a.brokerStatus !== "active") throw notFound("Agent not found in your brokerage.");
+  if (!a || a.role !== "agent" || a.status !== "active" || a.brokerId !== broker.id || a.brokerStatus !== "active") throw notFound("Agent not found in your brokerage.");
   return a;
 }
 
@@ -68,36 +70,70 @@ export async function overview(actor: AuthUser, brokerId?: string) {
   };
 }
 
-export async function dashboard(actor: AuthUser, q: { brokerId?: string; agentId?: string; days: number }) {
+async function formLeads(emails: string[], since: Date) {
+  const rows = await getOrm().select({
+    id: forms.id, agentEmail: forms.agentEmail, name: forms.contactName,
+    formId: forms.formId, createdAt: forms.createdAt, status: forms.status,
+  }).from(forms).where(and(
+    inArray(forms.agentEmail, emails),
+    eq(forms.isLead, true),
+    gte(forms.createdAt, since),
+  ));
+  return rows.map(l => ({
+    id: l.id, origin: "form" as const, agentEmail: l.agentEmail!, name: l.name,
+    source: formTitleOf(l.formId), at: l.createdAt.getTime(), status: l.status,
+  }));
+}
+
+async function loadLeads(agents: UserRow[], since: Date, now: number) {
+  const db = getOrm();
+  const emails = agents.map(a => a.email);
+  const [tl, dl, submissions, owners] = await Promise.all([
+    db.select().from(trackedLeads).where(gte(trackedLeads.createdAt, since)),
+    db.select().from(deskLeads).where(and(inArray(deskLeads.agentEmail, emails), gte(deskLeads.createdAt, since))),
+    formLeads(emails, since),
+    db.select({ name: accounts.name, email: accounts.email }).from(accounts),
+  ]);
+  // Lofty supplies only an owner name. Never guess between accounts sharing a name.
+  const names = new Map<string, string | null>();
+  for (const owner of owners) {
+    const key = owner.name.trim().toLowerCase();
+    if (key) names.set(key, names.has(key) ? null : owner.email);
+  }
+  return [
+    ...submissions.map(l => ({ ...l, urgent: l.status === "new" })),
+    ...tl.flatMap(l => {
+      const agentEmail = names.get((l.agentName ?? "").trim().toLowerCase());
+      if (!agentEmail || !emails.includes(agentEmail)) return [];
+      const at = l.createdAt.getTime();
+      const step = nextStep({ ...l, createdAt: at }, now);
+      return [{ id: l.id, origin: "lofty", agentEmail, name: l.name, source: l.source, at, status: step.title, urgent: step.tone === "red" }];
+    }),
+    ...dl.map(l => ({
+      id: l.id, origin: "desk", agentEmail: l.agentEmail!, name: l.data.name, source: l.data.source,
+      at: l.createdAt.getTime(), status: l.stage, urgent: l.stage === "to_vet",
+    })),
+  ].sort((x, y) => y.at - x.at);
+}
+
+export async function dashboard(actor: AuthUser, q: { brokerId?: string; agentId?: string; days: number; includeLeads?: boolean }) {
   const broker = await brokerFor(actor, q.brokerId);
   const { active, pending } = await teamOf(broker);
   const team = [broker, ...active];
   const picked = q.agentId ? [await teamMember(broker, q.agentId)] : team;
   const emails = picked.map(a => a.email);
-  const names = new Map(picked.map(a => [a.name.trim().toLowerCase(), a.email]));
   const now = Date.now();
   const since = new Date(now - Math.max(q.days, 35) * DAY - 14 * DAY);
   const db = getOrm();
 
   const ls = await db.select().from(listings).where(inArray(listings.agentEmail, emails));
   const ids = ls.map(l => l.id);
-  const [ev, cm, mt, tl, dl] = await Promise.all([
+  const [ev, cm, mt, leads] = await Promise.all([
     ids.length ? db.select().from(listingEvents).where(and(inArray(listingEvents.listingId, ids), gte(listingEvents.createdAt, since))) : [],
     ids.length ? db.select({ listingId: cmaReports.listingId, createdAt: cmaReports.createdAt }).from(cmaReports).where(and(inArray(cmaReports.listingId, ids), gte(cmaReports.createdAt, since))) : [],
     ids.length ? db.select().from(listingMetrics).where(inArray(listingMetrics.listingId, ids)) : [],
-    db.select().from(trackedLeads).where(gte(trackedLeads.createdAt, since)),
-    db.select().from(deskLeads).where(and(inArray(deskLeads.agentEmail, emails), gte(deskLeads.createdAt, since))),
+    loadLeads(picked, new Date(now - q.days * DAY), now),
   ]);
-
-  const leads = [
-    ...tl.flatMap(l => {
-      const email = names.get((l.agentName ?? "").trim().toLowerCase());
-      if (!email) return [];
-      const step = nextStep({ ...l, createdAt: l.createdAt.getTime() }, now);
-      return [{ agentEmail: email, source: l.source, at: l.createdAt.getTime(), urgent: step.tone === "red" }];
-    }),
-    ...dl.map(l => ({ agentEmail: l.agentEmail!, source: l.data.source, at: l.createdAt.getTime(), urgent: l.stage === "to_vet" })),
-  ];
 
   const data = buildDashboard({
     now,
@@ -110,7 +146,12 @@ export async function dashboard(actor: AuthUser, q: { brokerId?: string; agentId
     cmas: cm.map(c => ({ listingId: c.listingId, at: c.createdAt.getTime() })),
     metrics: mt.map(m => ({ listingId: m.listingId, weekOf: m.weekOf, zillowViews: m.zillowViews })),
   });
-  return { ...data, team: team.map(a => ({ id: a.id, name: a.id === broker.id ? `${a.name} (broker)` : a.name })) };
+  const byEmail = new Map(picked.map(a => [a.email, a]));
+  const leadRows = q.includeLeads ? leads.filter(l => l.at <= now).map(({ agentEmail, ...lead }) => {
+    const agent = byEmail.get(agentEmail)!;
+    return { ...lead, agent: { id: agent.id, name: agent.name, email: agent.email, phone: agent.phone } };
+  }) : undefined;
+  return { ...data, leadRows, team: team.map(a => ({ id: a.id, name: a.id === broker.id ? `${a.name} (broker)` : a.name })) };
 }
 
 /** One agent: profile, their listings and recent leads. */
@@ -119,20 +160,14 @@ export async function agentDetail(actor: AuthUser, agentId: string, brokerId?: s
   const a = await teamMember(broker, agentId);
   const since = new Date(Date.now() - 30 * DAY);
   const db = getOrm();
-  const [ls, tl, dl] = await Promise.all([
+  const [ls, leads] = await Promise.all([
     db.select().from(listings).where(eq(listings.agentEmail, a.email)).orderBy(desc(listings.createdAt)),
-    db.select().from(trackedLeads).where(gte(trackedLeads.createdAt, since)),
-    db.select().from(deskLeads).where(and(eq(deskLeads.agentEmail, a.email), gte(deskLeads.createdAt, since))),
+    loadLeads([a], since, Date.now()),
   ]);
-  const name = a.name.trim().toLowerCase();
-  const now = Date.now();
   return {
     agent: person(a),
     listings: ls.map(l => ({ id: l.id, address: l.address, status: l.status, priceCents: l.priceCents, liveDate: l.liveDate, photoUrl: l.photoUrl, sellerName: l.sellerName, updatedAt: l.updatedAt })),
-    leads: [
-      ...tl.filter(l => (l.agentName ?? "").trim().toLowerCase() === name).map(l => ({ id: l.id, origin: "lofty", name: l.name, source: l.source, at: l.createdAt.getTime(), status: nextStep({ ...l, createdAt: l.createdAt.getTime() }, now).title })),
-      ...dl.map(l => ({ id: l.id, origin: "desk", name: l.data.name, source: l.data.source, at: l.createdAt.getTime(), status: l.stage })),
-    ].sort((x, y) => y.at - x.at),
+    leads: leads.map(({ id, origin, name, source, at, status }) => ({ id, origin, name, source, at, status })),
   };
 }
 
@@ -155,7 +190,7 @@ export async function teamListings(actor: AuthUser, q: { brokerId?: string; agen
 
 async function pendingOrActive(broker: UserRow, agentId: string) {
   const a = await users.findUserById(agentId);
-  if (!a || a.brokerId !== broker.id || !a.brokerStatus) throw notFound("Agent not found in your brokerage.");
+  if (!a || a.role !== "agent" || a.status !== "active" || a.brokerId !== broker.id || !a.brokerStatus) throw notFound("Agent not found in your brokerage.");
   return a;
 }
 

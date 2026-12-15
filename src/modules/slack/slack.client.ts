@@ -6,7 +6,10 @@ type Json = Record<string, unknown>;
 export type Block = Json;
 
 export async function call<T extends Json>(method: string, body: Json, form = false): Promise<T & { ok: boolean; error?: string }> {
-  const token = await currentToken();
+  return callWithToken<T>(await currentToken(), method, body, form);
+}
+
+export async function callWithToken<T extends Json>(token: string | null, method: string, body: Json, form = false): Promise<T & { ok: boolean; error?: string }> {
   if (!token) return { ok: false, error: "not_configured" } as T & { ok: boolean; error?: string };
   try {
     const res = await fetch(`https://slack.com/api/${method}`, {

@@ -28,7 +28,7 @@ morningReportRoutes.post("/rebuild", requireRole("admin"), async (_req, res) => 
 
 morningReportRoutes.get("/:date", async (req, res) => {
   const date = z.string().regex(/^\d{4}-\d{2}-\d{2}$/).parse(req.params.date);
-  const report = await service.byDate(date);
+  const report = await service.byDate(date, req.user!.email);
   if (!report) throw notFound("No morning report for that day.");
   res.json({ report });
 });

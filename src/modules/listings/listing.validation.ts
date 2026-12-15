@@ -128,7 +128,7 @@ export const weekParams = idParams.extend({
   weekOf: isoDate.refine(v => new Date(`${v}T12:00:00Z`).getUTCDay() === 1, "Week must start on a Monday."),
 });
 
-export const listQuery = z.object({ scope: z.enum(["mine", "all"]).default("all") });
+export const listQuery = z.object({ scope: z.enum(["mine", "all", "team"]).default("all") });
 
 // ---------- Bodies ----------
 

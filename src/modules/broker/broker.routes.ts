@@ -25,7 +25,7 @@ brokerRoutes.get("/overview", async (req, res) => {
 
 brokerRoutes.get("/dashboard", async (req, res) => {
   const q = brokerId
-    .extend({ agentId: id.optional().or(z.literal("").transform(() => undefined)), days: z.coerce.number().int().refine(d => [7, 30, 90, 365].includes(d)).default(30) })
+    .extend({ includeLeads: z.literal("1").optional().transform(v => v === "1"), agentId: id.optional().or(z.literal("").transform(() => undefined)), days: z.coerce.number().int().refine(d => [7, 30, 90, 365].includes(d)).default(30) })
     .parse(req.query);
   res.json(await service.dashboard(req.user!, q));
 });

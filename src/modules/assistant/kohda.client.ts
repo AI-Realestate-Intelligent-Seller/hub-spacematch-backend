@@ -11,9 +11,12 @@ const b64 = (value: unknown) => Buffer.from(JSON.stringify(value)).toString("bas
 
 export const kohdaEnabled = () => Boolean(config.kohda.url && config.kohda.serviceKey);
 
-type Method = "GET" | "POST" | "PUT" | "DELETE";
+type Method = "GET" | "POST" | "PUT" | "PATCH" | "DELETE";
 
-type Who = { user: { id: string; name: string; email: string; role: string }; forward: Record<string, string> };
+/** Where a question comes from: what knowledge and memory Kohda may use (kohda/src/kohda/rag/access.py). A Slack
+ *  channel's answer can be read by others, so it gets no private knowledge or memory. */
+export type KohdaChannel = "web" | "slack_dm" | "slack_channel" | "coding";
+type Who = { user: { id: string; name: string; email: string; role: string }; forward: Record<string, string>; channel?: KohdaChannel };
 
 function whoOf(req: Request): Who {
   const forward: Record<string, string> = {};
@@ -21,11 +24,11 @@ function whoOf(req: Request): Who {
     const value = req.headers[name];
     if (typeof value === "string" && value) forward[name] = value;
   }
-  return { user: req.user!, forward };
+  return { user: req.user!, forward, channel: "web" };
 }
 
 async function send(req: Request | Who, method: Method, path: string, body: unknown, accept: string, timeoutMs: number): Promise<Response> {
-  const { user, forward } = "headers" in req ? whoOf(req) : req;
+  const { user, forward, channel } = "headers" in req ? whoOf(req) : req;
   try {
     return await fetch(`${config.kohda.url}${path}`, {
       method,
@@ -35,6 +38,7 @@ async function send(req: Request | Who, method: Method, path: string, body: unkn
         "X-Kohda-Key": config.kohda.serviceKey!,
         "X-Kohda-User": b64({ id: user.id, name: user.name, email: user.email, role: user.role }),
         "X-Kohda-Forward": b64(forward),
+        "X-Kohda-Channel": channel ?? "web",
       },
       body: body === undefined ? undefined : JSON.stringify(body),
       signal: AbortSignal.timeout(timeoutMs),
@@ -111,4 +115,18 @@ export async function kohdaAs<T = unknown>(who: Who, method: Method, path: strin
     }
   }
   throw new HttpError(502, "kohda_cut_off", "Kohda's answer was cut off. Try again in a minute.");
+}
+
+/**
+ * A quick, optional lookup (Coding desk hints): a few seconds at most, and null on any problem, so the caller simply
+ * goes on without it.
+ */
+export async function kohdaQuick<T = unknown>(who: Who, method: Method, path: string, body: unknown, timeoutMs = 6000): Promise<T | null> {
+  if (!kohdaEnabled()) return null;
+  try {
+    const res = await send(who, method, path, body, "application/json", timeoutMs);
+    return res.ok ? ((await res.json()) as T) : null;
+  } catch {
+    return null;
+  }
 }

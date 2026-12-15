@@ -127,8 +127,13 @@ const followUps = {
 
 // ---------- Agent side: listings ----------
 
-export async function listListings(actor: AuthUser, scope: "mine" | "all") {
-  const rows = isStaff(actor) && scope !== "mine" ? await repo.listListings() : await repo.listListings({ agentEmail: actor.email.toLowerCase() });
+export async function listListings(actor: AuthUser, scope: "mine" | "all" | "team") {
+  if (scope === "team" && actor.role !== "broker") throw forbidden("Only brokers can view team listings.");
+  const rows = scope === "team"
+    ? await repo.listListings({ brokerId: actor.id })
+    : isStaff(actor) && scope === "all"
+      ? await repo.listListings()
+      : await repo.listListings({ agentEmail: actor.email.toLowerCase() });
   const ids = rows.map(r => r.id);
   const [events, week, running] = await Promise.all([repo.eventSummaries(ids), repo.metricsForWeek(ids, weekOf(Date.now())), runningCounts(ids)]);
   const items = rows.map(l => {

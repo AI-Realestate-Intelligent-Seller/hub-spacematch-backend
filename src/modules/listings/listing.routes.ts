@@ -7,7 +7,7 @@ export const listingRoutes = Router();
 listingRoutes.use(requireAuth);
 
 // Fixed paths first, so they aren't read as a listing id.
-listingRoutes.get("/", c.list); //                                         GET    /listings?scope=mine|all
+listingRoutes.get("/", c.list); //                                         GET    /listings?scope=mine|all|team
 listingRoutes.post("/", c.create); //                                      POST   /listings
 listingRoutes.get("/pick", c.pick); //                                     GET    /listings/pick
 listingRoutes.get("/agents", requireRole("admin", "ops"), c.agents); //    GET    /listings/agents

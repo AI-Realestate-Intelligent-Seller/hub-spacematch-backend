@@ -25,6 +25,7 @@ import { currentTeam } from "./slack.team.js";
 export type HubUser = { id: string; email: string; name: string; role: string };
 type Button = { label: string; kind: "reply" | "open" | "copy" | "text" | "email"; value: string };
 type Reply = { role: "assistant"; text: string; steps: string[]; buttons?: Button[]; sources?: { title: string; url: string }[]; images?: { name: string }[];
+  references?: { n: number; title: string; url?: string }[];
   coding?: ({ kind: "plan"; title: string } | { kind: "task"; id: string; number?: number; title: string })[] };
 type Thread = { id: string; title: string; messages: (Reply | { role: "user" })[]; pending: { id: string; label: string; summary: string; fields: [string, string][] }[] };
 
@@ -67,16 +68,49 @@ export const stripPrefix = (text: string) => text.replace(CHAT_PREFIX, "").repla
 
 // ---- Markdown → Slack -------------------------------------------------------------------------------------
 
-/** Kohda writes Markdown; Slack has its own "mrkdwn". */
+/** A Markdown table as aligned columns (Slack has no tables), for a ``` block. */
+function plainTable(lines: string[]): string {
+  const rows = lines.filter(l => !/^\s*\|?\s*:?-{2,}:?\s*(\|\s*:?-{2,}:?\s*)*\|?\s*$/.test(l))
+    .map(l => l.trim().replace(/^\||\|$/g, "").split("|").map(c => c.trim().replace(/\*\*|__|`/g, "")));
+  const widths = rows[0]?.map((_, c) => Math.min(40, Math.max(...rows.map(r => (r[c] ?? "").length)))) ?? [];
+  return rows.map(r => widths.map((w, c) => (r[c] ?? "").slice(0, 40).padEnd(w)).join("  ").trimEnd()).join("\n");
+}
+
+/** Kohda writes Markdown; Slack has its own "mrkdwn": *bold*, _italic_, `code`, ``` blocks, <url|links>. Slack has no
+ * font sizes or tables: headings become bold lines and tables aligned text in a code block. */
 export function toMrkdwn(md: string): string {
   const esc = (s: string) => s.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
-  return esc(md)
-    .replace(/\[([^\]]+)\]\((https?:\/\/[^\s)]+)\)/g, (_m, label: string, url: string) => `<${url.replace(/&amp;/g, "&")}|${label}>`)
-    .replace(/^#{1,6}\s+(.+)$/gm, "*$1*")
-    .replace(/\*\*(.+?)\*\*/g, "*$1*")
-    .replace(/__(.+?)__/g, "*$1*")
-    .replace(/^(\s*)[-*]\s+/gm, "$1•  ")
-    .replace(/~~(.+?)~~/g, "~$1~");
+  const out: string[] = [];
+  const lines = md.split("\n");
+  for (let i = 0; i < lines.length; i++) {
+    const line = lines[i]!;
+    if (/^\s*```/.test(line)) {
+      const code: string[] = [];
+      for (i++; i < lines.length && !/^\s*```/.test(lines[i]!); i++) code.push(lines[i]!);
+      out.push(`\`\`\`${esc(code.join("\n"))}\`\`\``);
+      continue;
+    }
+    if (/^\s*\|.*\|\s*$/.test(line)) {
+      const table: string[] = [];
+      for (; i < lines.length && /^\s*\|.*\|\s*$/.test(lines[i]!); i++) table.push(lines[i]!);
+      i--;
+      out.push(`\`\`\`${esc(plainTable(table))}\`\`\``);
+      continue;
+    }
+    // Inline code is kept as it is; everything else is converted.
+    const parts = line.split(/(`[^`]+`)/g);
+    out.push(parts.map(part => part.startsWith("`") && part.endsWith("`") && part.length > 2 ? esc(part) : esc(part)
+      .replace(/\[([^\]]+)\]\(((?:https?:\/\/|\/)[^\s)]+)\)/g, (_m, label: string, url: string) => `<${hubLink(url.replace(/&amp;/g, "&"))}|${label}>`)
+      .replace(/^#{1,6}\s+(.+)$/, (_m, h: string) => `\u0001${h.replace(/\*\*/g, "")}\u0001`)
+      .replace(/^\s*(-{3,}|\*{3,}|_{3,})\s*$/, "──────────")
+      .replace(/^(\s*)[-*]\s+/, "$1•  ")
+      .replace(/\*\*(.+?)\*\*/g, "\u0001$1\u0001")
+      .replace(/__(.+?)__/g, "\u0001$1\u0001")
+      .replace(/(?<![\w*])\*([^*\s][^*]*?)\*(?![\w*])/g, "_$1_")
+      .replace(/~~(.+?)~~/g, "~$1~")
+      .replace(/\u0001/g, "*")).join(""));
+  }
+  return out.join("\n");
 }
 
 /** Slack takes at most 3000 characters a section. */
@@ -101,6 +135,8 @@ export function answerBlocks(row: Pick<SlackThread, "id">, reply: Reply): slack.
   const blocks = sections(toMrkdwn(reply.text || "Done."));
   const extra: string[] = [];
   if (reply.sources?.length) extra.push(`Sources: ${reply.sources.slice(0, 6).map(s => `<${s.url}|${s.title.replace(/[<>|]/g, "")}>`).join(" · ")}`);
+  // Hub knowledge Kohda cited ([S1]…): a link only when the Hub has a page for it.
+  if (reply.references?.length) extra.push(`From the Hub: ${reply.references.slice(0, 6).map(r => (r.url ? `<${hubLink(r.url)}|[S${r.n}] ${r.title.replace(/[<>|]/g, "")}>` : `[S${r.n}] ${r.title.replace(/[<>|]/g, "")}`)).join(" · ")}`);
   if (reply.images?.length) extra.push(`Made ${reply.images.length === 1 ? "an image" : `${reply.images.length} images`}: <${config.appUrl}|open Kohda in the Hub> to see and download.`);
   // The Hub chat follows a plan or task live under the reply; Slack can't, so it gets the place to follow it.
   for (const w of reply.coding ?? []) {
@@ -138,13 +174,16 @@ function pendingBlocks(row: Pick<SlackThread, "id">, pending: Thread["pending"])
 
 // ---- Asking Kohda -----------------------------------------------------------------------------------------
 
+/** A direct message (Slack ids starting with D) is private; anything else may be read by others in the channel. */
+export const slackChannelKind = (channel: string): "slack_dm" | "slack_channel" => (channel.startsWith("D") ? "slack_dm" : "slack_channel");
+
 /** A sign-in of theirs for Kohda's lookups, removed afterwards. */
-async function asUser<T>(user: HubUser, run: (who: Parameters<typeof kohdaAs>[0]) => Promise<T>): Promise<T> {
+async function asUser<T>(user: HubUser, channel: string, run: (who: Parameters<typeof kohdaAs>[0]) => Promise<T>): Promise<T> {
   const ctx = await getAuth("hub").$context;
   const session = await ctx.internalAdapter.createSession(user.id);
   try {
     const cookie = (await serializeSignedCookie(ctx.authCookies.sessionToken.name, session.token, ctx.secret, ctx.authCookies.sessionToken.attributes)).split(";")[0]!;
-    return await run({ user, forward: { cookie } });
+    return await run({ user, forward: { cookie }, channel: slackChannelKind(channel) });
   } finally {
     await ctx.internalAdapter.deleteSession(session.token).catch(() => undefined);
   }
@@ -203,7 +242,7 @@ async function turn(row: SlackThread, user: HubUser, run: (who: Parameters<typeo
   const statusTs = await slack.post(row.channel, row.threadTs, `${LOADER} Thinking…`);
   const live = progress(row.channel, statusTs);
   try {
-    const thread = await asUser(user, who => run(who, e => live.onEvent(e)));
+    const thread = await asUser(user, row.channel, who => run(who, e => live.onEvent(e)));
     live.stop();
     const reply = [...thread.messages].reverse().find((m): m is Reply => m.role === "assistant");
     const blocks = answerBlocks(row, reply ?? { role: "assistant", text: "", steps: [] });
@@ -260,7 +299,7 @@ export async function chatAction(row: SlackThread, user: HubUser, actionId: stri
   }
   if (actionId === "kohda_cancel") {
     try {
-      await asUser(user, who => kohdaAs(who, "POST", `/threads/${encodeURIComponent(row.kohdaThreadId!)}/cancel`));
+      await asUser(user, row.channel, who => kohdaAs(who, "POST", `/threads/${encodeURIComponent(row.kohdaThreadId!)}/cancel`));
       await close(`Cancelled by ${user.name}. Nothing was changed.`);
     } catch (e) {
       await slack.post(row.channel, row.threadTs, `:warning: Couldn't cancel: ${failure(e)}`);

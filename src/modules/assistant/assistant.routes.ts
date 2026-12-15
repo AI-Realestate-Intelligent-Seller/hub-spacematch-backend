@@ -19,7 +19,11 @@
 //   POST   /assistant/listen { language? } → { url }   (single-use ElevenLabs live-transcription socket for the mic)
 //   POST   /assistant/speak { text }  → audio/mpeg (an answer read aloud)
 //   GET    /assistant/uploads/:id/content  → an image the person attached or Kohda made (theirs only), for the chat and Kohda
+//   GET    /assistant/uploads/:id/file     → a document the person attached (PDF, Word, Excel, CSV, text; theirs only), for Kohda to read
 //   POST   /assistant/images { prompt, upload?, name? } → a new upload: the attached image edited, or a new image (Gemini)
+//   GET    /assistant/memories · PATCH/DELETE /assistant/memories/:id · DELETE /assistant/memories   the person's own notes (Kohda RAG memory)
+//   POST   /assistant/feedback { threadId, messageId?, rating: 1 | -1, comment? }
+//   *      /assistant/admin/rag/…     (admins) the Knowledge page: status, knowledge bases, sources, documents, jobs, search
 import type { Request } from "express";
 import { Router } from "express";
 import { z } from "zod";
@@ -112,6 +116,14 @@ assistantRoutes.get("/uploads/:id/content", async (req, res) => {
   // An upload never changes, so the browser may keep it (it's the person's own: private).
   res.set({ "Content-Type": image.mimeType, "Cache-Control": "private, max-age=86400", "X-Content-Type-Options": "nosniff", "Content-Security-Policy": "default-src 'none'; sandbox" }).send(image.body);
 });
+// A document the person attached, for Kohda to read (it extracts the text). Their own upload only; never shown inline.
+const READABLE_DOCUMENT = /^(application\/pdf|application\/vnd\.openxmlformats-officedocument\.(wordprocessingml\.document|spreadsheetml\.sheet)|application\/vnd\.ms-excel|text\/(plain|csv|markdown|tab-separated-values)|application\/(json|csv))$/;
+assistantRoutes.get("/uploads/:id/file", async (req, res) => {
+  const ref = `up:${z.string().regex(/^[\w-]{10,40}$/, "Unknown file.").parse(req.params.id)}`;
+  const { body, upload } = await uploads.readUpload(req.user!, ref, { maxBytes: 20 * 1024 ** 2, types: READABLE_DOCUMENT, what: "document" });
+  res.set({ "Content-Type": "application/octet-stream", "X-File-Type": upload.mimeType, "Cache-Control": "private, no-store", "X-Content-Type-Options": "nosniff",
+    "Content-Disposition": "attachment", "Content-Security-Policy": "default-src 'none'; sandbox" }).send(body);
+});
 assistantRoutes.post("/images", async (req, res) => { res.status(201).json(await images.makeImage(req.user!, images.imageBody.parse(req.body))); });
 assistantRoutes.post("/listen", async (req, res) => { res.json(await voice.listenSession(listenBody.parse(req.body ?? {}).language)); });
 assistantRoutes.post("/speak", async (req, res) => {
@@ -136,6 +148,38 @@ assistantRoutes.get("/admin/usage", requireRole("admin"), async (req, res) => {
   res.json(kohdaEnabled() ? await kohda(req, "GET", `/admin/usage?days=${d}`) : await service.usage(d));
 });
 const needKohda = () => { if (!kohdaEnabled()) throw new HttpError(503, "kohda_off", "Kohda isn't connected (set KOHDA_URL and KOHDA_SERVICE_KEY on the backend)."); };
+
+// ---- Kohda knowledge (RAG): the person's own memories, answer feedback, and the admin Knowledge page ----
+// Kohda checks everything again (its own service key + who is asking); these routes only pass on what's allowed.
+const memoryId = z.string().regex(/^mem_[a-f0-9]{20}$/, "Unknown note.");
+const memoryBody = z.object({ content: z.string().trim().min(1).max(300), type: z.enum(["note", "preference", "decision", "style", "workflow"]).optional() }).strict();
+const feedbackBody = z.object({ threadId: id, messageId: z.string().max(80).optional(), rating: z.union([z.literal(1), z.literal(-1)]), comment: z.string().max(2000).optional() }).strict();
+assistantRoutes.get("/memories", async (req, res) => { needKohda(); res.json(await kohda(req, "GET", "/memories")); });
+assistantRoutes.patch("/memories/:id", async (req, res) => {
+  needKohda();
+  res.json(await kohda(req, "PATCH", `/memories/${memoryId.parse(req.params.id)}`, memoryBody.parse(req.body)));
+});
+assistantRoutes.delete("/memories/:id", async (req, res) => { needKohda(); res.json(await kohda(req, "DELETE", `/memories/${memoryId.parse(req.params.id)}`)); });
+assistantRoutes.delete("/memories", async (req, res) => { needKohda(); res.json(await kohda(req, "DELETE", "/memories")); });
+assistantRoutes.post("/feedback", async (req, res) => { needKohda(); res.json(await kohda(req, "POST", "/feedback", feedbackBody.parse(req.body))); });
+
+// Admin Knowledge page: /assistant/admin/rag/<path> → Kohda /admin/rag/<path>. Only known shapes of path pass.
+const RAG_PATH = /^(status|knowledge-bases(\/kb_[a-f0-9]{20})?|sources(\/src_[a-f0-9]{20}(\/sync)?)?|documents(\/upload|\/doc_[a-f0-9]{20}(\/reindex)?)?|jobs(\/job_[a-f0-9]{20}\/retry)?|retrievals|search)$/;
+const RAG_QUERY = ["days", "source", "status", "q", "offset"];
+assistantRoutes.all("/admin/rag/*rest", requireRole("admin"), async (req, res) => {
+  needKohda();
+  const rest = ([] as string[]).concat((req.params as { rest?: string | string[] }).rest ?? []).join("/");
+  if (!RAG_PATH.test(rest)) throw new HttpError(404, "not_found", "Not found.");
+  const method = req.method as "GET" | "POST" | "PATCH" | "DELETE";
+  if (!["GET", "POST", "PATCH", "DELETE"].includes(method)) throw new HttpError(405, "method_not_allowed", "Not allowed.");
+  const query = new URLSearchParams();
+  for (const key of RAG_QUERY) {
+    const value = req.query[key];
+    if (typeof value === "string" && value.length <= 200) query.set(key, value);
+  }
+  const qs = query.size ? `?${query}` : "";
+  res.json(await kohda(req, method, `/admin/rag/${rest}${qs}`, method === "GET" || method === "DELETE" ? undefined : (req.body ?? {})));
+});
 assistantRoutes.get("/admin/settings", requireRole("admin"), async (req, res) => {
   needKohda();
   res.json(await kohda(req, "GET", "/admin/settings"));

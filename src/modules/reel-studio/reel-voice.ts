@@ -21,6 +21,23 @@ import { getSetting, setSetting } from "../settings/setting.service.js";
 import { reelAssets } from "./reel.model.js";
 
 const run = promisify(execFile);
+
+/**
+ * How long an audio file plays, in seconds (0 if it can't be told). ffprobe's container duration first; some builds
+ * and files give none ("N/A"), so then the stream's, and last the time ffmpeg reaches decoding the whole file.
+ */
+export async function audioSeconds(file: string): Promise<number> {
+  for (const entry of ["format=duration", "stream=duration"]) {
+    const { stdout } = await run("ffprobe", ["-v", "error", "-select_streams", "a:0", "-show_entries", entry, "-of", "csv=p=0", file]).catch(() => ({ stdout: "" }));
+    const seconds = Math.max(0, ...String(stdout).split(/\s+/).map(Number).filter(Number.isFinite));
+    if (seconds > 0) return seconds;
+  }
+  const { stderr } = await run("ffmpeg", ["-nostdin", "-hide_banner", "-i", file, "-vn", "-f", "null", "-"], { maxBuffer: 8 * 1024 * 1024 })
+    .catch((error: { stderr?: string }) => ({ stderr: error.stderr ?? "" }));
+  const times = [...String(stderr).matchAll(/time=(\d+):(\d+):(\d+(?:\.\d+)?)/g)];
+  const last = times.at(-1);
+  return last ? Number(last[1]) * 3600 + Number(last[2]) * 60 + Number(last[3]) : 0;
+}
 export const REEL_CLONE = "reelStudio.cloneVoice";
 
 export type VoiceProvider = "fish" | "elevenlabs";
@@ -164,9 +181,15 @@ export async function cloneVoiceJob(payload: Record<string, unknown>) {
     await run("ffmpeg", ["-nostdin", "-hide_banner", "-v", "error", "-y", "-i", source, "-vn", "-ac", "1", "-ar", "44100", "-t", provider === "fish" ? "90" : "240",
       "-af", "highpass=f=70,loudnorm=I=-18:TP=-2", "-b:a", "128k", sample], { maxBuffer: 4 * 1024 * 1024 })
       .catch((error: NodeJS.ErrnoException) => { throw new Error(error.code === "ENOENT" ? "no-ffmpeg" : "no-audio"); });
-    const { stdout } = await run("ffprobe", ["-v", "error", "-show_entries", "format=duration", "-of", "csv=p=0", sample]);
     const minimum = provider === "fish" ? 10 : 30;
-    if (!(Number(stdout.trim()) >= minimum)) return await fail(`The recording is too short. Record at least ${minimum} seconds of natural speech (a minute is better).`);
+    const seconds = await audioSeconds(sample);
+    if (seconds < minimum) {
+      const original = await audioSeconds(source);
+      logger.warn("Voice sample too short", { owner, provider, sampleSeconds: seconds, sourceSeconds: original, mimeType: asset.mimeType, size: asset.size, parts: asset.parts });
+      return await fail(original >= minimum
+        ? `The recording is ${Math.round(original)} seconds long, but only ${Math.round(seconds)} seconds of it could be processed. Try saving it as MP3, M4A or WAV and upload it again.`
+        : `The recording is too short (${seconds ? `${Math.round(seconds)} seconds` : "its length couldn't be read"}). Record at least ${minimum} seconds of natural speech (a minute is better).`);
+    }
     const description = `${platform ? "SpaceMatch Hub read-aloud voice, uploaded by" : "SpaceMatch Hub agent voice for"} ${owner}. Consent recorded by ${rec.consentBy} on ${new Date(rec.consentAt).toISOString()}.`;
     if (provider === "fish") {
       try {

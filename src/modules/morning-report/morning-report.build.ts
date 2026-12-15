@@ -11,6 +11,7 @@ export type ReportInput = {
     id: string; name: string; source: string; agentName: string | null; createdAt: number; stage: string;
     phone: string | null; cannotText: boolean; comms: Comm[]; handled: string | null;
   }[];
+  formLeads?: ReportLead[];
   deskLeads: { id: string; name: string; source: string; leadType: string; agentName?: string; stage: string; createdAt: number }[];
   listings: { id: string; address: string; agentName: string; priceCents: number | null; status: string; createdAt: number }[];
   changes: {
@@ -47,7 +48,7 @@ export function buildReport(input: ReportInput): MorningReport {
   const desk: ReportLead[] = input.deskLeads.map(l => ({
     id: l.id, origin: "desk", name: l.name, source: l.source, agentName: l.agentName ?? null, at: l.createdAt, status: l.stage, urgent: l.stage === "to_vet",
   }));
-  const newLeads = newestFirst([...lofty, ...desk]);
+  const newLeads = newestFirst([...lofty, ...desk, ...(input.formLeads ?? [])]);
   const newListings = newestFirst(
     input.listings.map(l => ({ id: l.id, address: l.address, agentName: l.agentName, price: dollars(l.priceCents), status: l.status, at: l.createdAt })),
   );

@@ -77,3 +77,23 @@ test("failed on an earlier run → tried again", async () => {
   assert.deepEqual(f.calls, ["c@x"]);
   assert.equal(f.state["c@x"]!.state, "sent");
 });
+
+test("form leads, offer and price decisions share the report breakdowns with Slack", async () => {
+  const { insights } = await import("../../src/modules/morning-report/morning-report.insights.js");
+  const listing = { listingId: "l", address: "1 Main", agentName: "Alex", at: now - 100 };
+  const r = buildReport({
+    ...input(),
+    formLeads: [{ id: "f", origin: "form", name: "Lee <@all>", source: "Seller Intake", agentName: "Alex", at: now - 10, status: "new", urgent: true }],
+    events: [1, 2].map(i => ({ ...listing, kind: "offer", title: "Offer " + i })),
+    changes: [{ ...listing, field: "price", oldValue: "50000000", newValue: "49000000", source: "agent" }],
+  });
+  const info = insights(r);
+  assert.equal(info.properties, 1);
+  assert.deepEqual(info.activity, [{ label: "Offers", count: 2 }]);
+  assert.equal(info.urgent, 1);
+  assert.equal(info.decisions.length, 3);
+  assert.equal(info.decisions[1]?.path, "/inbox");
+  const json = JSON.stringify(slackMessage(r, URL).blocks);
+  for (const d of info.decisions) assert.ok(json.includes(d.question));
+  for (const part of ["Seller Intake", "▰", "$490,000", "&lt;@all&gt;", URL]) assert.ok(json.includes(part));
+});

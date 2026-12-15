@@ -39,8 +39,10 @@
     "test:zillow": "tsx --test tests/listings/zillow.test.ts",
     "test:showingtime": "tsx --test tests/listings/showingtime.test.ts",
     "test:seller-lists": "tsx --test tests/seller-lists/*.test.ts",
+    "morning-report": "node --import tsx src/cli/morning-report.ts",
     "test:morning-report": "tsx --test tests/morning-report/*.test.ts",
-    "test:broker": "tsx --test tests/broker/*.test.ts"
+    "test:broker": "tsx --test tests/broker/*.test.ts",
+    "test:documents": "tsx --test tests/documents/*.test.ts"
   },
   "license": "UNLICENSED",
   "type": "module",
@@ -59,6 +61,7 @@
     "helmet": "^8.3.0",
     "imapflow": "^2.12.2",
     "ioredis": "^5.11.1",
+    "jszip": "^3.10.2",
     "mailparser": "^3.15.1",
     "nodemailer": "^10.6.1",
     "pdf-lib": "^1.17.1",

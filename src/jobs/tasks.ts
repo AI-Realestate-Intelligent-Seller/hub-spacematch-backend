@@ -77,7 +77,7 @@ export const TASKS: Record<string, () => Promise<unknown>> = {
   "zillow-pages": () => queueZillowChecks(),
   /** Every 5 minutes: Coding desk tasks move on (and notify) even when nobody has the page open, and plans asked
    *  for in Slack are posted there when ready. */
-  /** ~7:30am Chicago (vercel.json): build today's Morning report (Home + /morning-reports) and DM admins/ops in Slack. */
+  /** ~7:30am Chicago (vercel.json): build today's Morning report (Home + /morning-reports) and DM eligible Hub members in Slack. */
   "morning-report": () => runMorningReport(),
   "coding-sync": async () => ({ tasks: await syncOpenTasks(), slack: await syncSlackThreads() }),
 };

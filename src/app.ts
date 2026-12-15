@@ -56,7 +56,10 @@ export function createApp(): Express {
   // Coding desk previews only: the one-click sign-in (coding.preview.ts). Not cached; 404 outside previews.
   app.use("/api/v1/desk-preview", deskPreviewRoutes);
 
-  app.use(express.json({ limit: "1mb" }));
+  // Knowledge documents an admin uploads (Kohda RAG) come as base64 JSON: up to 8 MB files, only on that one route.
+  const json = express.json({ limit: "1mb" });
+  const bigJson = express.json({ limit: "12mb" });
+  app.use((req, res, next) => (req.path === "/api/v1/assistant/admin/rag/documents/upload" ? bigJson : json)(req, res, next));
 
   app.use("/api/v1", apiCache, moduleRoutes()); // Redis response cache (optional; see middlewares/api-cache.ts)
 

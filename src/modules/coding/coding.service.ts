@@ -216,7 +216,7 @@ async function begin(t: CodingTask, request?: string): Promise<CodingTask> {
   if (left < MIN_START) throw badRequest("The budget for this task is used up. Raise it first.");
   const work = { status: "working", problem: null, note: null, waitingSince: null } as const;
   try {
-    const shots = await loadShots(t.shotKeys);
+    const [shots, hints] = await Promise.all([loadShots(t.shotKeys), ai.technicalHints(`${t.title}\n${t.details}`)]);
     const onBranch = REPOS.every(r => t.repos[r]);
     const session = await ai.startSession(t, {
       budgetCents: left,
@@ -226,6 +226,7 @@ async function begin(t: CodingTask, request?: string): Promise<CodingTask> {
         ai.taskText(t, names),
         onBranch && `## Already done\nEarlier work on this task is in both repos (you are on its branch).\n\n${t.summary ?? ""}`,
         request && `## Now\n${ai.changeText(request)}`,
+        hints,
       ].filter(Boolean).join("\n\n"),
     });
     return await save(t, { ...work, sessionId: session.id, sessionRounds: 1, lastEventAt: null, outputId: null, earlierCostCents: spent(t), costCents: 0, log: line(t, request ? "The AI is working on your change" : "The AI started working") });

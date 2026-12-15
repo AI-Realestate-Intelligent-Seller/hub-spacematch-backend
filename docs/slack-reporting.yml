@@ -1,0 +1,10 @@
+# Separate internal Slack app. Install while signed in as the reporting account.
+display_information:
+  name: SpaceMatch Reports
+oauth_config:
+  scopes:
+    user:
+      - chat:write
+      - im:write
+      - users:read
+      - users:read.email
