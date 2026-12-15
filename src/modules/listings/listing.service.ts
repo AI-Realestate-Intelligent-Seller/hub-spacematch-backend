@@ -2,6 +2,7 @@
 // Agents manage their own listings; admins and ops see and manage every listing.
 // Sellers read a private /s/:token page with no login (see the portal functions at the bottom).
 import { formatFreeAddress } from "../../shared/address.js";
+import { diffListing, recordListingChanges } from "../morning-report/morning-report.changes.js";
 import { addressKey, LAUNCH_STEPS, weekOf } from "../../shared/launch-steps.js";
 import type { AuthUser } from "../../types/auth.js";
 import { badRequest, forbidden, notFound } from "../../utils/http-error.js";
@@ -265,7 +266,9 @@ export async function updateListing(actor: AuthUser, id: string, a: UpdateListin
   if (linkCleared("reel") && l.reelAuto) p.reelAuto = null;
   if (linkCleared("youtube") && l.ytAuto) p.ytAuto = null;
 
+  const changes = diffListing(l, p);
   const updated = (await repo.updateListing(id, p))!;
+  await recordListingChanges(id, changes, "agent", actor.email);
   // Closed/Withdrawn archives the listing's social videos in the Reels service; back on market restores them.
   if (p.status !== undefined && p.status !== l.status) await onListingStatus(id, l.status, p.status);
 
@@ -798,6 +801,10 @@ export async function sendPlanApprovedMail(listingId: string, titles: string[]) 
 }
 
 /** Live listings with this week's status, the last numbers and 7-day activity (weekly emails). */
+export async function liveListingDigest(): Promise<DigestRow[]> {
+  return digest();
+}
+
 async function digest(): Promise<DigestRow[]> {
   const wk = weekOf(Date.now());
   const prev = weekOf(Date.now() - 7 * 864e5);

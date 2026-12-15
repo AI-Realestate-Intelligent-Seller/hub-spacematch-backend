@@ -302,6 +302,13 @@
       "when": 1797248692587,
       "tag": "0042_slack_kohda_chat",
       "breakpoints": true
+    },
+    {
+      "idx": 43,
+      "version": "7",
+      "when": 1797314822113,
+      "tag": "0043_morning_report",
+      "breakpoints": true
     }
   ]
 }

@@ -12,6 +12,7 @@
 //    reads the property details (beds, baths, sq ft, HOA, taxes, price history) into zillowPage.facts.
 // Zillow's terms prohibit automated scraping: keep this at low volume.
 import { weekOf } from "../../shared/launch-steps.js";
+import { diffListing, recordListingChanges } from "../morning-report/morning-report.changes.js";
 import { randomBytes } from "node:crypto";
 import { mkdir, writeFile } from "node:fs/promises";
 import { join } from "node:path";
@@ -358,7 +359,10 @@ async function applyStatusAndPrice(l: ListingRow, s: ZillowStats) {
     }
     changes.push(`price → $${s.price.toLocaleString("en-US")}`);
   }
-  if (Object.keys(patch).length) await repo.updateListing(l.id, patch);
+  if (Object.keys(patch).length) {
+    await repo.updateListing(l.id, patch);
+    await recordListingChanges(l.id, diffListing(l, patch), "zillow");
+  }
   return changes;
 }
 

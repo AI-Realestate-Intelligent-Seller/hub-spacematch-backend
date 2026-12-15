@@ -38,7 +38,8 @@
     "test:reels": "node --import tsx --test tests/reels/*.test.ts",
     "test:zillow": "tsx --test tests/listings/zillow.test.ts",
     "test:showingtime": "tsx --test tests/listings/showingtime.test.ts",
-    "test:seller-lists": "tsx --test tests/seller-lists/*.test.ts"
+    "test:seller-lists": "tsx --test tests/seller-lists/*.test.ts",
+    "test:morning-report": "tsx --test tests/morning-report/*.test.ts"
   },
   "license": "UNLICENSED",
   "type": "module",
