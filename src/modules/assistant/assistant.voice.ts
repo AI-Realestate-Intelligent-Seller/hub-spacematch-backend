@@ -1,8 +1,17 @@
 // Jarvis by voice: the mic button (ElevenLabs live transcription, same as Voice Fill) and read-aloud
 // (ElevenLabs text-to-speech). Both use the Voice Fill ElevenLabs key; the key never reaches the browser.
+// Read-aloud speaks in the Hub's read-aloud voice when an admin has made one (Admin panel › Settings) and it's ready;
+// otherwise, or if that voice fails, in the default voice (ASSISTANT_VOICE_ID).
+import { and, eq } from "drizzle-orm";
+import { z } from "zod";
 import { config } from "../../config/index.js";
-import { HttpError } from "../../utils/http-error.js";
+import { getOrm } from "../../db/client.js";
+import type { AuthUser } from "../../types/auth.js";
+import { badRequest, conflict, HttpError, serviceUnavailable } from "../../utils/http-error.js";
 import { logger } from "../../utils/logger.js";
+import { enqueue } from "../jobs/job.service.js";
+import { deleteVoiceAt, fishSpeak, getPlatformVoice, REEL_CLONE, savePlatformVoice } from "../reel-studio/reel-voice.js";
+import { reelAssets } from "../reel-studio/reel.model.js";
 import { scribeSessionUrl } from "../voice-fill/voice-fill.service.js";
 
 const MAX_SPOKEN = 2500;
@@ -40,11 +49,27 @@ export function speakable(text: string): string {
     .slice(0, MAX_SPOKEN);
 }
 
-/** MP3 of the text in Jarvis's voice. */
+/** MP3 of the text: in the Hub's read-aloud voice when it's ready, otherwise (or if it fails) in the default voice. */
 export async function speak(text: string): Promise<Buffer> {
   const input = speakable(text);
   if (!input) throw new HttpError(400, "bad_request", "Nothing to read out.");
-  const url = `https://api.elevenlabs.io/v1/text-to-speech/${encodeURIComponent(config.assistant.voiceId)}?output_format=mp3_44100_64`;
+  const custom = await getPlatformVoice().catch(() => null);
+  if (custom?.status === "ready" && custom.voiceId) {
+    try {
+      if (custom.provider === "fish") {
+        if (config.reelStudio.fishKey) return await fishSpeak(input, custom.voiceId, AbortSignal.timeout(30_000));
+      } else if (config.voiceFill.elevenLabsKey) {
+        return await elevenLabsSpeak(input, custom.voiceId);
+      }
+    } catch (error) {
+      logger.warn("Read-aloud voice failed, using the default voice", { provider: custom.provider ?? "elevenlabs", error: String(error) });
+    }
+  }
+  return elevenLabsSpeak(input, config.assistant.voiceId);
+}
+
+async function elevenLabsSpeak(input: string, voiceId: string): Promise<Buffer> {
+  const url = `https://api.elevenlabs.io/v1/text-to-speech/${encodeURIComponent(voiceId)}?output_format=mp3_44100_64`;
   let res: Response;
   try {
     res = await fetch(url, {
@@ -65,4 +90,50 @@ export async function speak(text: string): Promise<Buffer> {
     throw new HttpError(502, "upstream_refused", `Couldn't read that out (ElevenLabs ${res.status}).`);
   }
   return Buffer.from(await res.arrayBuffer());
+}
+
+// ---------- The Hub's read-aloud voice (Admin panel › Settings, admins only) ----------
+
+export const platformVoiceBody = z.object({
+  assetId: z.string().regex(/^(hub:)?[\w-]{1,64}$/),
+  name: z.string().trim().min(2).max(60),
+  consent: z.literal(true, { error: "Confirm that the speaker agreed to their voice being used for read aloud." }),
+});
+
+/** What the Read-aloud voice section shows. */
+export async function platformVoice() {
+  const rec = await getPlatformVoice();
+  const provider = config.reelStudio.cloneProvider;
+  return {
+    available: !!provider, provider,
+    voice: rec ? { status: rec.status, name: rec.name, error: rec.error, updatedAt: rec.updatedAt, ready: rec.status === "ready", provider: rec.provider ?? "elevenlabs" } : null,
+  };
+}
+
+/** Starts making the voice from a recording the admin uploaded (Reel Studio upload). The reel worker does the work
+ *  and deletes the recording; read aloud keeps the default voice until it's ready. */
+export async function startPlatformVoice(actor: AuthUser, input: z.infer<typeof platformVoiceBody>) {
+  const provider = config.reelStudio.cloneProvider;
+  if (!provider) throw serviceUnavailable("Voice cloning is not configured.");
+  const owner = actor.email.toLowerCase();
+  const assetId = input.assetId.replace(/^hub:/, "");
+  const [asset] = await getOrm().select().from(reelAssets).where(and(eq(reelAssets.id, assetId), eq(reelAssets.owner, owner), eq(reelAssets.ready, 1)));
+  if (!asset) throw badRequest("Upload the recording first.");
+  const prev = await getPlatformVoice();
+  if (prev?.status === "cloning") throw conflict("The voice is already being created. Give it a minute.");
+  await savePlatformVoice({
+    status: "cloning", name: input.name, provider, consentAt: Date.now(), consentBy: owner, sampleAssetId: assetId,
+    replacing: prev?.voiceId, replacingProvider: prev?.provider, updatedAt: Date.now(),
+  }, actor.email);
+  await enqueue(REEL_CLONE, { owner, assetId, platform: true });
+  return platformVoice();
+}
+
+/** Removes the read-aloud voice (from the voice service too). Read aloud goes back to the default voice. */
+export async function removePlatformVoice(actor: AuthUser) {
+  const rec = await getPlatformVoice();
+  if (rec?.voiceId) await deleteVoiceAt(rec.provider, rec.voiceId);
+  if (rec?.replacing) await deleteVoiceAt(rec.replacingProvider, rec.replacing);
+  await savePlatformVoice(null, actor.email);
+  return { ok: true };
 }
