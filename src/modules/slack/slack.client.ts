@@ -36,6 +36,17 @@ export async function update(channel: string, ts: string, text: string, blocks?:
   await call("chat.update", { channel, ts, text, blocks: blocks ?? [] });
 }
 
+/** A direct message to the Slack user with this email (needs users:read.email, im:write, chat:write).
+ *  `reason` is Slack's error (not_configured, users_not_found, missing_scope, …). */
+export async function dmByEmail(email: string, text: string, blocks?: Block[]): Promise<{ ok: true } | { ok: false; reason: string }> {
+  const who = await call<{ user?: { id?: string } }>("users.lookupByEmail", { email }, true);
+  if (!who.ok || !who.user?.id) return { ok: false, reason: who.error ?? "users_not_found" };
+  const im = await call<{ channel?: { id?: string } }>("conversations.open", { users: who.user.id });
+  if (!im.ok || !im.channel?.id) return { ok: false, reason: im.error ?? "no_channel" };
+  const sent = await call("chat.postMessage", { channel: im.channel.id, text, unfurl_links: false, ...(blocks ? { blocks } : {}) });
+  return sent.ok ? { ok: true } : { ok: false, reason: sent.error ?? "post_failed" };
+}
+
 let botUser: Promise<string | null> | undefined;
 /** The bot's own user id (to recognise mentions of it). */
 export function botUserId() {

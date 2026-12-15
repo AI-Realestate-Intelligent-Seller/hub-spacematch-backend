@@ -19,6 +19,7 @@ import { cleanupReelUploads } from "../modules/reel-studio/reel-cleanup.js";
 import { refreshAllWeb, refreshPaidAds } from "../modules/listing-ads/listing-ad.feeds.js";
 import { syncOpenTasks } from "../modules/coding/coding.service.js";
 import { syncSlackThreads } from "../modules/slack/slack.flow.js";
+import { run as runMorningReport } from "../modules/morning-report/morning-report.service.js";
 import { jobHandlers } from "./handlers.js";
 
 export const TASKS: Record<string, () => Promise<unknown>> = {
@@ -76,5 +77,7 @@ export const TASKS: Record<string, () => Promise<unknown>> = {
   "zillow-pages": () => queueZillowChecks(),
   /** Every 5 minutes: Coding desk tasks move on (and notify) even when nobody has the page open, and plans asked
    *  for in Slack are posted there when ready. */
+  /** ~7:30am Chicago (vercel.json): build today's Morning report (Home + /morning-reports) and DM admins/ops in Slack. */
+  "morning-report": () => runMorningReport(),
   "coding-sync": async () => ({ tasks: await syncOpenTasks(), slack: await syncSlackThreads() }),
 };

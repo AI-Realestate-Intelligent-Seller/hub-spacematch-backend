@@ -124,6 +124,10 @@
     {
       "path": "/api/v1/cron/paid-ads",
       "schedule": "20 22 * * *"
+    },
+    {
+      "path": "/api/v1/cron/morning-report",
+      "schedule": "30 13 * * *"
     }
   ]
 }
