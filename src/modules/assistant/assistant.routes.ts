@@ -12,6 +12,9 @@
 //   GET    /assistant/admin/usage?days=30   (admins) questions, tokens and estimated cost per person
 //   GET    /assistant/admin/settings   (admins, Kohda only) limits per person and web search
 //   PUT    /assistant/admin/settings   the whole set (settingsBody); applies from the next question
+//   GET    /assistant/admin/voice      (admins) the Hub's read-aloud voice (Admin panel › Settings)
+//   POST   /assistant/admin/voice { assetId, name, consent }  → starts making it from an uploaded recording
+//   DELETE /assistant/admin/voice      read aloud goes back to the default voice
 //   DELETE /assistant/threads/:id
 //   POST   /assistant/listen { language? } → { url }   (single-use ElevenLabs live-transcription socket for the mic)
 //   POST   /assistant/speak { text }  → audio/mpeg (an answer read aloud)
@@ -115,6 +118,9 @@ assistantRoutes.post("/speak", async (req, res) => {
   const audio = await voice.speak(speakBody.parse(req.body).text);
   res.set("Content-Type", "audio/mpeg").send(audio);
 });
+assistantRoutes.get("/admin/voice", requireRole("admin"), async (_req, res) => { res.json(await voice.platformVoice()); });
+assistantRoutes.post("/admin/voice", requireRole("admin"), async (req, res) => { res.status(202).json(await voice.startPlatformVoice(req.user!, voice.platformVoiceBody.parse(req.body))); });
+assistantRoutes.delete("/admin/voice", requireRole("admin"), async (req, res) => { res.json(await voice.removePlatformVoice(req.user!)); });
 assistantRoutes.post("/threads/:id/confirm", async (req, res) => {
   if (kohdaEnabled()) return kohdaAnswer(req, res, path(req.params.id, "/confirm"));
   res.json(await service.confirm(callerOf(req), id.parse(req.params.id)));

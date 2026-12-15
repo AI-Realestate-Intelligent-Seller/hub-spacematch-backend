@@ -73,7 +73,10 @@ test("Add to Slack: the signed state, the scopes in the manifest, welcome texts,
   const { readFileSync } = await import("node:fs");
   const { BOT_SCOPES, checkState, signState, welcomeText } = await import("../../src/modules/slack/slack.workspaces.js");
   const { currentTeam, withTeam } = await import("../../src/modules/slack/slack.team.js");
+  const { config } = await import("../../src/config/index.js");
 
+  // The state is signed with AUTH_SECRET, which test machines don't have.
+  config.auth.secret ??= "test-auth-secret-for-slack-state";
   const state = signState("user-1");
   assert.equal(checkState(state, "user-1"), true);
   assert.equal(checkState(state, "user-2"), false); // another admin's callback

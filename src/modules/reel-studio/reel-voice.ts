@@ -47,6 +47,15 @@ export async function getVoice(owner: string): Promise<VoiceRecord | null> {
 /** Settings values can't be null, so "no voice" is stored as false. */
 export const saveVoice = (owner: string, rec: VoiceRecord | null, by: string) => setSetting(key(owner), rec ?? false, by);
 
+// The Hub's read-aloud voice (Admin panel › Settings): one voice for the whole team, used by Kohda's read aloud.
+// Made by the same clone job as "My voice"; the recording is uploaded by an admin and deleted afterwards.
+const PLATFORM_KEY = "readAloud:voice";
+export async function getPlatformVoice(): Promise<VoiceRecord | null> {
+  const value = await getSetting<VoiceRecord | false | null>(PLATFORM_KEY, null);
+  return value && typeof value === "object" && "status" in value ? value : null;
+}
+export const savePlatformVoice = (rec: VoiceRecord | null, by: string) => setSetting(PLATFORM_KEY, rec ?? false, by);
+
 /** Turns ElevenLabs' error body into something an agent can act on. */
 function cloneError(status: number, body: string): string {
   const text = body.toLowerCase();
@@ -131,12 +140,14 @@ export async function deleteElevenLabsVoice(voiceId: string) {
 
 /** Worker job: recording → clean mono MP3 → ElevenLabs voice. The recording is always deleted afterwards. */
 export async function cloneVoiceJob(payload: Record<string, unknown>) {
-  const owner = String(payload.owner ?? "").toLowerCase();
+  const owner = String(payload.owner ?? "").toLowerCase(); // who uploaded the recording
   const assetId = String(payload.assetId ?? "");
-  const rec = await getVoice(owner);
+  const platform = payload.platform === true; // the Hub's read-aloud voice instead of the uploader's "My voice"
+  const store = (next: VoiceRecord, by: string) => (platform ? savePlatformVoice(next, by) : saveVoice(owner, next, by));
+  const rec = platform ? await getPlatformVoice() : await getVoice(owner);
   if (!rec || rec.status !== "cloning" || rec.sampleAssetId !== assetId) return; // cancelled or replaced meanwhile
   const [asset] = await getOrm().select().from(reelAssets).where(and(eq(reelAssets.id, assetId), eq(reelAssets.owner, owner)));
-  const fail = async (error: string) => saveVoice(owner, { ...rec, status: "failed", error, sampleAssetId: undefined, updatedAt: Date.now() }, "worker");
+  const fail = async (error: string) => store({ ...rec, status: "failed", error, sampleAssetId: undefined, updatedAt: Date.now() }, "worker");
   const dir = await mkdtemp(join(tmpdir(), "hub-voice-"));
   try {
     if (!asset?.ready) return await fail("The recording upload didn't finish. Upload it again.");
@@ -156,12 +167,12 @@ export async function cloneVoiceJob(payload: Record<string, unknown>) {
     const { stdout } = await run("ffprobe", ["-v", "error", "-show_entries", "format=duration", "-of", "csv=p=0", sample]);
     const minimum = provider === "fish" ? 10 : 30;
     if (!(Number(stdout.trim()) >= minimum)) return await fail(`The recording is too short. Record at least ${minimum} seconds of natural speech (a minute is better).`);
-    const description = `SpaceMatch Hub agent voice for ${owner}. Consent recorded by ${rec.consentBy} on ${new Date(rec.consentAt).toISOString()}.`;
+    const description = `${platform ? "SpaceMatch Hub read-aloud voice, uploaded by" : "SpaceMatch Hub agent voice for"} ${owner}. Consent recorded by ${rec.consentBy} on ${new Date(rec.consentAt).toISOString()}.`;
     if (provider === "fish") {
       try {
         const voiceId = await createFishVoice(await readFile(sample), rec.name, description);
         if (rec.replacing && rec.replacing !== voiceId) await deleteVoiceAt(rec.replacingProvider, rec.replacing);
-        await saveVoice(owner, { status: "ready", name: rec.name, provider, voiceId, consentAt: rec.consentAt, consentBy: rec.consentBy, updatedAt: Date.now() }, "worker");
+        await store({ status: "ready", name: rec.name, provider, voiceId, consentAt: rec.consentAt, consentBy: rec.consentBy, updatedAt: Date.now() }, "worker");
         logger.info("Voice cloned", { owner, provider, voiceId });
       } catch (error) {
         logger.warn("Voice clone failed", { owner, provider, detail: error instanceof VoiceError ? error.detail.slice(0, 300) : String(error) });
@@ -183,7 +194,7 @@ export async function cloneVoiceJob(payload: Record<string, unknown>) {
     const voiceId = (JSON.parse(body) as { voice_id?: string }).voice_id;
     if (!voiceId) return await fail("ElevenLabs didn't return a voice.");
     if (rec.replacing && rec.replacing !== voiceId) await deleteVoiceAt(rec.replacingProvider, rec.replacing);
-    await saveVoice(owner, { status: "ready", name: rec.name, provider, voiceId, consentAt: rec.consentAt, consentBy: rec.consentBy, updatedAt: Date.now() }, "worker");
+    await store({ status: "ready", name: rec.name, provider, voiceId, consentAt: rec.consentAt, consentBy: rec.consentBy, updatedAt: Date.now() }, "worker");
     logger.info("Voice cloned", { owner, voiceId });
   } catch (error) {
     const reason = String(error);
