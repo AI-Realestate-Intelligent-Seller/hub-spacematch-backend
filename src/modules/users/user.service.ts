@@ -326,6 +326,10 @@ export async function adminUpdateUser(
 
   const update: Parameters<typeof repo.updateUser>[1] = { ...patch };
   if (patch.brokerId !== undefined) update.brokerStatus = patch.brokerId ? "active" : null; // an admin's placement needs no approval
+  // No longer a broker: their agents are released (their listings and leads stay theirs).
+  if (target.role === "broker" && patch.role && patch.role !== "broker") {
+    for (const a of (await repo.listUsers({})).filter(u => u.brokerId === target.id)) await repo.updateUser(a.id, { brokerId: null, brokerStatus: null });
+  }
   if (patch.role && patch.role !== "agent" && target.brokerId) {
     update.brokerId = null;
     update.brokerStatus = null;
