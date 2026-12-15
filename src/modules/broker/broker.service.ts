@@ -1,6 +1,6 @@
 // Brokerage: a broker (role "broker") and the agents working under them (users.brokerId, brokerStatus).
 // An agent who picks a broker is "pending" until the broker approves; an agent a broker (or an admin) invites
-// joins "active". Brokers see their team's numbers and manage their agents' listings. Admins/ops can open any
+// joins "active". Brokers see their team's numbers and their agents' listings (view only). Admins/ops can open any
 // broker's dashboard by passing brokerId.
 import { and, desc, eq, gte, inArray } from "drizzle-orm";
 import { getOrm } from "../../db/client.js";
@@ -39,7 +39,7 @@ const person = (u: UserRow) => ({
   lastLoginAt: u.lastLoginAt, onboardedAt: u.onboardedAt, createdAt: u.createdAt, brokerStatus: u.brokerStatus,
 });
 
-/** True when `actor` is the active broker of the agent with this email (used for listing access). */
+/** True when `actor` is the active broker of the agent with this email (listing pages, view only). */
 export async function isBrokerOf(actor: AuthUser, agentEmail: string) {
   if (actor.role !== "broker") return false;
   const agent = await users.findUserByEmail(agentEmail);

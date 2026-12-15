@@ -49,8 +49,16 @@ export async function ownedListing(actor: AuthUser, id: string): Promise<Listing
 
 async function mine(actor: AuthUser, id: string): Promise<ListingRow> {
   const l = await repo.findListingById(id);
-  if (!l || !(isStaff(actor) || l.agentEmail === actor.email.toLowerCase() || (await isBrokerOf(actor, l.agentEmail)))) throw notFound("Listing not found.");
+  if (!l || !(isStaff(actor) || l.agentEmail === actor.email.toLowerCase())) throw notFound("Listing not found.");
   return l;
+}
+
+/** Reading only: the agent, staff, or the agent's broker (brokers see their agents' listings, never change them). */
+async function visible(actor: AuthUser, id: string): Promise<{ l: ListingRow; viewOnly: boolean }> {
+  const l = await repo.findListingById(id);
+  if (l && (isStaff(actor) || l.agentEmail === actor.email.toLowerCase())) return { l, viewOnly: false };
+  if (l && (await isBrokerOf(actor, l.agentEmail))) return { l, viewOnly: true };
+  throw notFound("Listing not found.");
 }
 
 /** Everything an agent sees about a listing. */
@@ -150,7 +158,7 @@ export async function listListings(actor: AuthUser, scope: "mine" | "all") {
 }
 
 export async function getListing(actor: AuthUser, id: string, section?: "summary" | "numbers" | "activity") {
-  const l = await mine(actor, id);
+  const { l, viewOnly } = await visible(actor, id);
   const activity = !section || section === "activity";
   const [events, metrics, oh, pending] = await Promise.all([
     activity ? repo.listEvents(id) : [],
@@ -166,6 +174,7 @@ export async function getListing(actor: AuthUser, id: string, section?: "summary
     openHouse: oh.map(row => ({ _id: row.id, name: row.name, at: row.at.getTime(), status: row.status })),
     thisWeek: weekOf(Date.now()),
     me: me(actor),
+    viewOnly, // the agent's broker: can see everything, change nothing
   };
 }
 
@@ -288,7 +297,7 @@ export async function updateListing(actor: AuthUser, id: string, a: UpdateListin
 
 /** "Filled in automatically" on the listing page: recent Zillow report days and scan health. */
 export async function zillowReports(actor: AuthUser, id: string) {
-  return zillowReportsFor(await mine(actor, id));
+  return zillowReportsFor((await visible(actor, id)).l);
 }
 
 /** Forwarding setup: the Gmail confirmation code sent to the reports mailbox for this agent's address. */
@@ -570,7 +579,7 @@ async function ruleInput(l: ListingRow): Promise<RuleInput> {
 }
 
 export async function listSuggestions(actor: AuthUser, id: string) {
-  const l = await mine(actor, id);
+  const { l } = await visible(actor, id);
   const [all, input] = await Promise.all([repo.listSuggestions(id), ruleInput(l)]);
   const live = new Set(computeRules(input).map(r => r.ruleKey));
   return all.filter(r => r.status !== "dismissed").map(r => ({ ...r, stillTrue: r.ruleKey === "custom" || live.has(r.ruleKey) }));
