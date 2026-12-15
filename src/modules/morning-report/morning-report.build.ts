@@ -25,6 +25,15 @@ const chicagoFmt = new Intl.DateTimeFormat("en-CA", { timeZone: "America/Chicago
 /** YYYY-MM-DD in Chicago. */
 export const chicagoDate = (ms: number) => chicagoFmt.format(new Date(ms));
 
+const DAY = 86_400_000;
+const weekday = new Intl.DateTimeFormat("en-US", { timeZone: "America/Chicago", weekday: "short" });
+
+/** The report's window: the 24 hours before the first build; a rebuild the same day keeps that window,
+ *  so Home, the page and the Slack DM always describe the same hours. */
+export function reportWindow(now: number, saved?: { start: number; end: number }) {
+  return saved ?? { start: now - DAY, end: now };
+}
+
 const dollars = (cents: number | null) => (cents === null ? null : `$${Math.round(cents / 100).toLocaleString("en-US")}`);
 const shown = (field: ChangeField, v: string | null) => (v === null ? null : field === "price" ? dollars(Number(v)) : v);
 const newestFirst = <T extends { at: number }>(xs: T[]) => [...xs].sort((a, b) => b.at - a.at);
@@ -51,7 +60,8 @@ export function buildReport(input: ReportInput): MorningReport {
   const activity = newestFirst(input.events.map(e => ({ ...e })));
   const needsAttention: MorningReport["needsAttention"] = [
     ...newLeads.filter(l => l.urgent).map(l => ({ kind: "lead" as const, id: l.id, label: l.name, reason: l.status })),
-    ...input.missingNumbers.map(l => ({ kind: "listing" as const, id: l.id, label: l.address, reason: "No numbers this week" })),
+    // Monday: the week's numbers aren't due yet, so every live listing would be listed.
+    ...(weekday.format(new Date(now)) === "Mon" ? [] : input.missingNumbers).map(l => ({ kind: "listing" as const, id: l.id, label: l.address, reason: "No numbers this week" })),
   ];
   return {
     date: chicagoDate(now),

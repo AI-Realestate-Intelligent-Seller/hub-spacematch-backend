@@ -1,7 +1,7 @@
 // npm run test:morning-report — the Morning report's pure builder.
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { buildReport, chicagoDate, type ReportInput } from "../../src/modules/morning-report/morning-report.build.js";
+import { buildReport, chicagoDate, type ReportInput, reportWindow } from "../../src/modules/morning-report/morning-report.build.js";
 
 const now = Date.UTC(2026, 11, 15, 13, 30);
 const empty = (): ReportInput => ({ now, windowStart: now - 864e5, trackedLeads: [], deskLeads: [], listings: [], changes: [], events: [], missingNumbers: [] });
@@ -48,3 +48,16 @@ test("listing without this week's numbers → needsAttention listing row", () =>
 });
 
 test("chicagoDate uses Chicago, not UTC", () => assert.equal(chicagoDate(Date.UTC(2026, 11, 15, 4, 0)), "2026-12-14"));
+
+test("Monday report leaves out 'no numbers this week' (the week just started)", () => {
+  const monday = Date.UTC(2026, 11, 14, 13, 30);
+  const r = buildReport({ ...empty(), now: monday, windowStart: monday - 864e5, missingNumbers: [{ id: "L9", address: "9 Oak Ave", agentName: "Ann" }] });
+  assert.deepEqual(r.needsAttention, []);
+  assert.equal(r.counts.needsAttention, 0);
+});
+
+test("reportWindow: first build is the 24h before now", () => assert.deepEqual(reportWindow(now), { start: now - 864e5, end: now }));
+test("reportWindow: a rebuild keeps the saved window", () => {
+  const saved = { start: now - 864e5, end: now };
+  assert.deepEqual(reportWindow(now + 7 * 36e5, saved), saved);
+});

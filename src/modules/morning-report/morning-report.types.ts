@@ -13,4 +13,4 @@ export type MorningReport = {
   activity: { listingId: string; address: string; kind: string; title: string; at: number }[];
   needsAttention: { kind: "lead" | "listing"; id: string; label: string; reason: string }[];
 };
-export type SlackDelivery = { state: "sent" | "skipped" | "failed"; at: string; reason?: string };
+export type SlackDelivery = { state: "sending" | "sent" | "skipped" | "failed"; at: string; reason?: string };

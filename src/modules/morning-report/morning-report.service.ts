@@ -1,7 +1,7 @@
 // Morning report: built ~7:30am Chicago by the "morning-report" cron from what the Hub already stores,
 // saved once per Chicago day (morning_reports), then DM'd to every active admin/ops user in Slack.
 // Re-running the same day rebuilds the report but never DMs someone twice.
-import { and, desc, eq, gte, inArray, ne } from "drizzle-orm";
+import { and, desc, eq, gte, inArray, lt, ne, sql } from "drizzle-orm";
 import { getOrm } from "../../db/client.js";
 import { hubLink } from "../../integrations/email/layout.js";
 import { newId } from "../../utils/id.js";
@@ -12,35 +12,36 @@ import { liveListingDigest } from "../listings/listing.service.js";
 import { trackedLeads } from "../new-leads/new-leads.model.js";
 import { dmByEmail } from "../slack/slack.client.js";
 import { listStaffEmails } from "../users/user.service.js";
-import { buildReport, type ReportInput } from "./morning-report.build.js";
+import { buildReport, chicagoDate, type ReportInput, reportWindow } from "./morning-report.build.js";
 import { listingChanges, type MorningReportRow, morningReports } from "./morning-report.model.js";
 import { deliverSlack, slackMessage } from "./morning-report.slack.js";
+import type { SlackDelivery } from "./morning-report.types.js";
 
-const DAY = 86_400_000;
 const ACTIVITY_KINDS = ["showing", "cancelled", "feedback", "offer"];
 
-export async function loadInput(now: number): Promise<ReportInput> {
+export async function loadInput(window: { start: number; end: number }): Promise<ReportInput> {
   const db = getOrm();
-  const since = new Date(now - DAY);
+  const since = new Date(window.start);
+  const until = new Date(window.end);
   const [tl, dl, ls, ch, ev, digest] = await Promise.all([
-    db.select().from(trackedLeads).where(gte(trackedLeads.createdAt, since)),
-    db.select().from(deskLeads).where(gte(deskLeads.createdAt, since)),
-    db.select().from(listings).where(gte(listings.createdAt, since)),
+    db.select().from(trackedLeads).where(and(gte(trackedLeads.createdAt, since), lt(trackedLeads.createdAt, until))),
+    db.select().from(deskLeads).where(and(gte(deskLeads.createdAt, since), lt(deskLeads.createdAt, until))),
+    db.select().from(listings).where(and(gte(listings.createdAt, since), lt(listings.createdAt, until))),
     db
       .select({ c: listingChanges, address: listings.address, agentName: listings.agentName })
       .from(listingChanges)
       .innerJoin(listings, eq(listings.id, listingChanges.listingId))
-      .where(gte(listingChanges.createdAt, since)),
+      .where(and(gte(listingChanges.createdAt, since), lt(listingChanges.createdAt, until))),
     db
       .select({ e: listingEvents, address: listings.address })
       .from(listingEvents)
       .innerJoin(listings, eq(listings.id, listingEvents.listingId))
-      .where(and(gte(listingEvents.createdAt, since), inArray(listingEvents.kind, ACTIVITY_KINDS), ne(listingEvents.status, "hidden"))),
+      .where(and(gte(listingEvents.createdAt, since), lt(listingEvents.createdAt, until), inArray(listingEvents.kind, ACTIVITY_KINDS), ne(listingEvents.status, "hidden"))),
     liveListingDigest(),
   ]);
   return {
-    now,
-    windowStart: since.getTime(),
+    now: window.end,
+    windowStart: window.start,
     trackedLeads: tl.map(l => ({
       id: l.id, name: l.name, source: l.source, agentName: l.agentName, createdAt: l.createdAt.getTime(), stage: l.stage,
       phone: l.phone, cannotText: l.cannotText, comms: l.comms, handled: l.handled,
@@ -57,9 +58,16 @@ export async function loadInput(now: number): Promise<ReportInput> {
   };
 }
 
-/** Builds and saves today's report (replacing an earlier build of the same day; Slack states are kept). */
+/** Builds and saves today's report. A rebuild the same day keeps the first build's window (so it still
+ *  matches the Slack DM) and keeps the Slack states. */
 export async function generate(now = Date.now()): Promise<MorningReportRow> {
-  const report = buildReport(await loadInput(now));
+  const [saved] = await getOrm()
+    .select({ start: morningReports.windowStart, end: morningReports.windowEnd })
+    .from(morningReports)
+    .where(eq(morningReports.reportDate, chicagoDate(now)))
+    .limit(1);
+  const window = reportWindow(now, saved ? { start: saved.start.getTime(), end: saved.end.getTime() } : undefined);
+  const report = buildReport(await loadInput(window));
   const values = { reportDate: report.date, windowStart: new Date(report.windowStart), windowEnd: new Date(report.windowEnd), data: report, counts: report.counts };
   const [row] = await getOrm()
     .insert(morningReports)
@@ -69,12 +77,27 @@ export async function generate(now = Date.now()): Promise<MorningReportRow> {
   return row!;
 }
 
-/** The cron: build, then DM admins/ops who haven't had today's report yet. */
+/** The cron: build, then DM admins/ops who haven't had today's report yet. Each person is claimed in the
+ *  database before the DM and their result saved right after, so overlapping or re-runs never DM twice. */
 export async function run() {
   const row = await generate();
   const msg = slackMessage(row.data, hubLink(`/morning-reports/${row.reportDate}`));
-  const slack = await deliverSlack(row, await listStaffEmails(), email => dmByEmail(email, msg.text, msg.blocks));
-  await getOrm().update(morningReports).set({ slack }).where(eq(morningReports.id, row.id));
+  const db = getOrm();
+  const put = (email: string, d: SlackDelivery) => sql`${morningReports.slack} || jsonb_build_object(${email}::text, ${JSON.stringify(d)}::jsonb)`;
+  const slack = await deliverSlack(await listStaffEmails(), {
+    claim: async email => {
+      const claimed = await db
+        .update(morningReports)
+        .set({ slack: put(email, { state: "sending", at: new Date().toISOString() }) })
+        .where(and(eq(morningReports.id, row.id), sql`coalesce(${morningReports.slack} -> ${email}::text ->> 'state', 'failed') = 'failed'`))
+        .returning({ id: morningReports.id });
+      return claimed.length > 0;
+    },
+    send: email => dmByEmail(email, msg.text, msg.blocks),
+    record: async (email, d) => {
+      await db.update(morningReports).set({ slack: put(email, d) }).where(eq(morningReports.id, row.id));
+    },
+  });
   const notSent = Object.entries(slack).filter(([, d]) => d.state !== "sent");
   if (notSent.length) logger.warn("morning-report: some admins didn't get the Slack DM", { notSent });
   return { date: row.reportDate, counts: row.counts, slack };

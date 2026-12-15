@@ -49,18 +49,23 @@ export type SendResult = { ok: true } | { ok: false; reason: string };
 /** Slack answers meaning "this person can't get a DM": recorded as skipped, not retried. */
 const SKIP = new Set(["not_configured", "users_not_found", "missing_scope", "user_not_found", "account_inactive"]);
 
-/** DMs everyone not already sent; a failed send is tried again on the next run. */
-export async function deliverSlack(
-  report: { slack: Record<string, SlackDelivery> },
-  emails: string[],
-  send: (email: string) => Promise<SendResult>,
-): Promise<Record<string, SlackDelivery>> {
-  const out: Record<string, SlackDelivery> = { ...report.slack };
+export type Delivery = {
+  /** Atomically marks the email "sending" unless it was already sent, skipped or is being sent; false = leave it. */
+  claim: (email: string) => Promise<boolean>;
+  send: (email: string) => Promise<SendResult>;
+  /** Saves one person's result right away (a crash later can't make us DM them again). */
+  record: (email: string, d: SlackDelivery) => Promise<void>;
+};
+
+/** DMs everyone who can be claimed; a failed send is tried again on the next run. Returns this run's results. */
+export async function deliverSlack(emails: string[], d: Delivery): Promise<Record<string, SlackDelivery>> {
+  const out: Record<string, SlackDelivery> = {};
   for (const email of emails) {
-    if (out[email]?.state === "sent") continue;
-    const r = await send(email);
+    if (!(await d.claim(email))) continue;
+    const r = await d.send(email).catch(e => ({ ok: false as const, reason: String(e).slice(0, 100) }));
     const at = new Date().toISOString();
     out[email] = r.ok ? { state: "sent", at } : { state: SKIP.has(r.reason) ? "skipped" : "failed", at, reason: r.reason };
+    await d.record(email, out[email]);
   }
   return out;
 }

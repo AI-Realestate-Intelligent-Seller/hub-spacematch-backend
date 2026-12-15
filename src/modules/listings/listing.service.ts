@@ -364,6 +364,7 @@ export async function toggleStep(actor: AuthUser, id: string, key: string, done:
     if (l.status === "Preparing" || l.status === "Coming soon") p.status = "Active";
   }
   const updated = (await repo.updateListing(id, p))!;
+  await recordListingChanges(id, diffListing(l, p), "agent", actor.email);
   if (p.status && p.status !== l.status) await onListingStatus(id, l.status, p.status);
   return toListing(updated);
 }

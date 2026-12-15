@@ -3,6 +3,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { buildReport, type ReportInput } from "../../src/modules/morning-report/morning-report.build.js";
 import { deliverSlack, slackMessage } from "../../src/modules/morning-report/morning-report.slack.js";
+import type { SlackDelivery } from "../../src/modules/morning-report/morning-report.types.js";
 
 const now = Date.UTC(2026, 11, 15, 13, 30);
 const input = (): ReportInput => ({ now, windowStart: now - 864e5, trackedLeads: [], deskLeads: [], listings: [], changes: [], events: [], missingNumbers: [] });
@@ -25,29 +26,54 @@ test("7 new leads → 5 names and +2 more; button links to the report", () => {
 });
 
 type Res = { ok: true } | { ok: false; reason: string };
-const fake = (answers: Record<string, Res>) => {
+/** A fake store with the same rule as the database claim: only emails not yet claimed (or failed) can be claimed. */
+const fake = (initial: Record<string, SlackDelivery>, answers: Record<string, Res> = {}) => {
+  const state: Record<string, SlackDelivery> = { ...initial };
   const calls: string[] = [];
-  return { calls, send: async (email: string) => (calls.push(email), answers[email] ?? { ok: true as const }) };
+  const recorded: string[] = [];
+  return {
+    state, calls, recorded,
+    claim: async (email: string) => {
+      const cur = state[email];
+      if (cur && cur.state !== "failed") return false;
+      state[email] = { state: "sending", at: "t" };
+      return true;
+    },
+    send: async (email: string) => (calls.push(email), answers[email] ?? { ok: true as const }),
+    record: async (email: string, d: SlackDelivery) => void (recorded.push(email), (state[email] = d)),
+  };
 };
 
-test("already sent → not sent again", async () => {
-  const f = fake({});
-  const out = await deliverSlack({ slack: { "a@x": { state: "sent", at: "t" } } }, ["a@x", "b@x"], f.send);
+test("already sent or being sent → not sent again", async () => {
+  const f = fake({ "a@x": { state: "sent", at: "t" }, "s@x": { state: "sending", at: "t" } });
+  await deliverSlack(["a@x", "s@x", "b@x"], f);
   assert.deepEqual(f.calls, ["b@x"]);
-  assert.equal(out["a@x"]!.state, "sent");
-  assert.equal(out["b@x"]!.state, "sent");
+  assert.equal(f.state["b@x"]!.state, "sent");
+});
+
+test("each result is saved right after its send", async () => {
+  const f = fake({});
+  const order: string[] = [];
+  await deliverSlack(["a@x", "b@x"], { ...f, send: async e => (order.push(`send ${e}`), { ok: true }), record: async (e, d) => void (order.push(`record ${e}`), (f.state[e] = d)) });
+  assert.deepEqual(order, ["send a@x", "record a@x", "send b@x", "record b@x"]);
+});
+
+test("two runs at once → each person DM'd once", async () => {
+  const f = fake({});
+  await Promise.all([deliverSlack(["a@x", "b@x"], f), deliverSlack(["a@x", "b@x"], f)]);
+  assert.deepEqual([...f.calls].sort(), ["a@x", "b@x"]);
 });
 
 test("users_not_found and not_configured → skipped; ratelimited → failed", async () => {
-  const f = fake({ "a@x": { ok: false, reason: "users_not_found" }, "b@x": { ok: false, reason: "not_configured" }, "c@x": { ok: false, reason: "ratelimited" } });
-  const out = await deliverSlack({ slack: {} }, ["a@x", "b@x", "c@x"], f.send);
+  const f = fake({}, { "a@x": { ok: false, reason: "users_not_found" }, "b@x": { ok: false, reason: "not_configured" }, "c@x": { ok: false, reason: "ratelimited" } });
+  const out = await deliverSlack(["a@x", "b@x", "c@x"], f);
   assert.deepEqual([out["a@x"]!.state, out["b@x"]!.state, out["c@x"]!.state], ["skipped", "skipped", "failed"]);
   assert.equal(out["c@x"]!.reason, "ratelimited");
 });
 
 test("failed on an earlier run → tried again", async () => {
-  const f = fake({});
-  const out = await deliverSlack({ slack: { "c@x": { state: "failed", at: "t", reason: "ratelimited" } } }, ["c@x"], f.send);
+  const f = fake({ "c@x": { state: "failed", at: "t", reason: "ratelimited" } });
+  await deliverSlack(["c@x"], f);
   assert.deepEqual(f.calls, ["c@x"]);
-  assert.equal(out["c@x"]!.state, "sent");
+  assert.equal(f.state["c@x"]!.state, "sent");
 });
