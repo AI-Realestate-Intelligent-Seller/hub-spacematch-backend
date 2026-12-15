@@ -10,6 +10,8 @@ import express, { type Request, Router } from "express";
 import { config } from "../../config/index.js";
 import { logger } from "../../utils/logger.js";
 import { handleAction, handleEvent, type SlackEvent } from "./slack.flow.js";
+import { withTeam } from "./slack.team.js";
+import { removeWorkspace } from "./slack.workspaces.js";
 
 const FIVE_MINUTES = 5 * 60;
 
@@ -51,7 +53,7 @@ slackRoutes.post("/events", async (req, res) => {
     res.status(check.status).json({ error: check.message });
     return;
   }
-  let body: { type?: string; challenge?: string; event?: SlackEvent };
+  let body: { type?: string; challenge?: string; team_id?: string; event?: SlackEvent };
   try {
     body = JSON.parse(check.raw.toString("utf8"));
   } catch {
@@ -68,8 +70,14 @@ slackRoutes.post("/events", async (req, res) => {
     res.sendStatus(200);
     return;
   }
+  // The app was removed from a workspace (or its token revoked): forget that workspace's token.
+  if (body.type === "event_callback" && body.team_id && (body.event?.type === "app_uninstalled" || body.event?.type === "tokens_revoked")) {
+    await removeWorkspace(body.team_id, { revoke: false }).catch(e => logger.warn("slack: uninstall cleanup failed", { error: String(e).slice(0, 200) }));
+    res.sendStatus(200);
+    return;
+  }
   if (body.type === "event_callback" && body.event) {
-    await handleEvent(body.event).catch(e => logger.warn("slack: event failed", { type: body.event?.type, error: String((e as Error)?.stack ?? e).slice(0, 500) }));
+    await withTeam(body.team_id, () => handleEvent(body.event!)).catch(e => logger.warn("slack: event failed", { type: body.event?.type, error: String((e as Error)?.stack ?? e).slice(0, 500) }));
   }
   res.sendStatus(200);
 });
@@ -88,6 +96,7 @@ slackRoutes.post("/actions", async (req, res) => {
   } catch {
     // not JSON: acknowledged and ignored
   }
-  if (p && !req.header("x-slack-retry-num")) await handleAction(p).catch(e => logger.warn("slack: action failed", { error: String((e as Error)?.stack ?? e).slice(0, 500) }));
+  const team = (p as { team?: { id?: string } } | null)?.team?.id;
+  if (p && !req.header("x-slack-retry-num")) await withTeam(team, () => handleAction(p!)).catch(e => logger.warn("slack: action failed", { error: String((e as Error)?.stack ?? e).slice(0, 500) }));
   res.sendStatus(200);
 });

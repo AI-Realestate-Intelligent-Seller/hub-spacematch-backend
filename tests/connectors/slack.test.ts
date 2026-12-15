@@ -68,3 +68,34 @@ test("Slack chat: which way a message goes, Kohda's Markdown as Slack text, its 
   assert.equal(since(t0, 4 * 60_000), "4 min");
   assert.equal(since(t0, 65 * 60_000), "1 h 05 min");
 });
+
+test("Add to Slack: the signed state, the scopes in the manifest, welcome texts, one token per workspace", async () => {
+  const { readFileSync } = await import("node:fs");
+  const { BOT_SCOPES, checkState, signState, welcomeText } = await import("../../src/modules/slack/slack.workspaces.js");
+  const { currentTeam, withTeam } = await import("../../src/modules/slack/slack.team.js");
+
+  const state = signState("user-1");
+  assert.equal(checkState(state, "user-1"), true);
+  assert.equal(checkState(state, "user-2"), false); // another admin's callback
+  assert.equal(checkState(state, "user-1", Date.now() + 11 * 60_000), false); // too late
+  assert.equal(checkState(`${state.split(".")[0]}.forged`, "user-1"), false);
+  assert.equal(checkState(undefined, "user-1"), false);
+
+  // The manifest people paste into Slack asks for exactly the scopes the install link asks for.
+  const manifest = readFileSync(new URL("../../docs/slack-app-manifest.yml", import.meta.url), "utf8");
+  const bot = manifest.split("bot:")[1]!.split("settings:")[0]!.match(/- ([a-z.:_]+)/g)!.map(s => s.slice(2));
+  assert.deepEqual([...bot].sort(), [...BOT_SCOPES].sort());
+  for (const e of ["app_mention", "message.im", "app_uninstalled", "tokens_revoked"]) assert.match(manifest, new RegExp(`- ${e}\\n`));
+
+  assert.match(welcomeText("admin", "Michael"), /^Hi Michael.*feature:/s);
+  assert.doesNotMatch(welcomeText("agent", "Sam"), /feature:/);
+
+  // Work for one workspace sees that workspace, nested work its own, and nothing leaks out.
+  assert.equal(currentTeam(), null);
+  await withTeam("T111", async () => {
+    assert.equal(currentTeam(), "T111");
+    await withTeam("T222", async () => assert.equal(currentTeam(), "T222"));
+    await Promise.all([1, 2].map(async () => { await new Promise(r => setTimeout(r, 5)); assert.equal(currentTeam(), "T111"); }));
+  });
+  assert.equal(currentTeam(), null);
+});

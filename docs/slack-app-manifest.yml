@@ -1,0 +1,50 @@
+# The Hub's Slack app, ready to paste: api.slack.com/apps › Create New App › From a manifest (or, for the existing app,
+# App Manifest › edit). Replace the two addresses first:
+#   API_URL  the backend's public address (Slack sends events and button clicks there)
+#   APP_URL  the Hub's address (Slack sends admins back there after "Allow" on Add to Slack)
+# Then: Basic Information › Client ID, Client Secret, Signing Secret → SLACK_CLIENT_ID, SLACK_CLIENT_SECRET,
+# SLACK_SIGNING_SECRET on the backend; Manage Distribution › Activate Public Distribution (free, no review) so other
+# workspaces can add it. Scopes must match BOT_SCOPES in src/modules/slack/slack.workspaces.ts (a test checks).
+display_information:
+  name: Kohda
+  description: The SpaceMatch Hub bot - questions about your Hub data, and changes to the Hub for admins.
+  background_color: "#3b2a1a"
+features:
+  app_home:
+    home_tab_enabled: false
+    messages_tab_enabled: true
+    messages_tab_read_only_enabled: false
+  bot_user:
+    display_name: Kohda
+    always_online: true
+oauth_config:
+  redirect_urls:
+    - https://APP_URL/api/v1/slack-connect/callback
+  scopes:
+    bot:
+      - app_mentions:read
+      - chat:write
+      - im:history
+      - im:read
+      - im:write
+      - channels:history
+      - groups:history
+      - users:read
+      - users:read.email
+      - files:read
+settings:
+  event_subscriptions:
+    request_url: https://API_URL/api/v1/slack/events
+    bot_events:
+      - app_mention
+      - message.im
+      - message.channels
+      - message.groups
+      - app_uninstalled
+      - tokens_revoked
+  interactivity:
+    is_enabled: true
+    request_url: https://API_URL/api/v1/slack/actions
+  org_deploy_enabled: false
+  socket_mode_enabled: false
+  token_rotation_enabled: false

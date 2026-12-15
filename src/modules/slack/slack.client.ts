@@ -1,24 +1,25 @@
-// The Slack Web API calls the Coding desk needs, with the bot token (SLACK_BOT_TOKEN).
-import { config } from "../../config/index.js";
+// The Slack Web API calls the bot needs, with the current workspace's bot token (slack.team.ts).
 import { logger } from "../../utils/logger.js";
+import { allTeams, currentTeam, currentToken, withTeam } from "./slack.team.js";
 
 type Json = Record<string, unknown>;
 export type Block = Json;
 
-async function call<T extends Json>(method: string, body: Json, form = false): Promise<T & { ok: boolean; error?: string }> {
-  if (!config.slack.botToken) return { ok: false, error: "not_configured" } as T & { ok: boolean; error?: string };
+export async function call<T extends Json>(method: string, body: Json, form = false): Promise<T & { ok: boolean; error?: string }> {
+  const token = await currentToken();
+  if (!token) return { ok: false, error: "not_configured" } as T & { ok: boolean; error?: string };
   try {
     const res = await fetch(`https://slack.com/api/${method}`, {
       method: "POST",
       headers: {
-        Authorization: `Bearer ${config.slack.botToken}`,
+        Authorization: `Bearer ${token}`,
         "Content-Type": form ? "application/x-www-form-urlencoded" : "application/json; charset=utf-8",
       },
       body: form ? new URLSearchParams(body as Record<string, string>) : JSON.stringify(body),
       signal: AbortSignal.timeout(8000),
     });
     const data = (await res.json().catch(() => ({ ok: false, error: `http_${res.status}` }))) as T & { ok: boolean; error?: string };
-    if (!data.ok) logger.warn("slack: API call failed", { method, error: data.error });
+    if (!data.ok) logger.warn("slack: API call failed", { method, team: currentTeam(), error: data.error });
     return data;
   } catch (e) {
     logger.warn("slack: API unreachable", { method, error: String(e).slice(0, 200) });
@@ -39,6 +40,17 @@ export async function update(channel: string, ts: string, text: string, blocks?:
 /** A direct message to the Slack user with this email (needs users:read.email, im:write, chat:write).
  *  `reason` is Slack's error (not_configured, users_not_found, missing_scope, …). */
 export async function dmByEmail(email: string, text: string, blocks?: Block[]): Promise<{ ok: true } | { ok: false; reason: string }> {
+  // Inside one workspace's work: there. Otherwise every connected workspace, until one has this person.
+  if (currentTeam()) return dmHere(email, text, blocks);
+  let last: { ok: true } | { ok: false; reason: string } = { ok: false, reason: "not_configured" };
+  for (const team of await allTeams()) {
+    last = await withTeam(team, () => dmHere(email, text, blocks));
+    if (last.ok || last.reason !== "users_not_found") return last;
+  }
+  return last;
+}
+
+async function dmHere(email: string, text: string, blocks?: Block[]): Promise<{ ok: true } | { ok: false; reason: string }> {
   const who = await call<{ user?: { id?: string } }>("users.lookupByEmail", { email }, true);
   if (!who.ok || !who.user?.id) return { ok: false, reason: who.error ?? "users_not_found" };
   const im = await call<{ channel?: { id?: string } }>("conversations.open", { users: who.user.id });
@@ -47,12 +59,17 @@ export async function dmByEmail(email: string, text: string, blocks?: Block[]): 
   return sent.ok ? { ok: true } : { ok: false, reason: sent.error ?? "post_failed" };
 }
 
-let botUser: Promise<string | null> | undefined;
-/** The bot's own user id (to recognise mentions of it). */
+const botUsers = new Map<string, Promise<string | null>>();
+/** The bot's own user id in the current workspace (to recognise mentions of it). */
 export function botUserId() {
-  botUser ??= call<{ user_id?: string }>("auth.test", {}).then(r => r.user_id ?? null);
-  return botUser.then(id => {
-    if (!id) botUser = undefined; // try again next time
+  const key = currentTeam() ?? "";
+  let found = botUsers.get(key);
+  if (!found) {
+    found = call<{ user_id?: string }>("auth.test", {}).then(r => r.user_id ?? null);
+    botUsers.set(key, found);
+  }
+  return found.then(id => {
+    if (!id) botUsers.delete(key); // try again next time
     return id;
   });
 }
@@ -74,9 +91,10 @@ export type SlackFile = { name?: string; mimetype?: string; size?: number; url_p
 /** A file someone posted (needs files:read). Null if it can't be read. */
 export async function download(file: SlackFile) {
   const url = file.url_private_download ?? file.url_private;
-  if (!url || !config.slack.botToken || !url.startsWith("https://files.slack.com/")) return null;
+  const token = await currentToken();
+  if (!url || !token || !url.startsWith("https://files.slack.com/")) return null;
   try {
-    const res = await fetch(url, { headers: { Authorization: `Bearer ${config.slack.botToken}` }, signal: AbortSignal.timeout(15_000) });
+    const res = await fetch(url, { headers: { Authorization: `Bearer ${token}` }, signal: AbortSignal.timeout(15_000) });
     if (!res.ok || !(res.headers.get("content-type") ?? "").startsWith("image/")) return null;
     return Buffer.from(await res.arrayBuffer());
   } catch {

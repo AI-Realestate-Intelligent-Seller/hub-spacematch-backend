@@ -110,9 +110,16 @@ export const config = {
   },
 
   slack: {
+    /** One workspace connected by hand (optional once "Add to Slack" is used). */
     botToken: env.SLACK_BOT_TOKEN,
     signingSecret: env.SLACK_SIGNING_SECRET,
-    isConfigured: Boolean(env.SLACK_BOT_TOKEN && env.SLACK_SIGNING_SECRET),
+    clientId: env.SLACK_CLIENT_ID,
+    clientSecret: env.SLACK_CLIENT_SECRET,
+    redirectUri: env.SLACK_REDIRECT_URI,
+    /** "Add to Slack" can connect workspaces. */
+    canInstall: Boolean(env.SLACK_CLIENT_ID && env.SLACK_CLIENT_SECRET && env.SLACK_SIGNING_SECRET),
+    /** Slack works at all: signed requests, and a token (by hand or from "Add to Slack"). */
+    isConfigured: Boolean(env.SLACK_SIGNING_SECRET && (env.SLACK_BOT_TOKEN || (env.SLACK_CLIENT_ID && env.SLACK_CLIENT_SECRET))),
   },
 
   forms: {

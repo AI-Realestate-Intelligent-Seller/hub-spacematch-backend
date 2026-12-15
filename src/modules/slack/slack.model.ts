@@ -2,6 +2,23 @@
 // news go there; replies steer it, slack.flow.ts) or a conversation with Kohda, the Hub assistant (slack.chat.ts).
 import { index, jsonb, pgTable, text, timestamp, uniqueIndex } from "drizzle-orm/pg-core";
 
+/** Workspaces connected with "Add to Slack" (slack.workspaces.ts): one row each. The bot token is sealed
+ *  (secret-box, AES-256-GCM); it never leaves the backend. */
+export const slackWorkspaces = pgTable("slack_workspaces", {
+  teamId: text().primaryKey(),
+  teamName: text().notNull(),
+  botToken: text().notNull(),
+  botUserId: text(),
+  scopes: text().notNull().default(""),
+  /** The Hub admin who connected it (email). */
+  installedBy: text().notNull(),
+  /** How many Hub people got the welcome DM. */
+  welcomed: text(),
+  createdAt: timestamp({ withTimezone: true }).notNull().defaultNow(),
+  updatedAt: timestamp({ withTimezone: true }).notNull().defaultNow(),
+}).enableRLS();
+export type SlackWorkspace = typeof slackWorkspaces.$inferSelect;
+
 /** planning: the AI is writing the plan · ready: plan posted, waiting for "Build it" · failed: planning failed
  *  (a reply plans again) · started: a Coding desk task exists (taskId) · cancelled · chat: a Kohda conversation */
 export const SLACK_STATES = ["planning", "ready", "failed", "started", "cancelled", "chat"] as const;
@@ -11,6 +28,8 @@ export const slackThreads = pgTable(
   "slack_threads",
   {
     id: text().primaryKey(),
+    /** The Slack workspace (null: the one connected by hand, SLACK_BOT_TOKEN). */
+    teamId: text(),
     channel: text().notNull(),
     /** The thread's first message (Slack's ts). */
     threadTs: text().notNull(),

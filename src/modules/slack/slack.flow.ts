@@ -27,6 +27,7 @@ import { findActiveUserByEmail } from "../users/user.service.js";
 import { chatAction, chatReply, kindOf, startChat, stripPrefix } from "./slack.chat.js";
 import * as slack from "./slack.client.js";
 import { type SlackThread, slackThreads } from "./slack.model.js";
+import { currentTeam, withTeam } from "./slack.team.js";
 
 const MINUTE = 60_000;
 const PLAN_TIMEOUT_MS = 25 * MINUTE;
@@ -247,7 +248,7 @@ async function newRequest(actor: AuthUser, e: SlackEvent, root: string, text: st
   const draft = await toTask(text, earlier.map(m => stripMentions(m.text ?? "")).filter(Boolean).join("\n"));
   const shotKeys = await saveShots(actor, e.files);
   const [row] = await db().insert(slackThreads).values({
-    id: newId(), channel, threadTs: root, requestedBy: actor.email, slackUser: e.user!, title: draft.title, details: draft.details,
+    id: newId(), teamId: currentTeam(), channel, threadTs: root, requestedBy: actor.email, slackUser: e.user!, title: draft.title, details: draft.details,
     doneWhen: draft.doneWhen || null, shotKeys, statusTs,
   }).onConflictDoNothing().returning();
   if (!row) return; // the same message arrived twice
@@ -553,13 +554,14 @@ async function followPlan(t: SlackThread) {
 /** Cron (with coding-sync): plans being written move on, and their progress shows in Slack. */
 export async function syncSlackThreads() {
   if (!config.slack.isConfigured) return { skipped: "Slack isn't set up" };
-  const rows = await db().select({ id: slackThreads.id }).from(slackThreads).where(eq(slackThreads.state, "planning")).limit(20);
-  for (const r of rows) await locked(r.id, t => (t.state === "planning" ? followPlan(t) : Promise.resolve())).catch(e => logger.warn("slack: plan follow failed", { error: String(e).slice(0, 200) }));
+  // Each thread is updated with its own workspace's token.
+  const rows = await db().select({ id: slackThreads.id, teamId: slackThreads.teamId }).from(slackThreads).where(eq(slackThreads.state, "planning")).limit(20);
+  for (const r of rows) await withTeam(r.teamId, () => locked(r.id, t => (t.state === "planning" ? followPlan(t) : Promise.resolve()))).catch(e => logger.warn("slack: plan follow failed", { error: String(e).slice(0, 200) }));
   // Tasks being built: their status message shows the stage, the time and the spend so far.
-  const building = await db().select({ channel: slackThreads.channel, statusTs: slackThreads.statusTs, task: codingTasks }).from(slackThreads)
+  const building = await db().select({ teamId: slackThreads.teamId, channel: slackThreads.channel, statusTs: slackThreads.statusTs, task: codingTasks }).from(slackThreads)
     .innerJoin(codingTasks, eq(codingTasks.id, slackThreads.taskId))
     .where(and(eq(slackThreads.state, "started"), inArray(codingTasks.status, [...WORKING]))).limit(20);
-  for (const b of building) if (b.statusTs) await slack.update(b.channel, b.statusTs, buildingLine(b.task)).catch(() => undefined);
+  for (const b of building) if (b.statusTs) await withTeam(b.teamId, () => slack.update(b.channel, b.statusTs!, buildingLine(b.task))).catch(() => undefined);
   return { planning: rows.length, building: building.length };
 }
 
@@ -567,6 +569,10 @@ export async function syncSlackThreads() {
 async function taskNews(task: CodingTask) {
   if (!config.slack.isConfigured) return;
   const [t] = await db().select().from(slackThreads).where(eq(slackThreads.taskId, task.id));
+  if (t) await withTeam(t.teamId, () => postNews(t, task));
+}
+
+async function postNews(t: SlackThread, task: CodingTask) {
   const key = `${task.status}/${task.problem ?? ""}`;
   if (!t || t.lastNews === key) return;
   await save(t, { lastNews: key });

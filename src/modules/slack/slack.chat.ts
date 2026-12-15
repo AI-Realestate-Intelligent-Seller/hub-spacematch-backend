@@ -20,6 +20,7 @@ import { saveUpload } from "../assistant/assistant.uploads.js";
 import { getAuth } from "../auth/auth.js";
 import * as slack from "./slack.client.js";
 import { type SlackThread, slackThreads } from "./slack.model.js";
+import { currentTeam } from "./slack.team.js";
 
 export type HubUser = { id: string; email: string; name: string; role: string };
 type Button = { label: string; kind: "reply" | "open" | "copy" | "text" | "email"; value: string };
@@ -231,7 +232,7 @@ export async function startChat(user: HubUser, e: { channel: string; user: strin
     return null;
   }
   const [row] = await db().insert(slackThreads).values({
-    id: newId(), channel: e.channel, threadTs: root, requestedBy: user.email, slackUser: e.user,
+    id: newId(), teamId: currentTeam(), channel: e.channel, threadTs: root, requestedBy: user.email, slackUser: e.user,
     title: text.slice(0, 80) || "Conversation", details: "", state: "chat",
   }).onConflictDoNothing().returning();
   return row ?? null;
