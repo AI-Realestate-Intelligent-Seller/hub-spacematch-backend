@@ -32,7 +32,7 @@ const tiers: Record<"quick" | "signature", { price: number; maxClips: number; se
 const formats = ["instagram", "tiktok", "shorts", "fb_reel", "fb_feed", "square", "youtube"];
 export const staff = (actor: AuthUser) => actor.role === "admin" || actor.role === "ops";
 const canTest = (actor: AuthUser) => config.reelStudio.testPayments &&
-  (staff(actor) || actor.role === "agent");
+  (staff(actor) || actor.role === "agent" || actor.role === "broker");
 const testOrder = sql`exists (select 1 from jsonb_array_elements(${reelOrders.payments}) p where p->>'test' = 'true')`;
 const canConfirm = (actor: AuthUser) => staff(actor) && config.reelStudio.confirmers.includes(actor.email.toLowerCase());
 const assetKey = (id: string, part: number) => `reels/assets/${id}/${part}`;

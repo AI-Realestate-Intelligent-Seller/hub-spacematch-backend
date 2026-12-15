@@ -33,6 +33,8 @@ userRoutes.post("/me/onboarding", c.completeOnboarding); // POST /api/v1/users/m
 userRoutes.post("/me/tour", c.finishTour); //               POST /api/v1/users/me/tour (tour finished or skipped)
 userRoutes.get("/me/cma-headshot", c.getCmaHeadshot);
 userRoutes.put("/me/cma-headshot", express.raw({ type: "image/*", limit: "3mb" }), c.putCmaHeadshot);
+userRoutes.put("/me/broker", c.chooseBroker); //            PUT  /api/v1/users/me/broker { brokerId | null } (agent asks to join / leaves)
+userRoutes.get("/brokers", c.listBrokers); //                GET  /api/v1/users/brokers (active brokers, for pickers)
 userRoutes.post("/me/delete-request", c.requestDeletion); // POST /api/v1/users/me/delete-request { reason? } (revokes access now)
 
 // Admin: team roster and invitations

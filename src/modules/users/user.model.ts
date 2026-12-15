@@ -1,9 +1,11 @@
 // Users of the Hub and invitations for people outside the allowed email domain.
 // The users table is also Better Auth's "user" table (extra columns are declared in auth.ts).
-import { boolean, index, pgEnum, pgTable, text, timestamp } from "drizzle-orm/pg-core";
+import { type AnyPgColumn, boolean, index, pgEnum, pgTable, text, timestamp } from "drizzle-orm/pg-core";
 
 /** Replaces ADMIN_EMAILS / OPS_EMAILS / GUESTS lists in the old convex/agentsData.ts. */
-export const userRole = pgEnum("user_role", ["admin", "ops", "agent", "guest"]);
+export const userRole = pgEnum("user_role", ["admin", "ops", "agent", "guest", "broker"]);
+/** An agent's link to their broker: "pending" = the agent asked, the broker hasn't approved yet. */
+export const brokerLinkStatus = pgEnum("broker_link_status", ["pending", "active"]);
 /** removed = can't sign in; hidden from pickers and lead routing (was REMOVED_EMAILS). */
 export const userStatus = pgEnum("user_status", ["active", "removed"]);
 
@@ -43,9 +45,15 @@ export const users = pgTable(
     onboardedAt: timestamp({ withTimezone: true }), // finished the "your details" step after joining
     tourCompletedAt: timestamp({ withTimezone: true }), // finished or skipped the Hub tour
     welcomeSentAt: timestamp({ withTimezone: true }), // welcome email sent (once, after they finished joining)
+    // Brokerage. Agents: the broker (a user with role "broker") they work under, and the brokerage's office
+    // number. Brokers: their brokerage's name and office number.
+    brokerId: text().references((): AnyPgColumn => users.id, { onDelete: "set null" }),
+    brokerStatus: brokerLinkStatus(),
+    brokerageName: text(),
+    brokeragePhone: text(),
     ...timestamps,
   },
-  t => [index("users_role_idx").on(t.role), index("users_status_idx").on(t.status)],
+  t => [index("users_role_idx").on(t.role), index("users_status_idx").on(t.status), index("users_broker_idx").on(t.brokerId)],
 ).enableRLS();
 
 /** People allowed to sign up although their email domain isn't allowed (guests), or who get a
@@ -56,6 +64,7 @@ export const userInvitations = pgTable("user_invitations", {
   invitedBy: text().notNull(), // email of the inviter, or "seed"
   name: text(), // the invitee's name, when the inviter gave one
   note: text(),
+  brokerId: text(), // the broker they join under (set when a broker, or an admin for a broker, invites an agent)
   acceptedAt: timestamp({ withTimezone: true }),
   revokedAt: timestamp({ withTimezone: true }),
   ...timestamps,

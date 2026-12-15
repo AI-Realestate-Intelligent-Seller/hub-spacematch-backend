@@ -37,6 +37,7 @@ import { learningRoutes } from "./learning/learning.routes.js";
 import { teamRoutes } from "./team/team.routes.js";
 import { todayRoutes } from "./today/today.routes.js";
 import { morningReportRoutes } from "./morning-report/morning-report.routes.js";
+import { brokerRoutes } from "./broker/broker.routes.js";
 import { newLeadsRoutes } from "./new-leads/new-leads.routes.js";
 import { growthScoreRoutes } from "./growth-score/growth-score.routes.js";
 import { fubRoutes } from "./fub/fub.routes.js";
@@ -96,6 +97,7 @@ export function moduleRoutes(): Router {
   router.use("/public/why", publicWhyRoutes); // the prospect page /m/<slug>
   router.use("/learning", learningRoutes); // Academy + 90-day plan
   router.use("/team", teamRoutes); // Team roster, agent logins, adoption scoreboard
+  router.use("/broker", brokerRoutes); // brokers: their agents, dashboard, listings
   router.use("/morning-reports", morningReportRoutes); // staff: daily Morning report
   router.use("/today", todayRoutes); // Home "Today" from Lofty (read-only)
   router.use("/new-leads", newLeadsRoutes); // New Leads tracker (Lofty read-only)

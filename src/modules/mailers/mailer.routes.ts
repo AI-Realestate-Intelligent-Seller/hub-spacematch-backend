@@ -79,7 +79,7 @@ mailersRoutes.post("/", async (req, res) => {
   const email = a.agentEmail.toLowerCase();
   if (u.role === "guest" || (!isStaff(u) && email !== u.email.toLowerCase())) throw forbidden();
   const agent = await findActiveUserByEmail(email);
-  if (!agent || (agent.role !== "agent" && agent.role !== "admin")) throw badRequest("Pick an active agent.");
+  if (!agent || (agent.role !== "agent" && agent.role !== "broker" && agent.role !== "admin")) throw badRequest("Pick an active agent.");
   await getOrm().transaction(async tx => {
     const [added] = await tx.insert(mailCampaigns).values({
       id: a.requestId, name: a.name, design: a.design, agentEmail: email, agentName: agent.name,

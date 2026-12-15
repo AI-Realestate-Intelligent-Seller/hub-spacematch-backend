@@ -27,7 +27,7 @@ async function save(actor: AuthUser, program: "academy" | "growth", data: Academ
 /** People who show up in the team views: the active roster (agents and admins). */
 async function roster() {
   const rows = await getOrm().select({ name: users.name, email: users.email, role: users.role }).from(users).where(eq(users.status, "active")).orderBy(users.name);
-  return rows.filter(u => u.role === "agent" || u.role === "admin");
+  return rows.filter(u => u.role === "agent" || u.role === "broker" || u.role === "admin");
 }
 
 async function teamRows(program: "academy" | "growth") {

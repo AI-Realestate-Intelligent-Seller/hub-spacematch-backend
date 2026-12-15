@@ -62,7 +62,10 @@ export async function sendAccessLink(o: { email: string; purpose: AccessLinkPurp
 // ---------- Admin: invitations ----------
 
 /** Invite someone to the Hub by email (Invitations page). */
-export async function invite(actor: AuthUser, input: { email: string; role: repo.Role; name?: string; note?: string }): Promise<InvitationRow & LinkSent> {
+export async function invite(
+  actor: AuthUser,
+  input: { email: string; role: repo.Role; name?: string; note?: string; brokerId?: string },
+): Promise<InvitationRow & LinkSent> {
   const email = input.email.trim().toLowerCase();
   const domain = await checkEmailDomain(email); // Settings › Login domains
   if (!domain.ok) throw badRequest(domain.message);
@@ -72,7 +75,16 @@ export async function invite(actor: AuthUser, input: { email: string; role: repo
   if (existing && (await hasPassword(existing.id))) {
     throw conflict(`${existing.name} already has a Hub account. Use Agent logins to send them a new password link.`);
   }
-  const row = await repo.upsertInvitation({ email, role: input.role, invitedBy: actor.email, name: input.name?.trim() || undefined, note: input.note });
+  // Brokers only invite agents, always under themselves; admins may name a broker for an agent.
+  if (actor.role === "broker" && (input.role !== "agent" || input.brokerId !== actor.id)) throw forbidden("Brokers can only invite agents to their brokerage.");
+  if (input.brokerId) {
+    if (input.role !== "agent") throw badRequest("Only agents join under a broker.");
+    const broker = await repo.findUserById(input.brokerId);
+    if (!broker || broker.role !== "broker" || broker.status !== "active") throw badRequest("Pick a broker from the list.");
+  }
+  const row = await repo.upsertInvitation({
+    email, role: input.role, invitedBy: actor.email, name: input.name?.trim() || undefined, note: input.note, brokerId: input.brokerId ?? null,
+  });
   const sent = await sendAccessLink({ email, purpose: "invite", by: actor, name: input.name ?? existing?.name });
   return { ...row, ...sent };
 }

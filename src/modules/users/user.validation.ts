@@ -10,6 +10,8 @@ export const updateMeBody = z
     title: optionalText(120),
     licenseNo: optionalText(60),
     bio: optionalText(2000),
+    brokerageName: optionalText(160),
+    brokeragePhone: optionalText(40),
   })
   .strict();
 
@@ -30,6 +32,9 @@ export const adminUpdateUserBody = z
     licenseNo: optionalText(60),
     bio: optionalText(2000),
     driveFolderId: optionalText(200),
+    brokerId: z.string().min(1).max(64).nullable().optional(), // admin: put an agent under a broker (active), or null
+    brokerageName: optionalText(160),
+    brokeragePhone: optionalText(40),
   })
   .strict()
   .refine(v => Object.keys(v).length > 0, { message: "Nothing to update." });
@@ -40,6 +45,7 @@ export const inviteBody = z
     role: z.enum(ROLES).default("guest"),
     name: z.string().trim().max(120).optional(),
     note: z.string().trim().max(500).optional(),
+    brokerId: z.string().min(1).max(64).optional(), // agents only: join under this broker
   })
   .strict();
 
@@ -52,6 +58,12 @@ export const onboardingBody = z
     title: optionalText(120),
     licenseNo: z.string({ error: "Add your license number." }).trim().min(3, "Add your license number.").max(60),
     bio: optionalText(2000),
+    // Self sign-up chooses agent or broker here (ignored once onboarded, and for admin/ops/guest).
+    accountType: z.enum(["agent", "broker"]).optional(),
+    // Optional brokerage: agents pick their broker (the broker approves) and/or give the office number.
+    brokerId: z.string().min(1).max(64).nullable().optional(),
+    brokerageName: optionalText(160),
+    brokeragePhone: optionalText(40),
   })
   .strict();
 

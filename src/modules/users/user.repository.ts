@@ -31,7 +31,7 @@ export async function listUsers(filter: { role?: Role; status?: Status }): Promi
 
 export async function updateUser(
   id: string,
-  patch: Partial<Pick<UserRow, "name" | "phone" | "title" | "licenseNo" | "bio" | "photoKey" | "driveFolderId" | "role" | "status" | "removedAt" | "lastLoginAt" | "addedBy" | "onboardedAt" | "tourCompletedAt" | "deletionRequestedAt" | "deletionReason">>,
+  patch: Partial<Pick<UserRow, "name" | "phone" | "title" | "licenseNo" | "bio" | "photoKey" | "driveFolderId" | "role" | "status" | "removedAt" | "lastLoginAt" | "addedBy" | "onboardedAt" | "tourCompletedAt" | "deletionRequestedAt" | "deletionReason" | "brokerId" | "brokerStatus" | "brokerageName" | "brokeragePhone">>,
 ): Promise<UserRow | undefined> {
   const [row] = await getOrm().update(users).set(patch).where(eq(users.id, id)).returning();
   // Role, status, name… are in the cached signed-in user: drop it (a login time alone changes nothing there).
@@ -82,14 +82,20 @@ export async function listInvitations(): Promise<InvitationRow[]> {
 }
 
 /** Creates or re-opens an invitation (idempotent: used by the admin screen and the seed). */
-export async function upsertInvitation(input: { email: string; role: Role; invitedBy: string; name?: string; note?: string }): Promise<InvitationRow> {
+/** Any invitation for this email (open, accepted or revoked). */
+export async function findInvitation(email: string): Promise<InvitationRow | undefined> {
+  const [row] = await getOrm().select().from(userInvitations).where(eq(userInvitations.email, email.toLowerCase())).limit(1);
+  return row;
+}
+
+export async function upsertInvitation(input: { email: string; role: Role; invitedBy: string; name?: string; note?: string; brokerId?: string | null }): Promise<InvitationRow> {
   const email = input.email.toLowerCase();
   const [row] = await getOrm()
     .insert(userInvitations)
-    .values({ email, role: input.role, invitedBy: input.invitedBy, name: input.name, note: input.note })
+    .values({ email, role: input.role, invitedBy: input.invitedBy, name: input.name, note: input.note, brokerId: input.brokerId ?? null })
     .onConflictDoUpdate({
       target: userInvitations.email,
-      set: { role: input.role, invitedBy: input.invitedBy, name: input.name ?? null, note: input.note ?? null, revokedAt: null },
+      set: { role: input.role, invitedBy: input.invitedBy, name: input.name ?? null, note: input.note ?? null, brokerId: input.brokerId ?? null, revokedAt: null },
     })
     .returning();
   return row!;

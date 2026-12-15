@@ -3,6 +3,7 @@
 // Sellers read a private /s/:token page with no login (see the portal functions at the bottom).
 import { formatFreeAddress } from "../../shared/address.js";
 import { diffListing, recordListingChanges } from "../morning-report/morning-report.changes.js";
+import { isBrokerOf } from "../broker/broker.service.js";
 import { addressKey, LAUNCH_STEPS, weekOf } from "../../shared/launch-steps.js";
 import type { AuthUser } from "../../types/auth.js";
 import { badRequest, forbidden, notFound } from "../../utils/http-error.js";
@@ -48,7 +49,7 @@ export async function ownedListing(actor: AuthUser, id: string): Promise<Listing
 
 async function mine(actor: AuthUser, id: string): Promise<ListingRow> {
   const l = await repo.findListingById(id);
-  if (!l || !(isStaff(actor) || l.agentEmail === actor.email.toLowerCase())) throw notFound("Listing not found.");
+  if (!l || !(isStaff(actor) || l.agentEmail === actor.email.toLowerCase() || (await isBrokerOf(actor, l.agentEmail)))) throw notFound("Listing not found.");
   return l;
 }
 

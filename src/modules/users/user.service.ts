@@ -30,6 +30,10 @@ export function toPublicUser(u: UserRow) {
     removedAt: u.removedAt,
     deletionRequestedAt: u.deletionRequestedAt,
     deletionReason: u.deletionReason,
+    brokerId: u.brokerId,
+    brokerStatus: u.brokerStatus,
+    brokerageName: u.brokerageName,
+    brokeragePhone: u.brokeragePhone,
     createdAt: u.createdAt,
   };
 }
@@ -54,7 +58,46 @@ export async function decideSignup(email: string): Promise<SignupDecision> {
 }
 
 export async function onUserCreated(email: string): Promise<void> {
+  // Invited by (or for) a broker: they join under that broker straight away.
+  const invitation = await repo.findOpenInvitation(email);
+  if (invitation?.brokerId) {
+    const [user, broker] = await Promise.all([repo.findUserByEmail(email), repo.findUserById(invitation.brokerId)]);
+    if (user && broker?.role === "broker" && broker.status === "active" && user.role === "agent") {
+      await repo.updateUser(user.id, { brokerId: broker.id, brokerStatus: "active", brokerageName: broker.brokerageName, brokeragePhone: broker.brokeragePhone });
+    }
+  }
   await repo.markInvitationAccepted(email);
+}
+
+/** An active broker, or a 400. */
+export async function activeBroker(id: string) {
+  const b = await repo.findUserById(id);
+  if (!b || b.role !== "broker" || b.status !== "active") throw badRequest("Pick a broker from the list.");
+  return b;
+}
+
+/** Active brokers, for the "your brokerage" pickers. */
+export async function listBrokers() {
+  return (await repo.listUsers({ role: "broker", status: "active" }))
+    .map(b => ({ id: b.id, name: b.name, brokerageName: b.brokerageName, brokeragePhone: b.brokeragePhone }))
+    .sort((a, b) => (a.brokerageName ?? a.name).localeCompare(b.brokerageName ?? b.name));
+}
+
+/** Agent: ask to join a broker (pending until they approve), or leave (null). */
+export async function chooseBroker(actor: AuthUser, brokerId: string | null): Promise<PublicUser> {
+  const me = await repo.findUserById(actor.id);
+  if (!me) throw notFound("Your account was not found.");
+  if (me.role !== "agent") throw badRequest("Only agents can join a brokerage.");
+  if (brokerId === null) return toPublicUser((await repo.updateUser(me.id, { brokerId: null, brokerStatus: null }))!);
+  if (me.brokerId === brokerId && me.brokerStatus) return toPublicUser(me);
+  const broker = await activeBroker(brokerId);
+  const user = await repo.updateUser(me.id, {
+    brokerId: broker.id,
+    brokerStatus: "pending",
+    brokerageName: me.brokerageName ?? broker.brokerageName,
+    brokeragePhone: me.brokeragePhone ?? broker.brokeragePhone,
+  });
+  return toPublicUser(user!);
 }
 
 /** Enforce login policy when Better Auth creates a new session. */
@@ -86,7 +129,10 @@ export async function getMe(actor: AuthUser): Promise<PublicUser> {
 
 export async function updateMe(
   actor: AuthUser,
-  patch: { name?: string; phone?: string | null; title?: string | null; licenseNo?: string | null; bio?: string | null },
+  patch: {
+    name?: string; phone?: string | null; title?: string | null; licenseNo?: string | null; bio?: string | null;
+    brokerageName?: string | null; brokeragePhone?: string | null;
+  },
 ): Promise<PublicUser> {
   const user = await repo.updateUser(actor.id, patch);
   if (!user) throw notFound("Your account was not found.");
@@ -96,19 +142,43 @@ export async function updateMe(
 /** The "your details" step after joining: saves the profile and marks onboarding done. */
 export async function completeOnboarding(
   actor: AuthUser,
-  input: { name: string; phone: string; title?: string | null; licenseNo: string; bio?: string | null },
+  input: {
+    name: string; phone: string; title?: string | null; licenseNo: string; bio?: string | null;
+    accountType?: "agent" | "broker"; brokerId?: string | null; brokerageName?: string | null; brokeragePhone?: string | null;
+  },
 ): Promise<PublicUser> {
   if (input.name.trim().split(/\s+/).length < 2) throw badRequest("Add your first and last name.");
   if (!input.licenseNo?.trim()) throw badRequest("Add your license number.");
   if (input.phone.replace(/\D/g, "").length < 10) throw badRequest("Add your cell number (10 digits).");
-  const user = await repo.updateUser(actor.id, {
+  const me = await repo.findUserById(actor.id);
+  if (!me) throw notFound("Your account was not found.");
+  const update: Parameters<typeof repo.updateUser>[1] = {
     name: input.name.trim().replace(/\s+/g, " "),
     phone: input.phone.trim(),
     title: input.title?.trim() || null,
     licenseNo: input.licenseNo.trim(),
     bio: input.bio?.trim() || null,
+    brokerageName: input.brokerageName?.trim() || me.brokerageName || null,
+    brokeragePhone: input.brokeragePhone?.trim() || me.brokeragePhone || null,
     onboardedAt: new Date(),
-  });
+  };
+  // Self sign-up picks agent or broker on its first onboarding (an invitation's role is kept).
+  let role = me.role;
+  const invited = !!(await repo.findInvitation(me.email));
+  if (input.accountType && !me.onboardedAt && !invited && (me.role === "agent" || me.role === "broker")) role = input.accountType;
+  if (role !== me.role) update.role = role;
+  if (role === "broker") {
+    update.brokerId = null;
+    update.brokerStatus = null;
+  } else if (role === "agent" && input.brokerId && !(me.brokerId && me.brokerStatus === "active")) {
+    // Not already placed under a broker by an invitation: ask the chosen broker (they approve).
+    const broker = await activeBroker(input.brokerId);
+    update.brokerId = broker.id;
+    update.brokerStatus = "pending";
+    update.brokerageName ??= broker.brokerageName;
+    update.brokeragePhone ??= broker.brokeragePhone;
+  }
+  const user = await repo.updateUser(actor.id, update);
   if (!user) throw notFound("Your account was not found.");
   return toPublicUser(user);
 }
@@ -191,7 +261,7 @@ export async function listStaffEmails(): Promise<string[]> {
  * agents and admins (ops and guests aren't agents). Same fields the old public roster had.
  */
 export async function listRoster() {
-  const rows = (await repo.listUsers({ status: "active" })).filter(u => u.role === "agent" || u.role === "admin");
+  const rows = (await repo.listUsers({ status: "active" })).filter(u => u.role === "agent" || u.role === "broker" || u.role === "admin");
   return Promise.all(
     rows.map(async u => ({
       name: u.name,
@@ -208,7 +278,7 @@ export async function listRoster() {
 /** Stable image links for email signatures. Only headshots from the public roster are exposed. */
 export async function rosterHeadshot(email: string) {
   const user = await repo.findUserByEmail(email.toLowerCase());
-  if (!user?.photoKey || user.status !== "active" || (user.role !== "agent" && user.role !== "admin")) {
+  if (!user?.photoKey || user.status !== "active" || (user.role !== "agent" && user.role !== "broker" && user.role !== "admin")) {
     throw notFound("Roster headshot not found.");
   }
   return signedDownloadUrl(user.photoKey, 3600);
@@ -217,7 +287,7 @@ export async function rosterHeadshot(email: string) {
 /** People a listing (or other work) can be assigned to: active agents, ops and admins. */
 export async function listAssignableAgents(): Promise<{ id: string; name: string; email: string; role: repo.Role }[]> {
   return (await repo.listUsers({ status: "active" }))
-    .filter(u => u.role === "agent" || u.role === "ops" || u.role === "admin")
+    .filter(u => u.role === "agent" || u.role === "broker" || u.role === "ops" || u.role === "admin")
     .map(u => ({ id: u.id, name: u.name, email: u.email, role: u.role }));
 }
 
@@ -239,15 +309,27 @@ export async function adminUpdateUser(
     licenseNo?: string | null;
     bio?: string | null;
     driveFolderId?: string | null;
+    brokerId?: string | null;
+    brokerageName?: string | null;
+    brokeragePhone?: string | null;
   },
 ): Promise<PublicUser> {
   const target = await repo.findUserById(id);
   if (!target) throw notFound("User not found.");
+  if (patch.brokerId) {
+    if ((patch.role ?? target.role) !== "agent") throw badRequest("Only agents can be put under a broker.");
+    await activeBroker(patch.brokerId);
+  }
   if (target.id === actor.id && ((patch.role && patch.role !== "admin") || patch.status === "removed")) {
     throw badRequest("You can't remove yourself or take away your own admin role.");
   }
 
   const update: Parameters<typeof repo.updateUser>[1] = { ...patch };
+  if (patch.brokerId !== undefined) update.brokerStatus = patch.brokerId ? "active" : null; // an admin's placement needs no approval
+  if (patch.role && patch.role !== "agent" && target.brokerId) {
+    update.brokerId = null;
+    update.brokerStatus = null;
+  }
   if (patch.status === "removed" && target.status !== "removed") update.removedAt = new Date();
   if (patch.status === "active" && target.status === "removed") {
     update.removedAt = null;

@@ -87,7 +87,7 @@ async function teamView(): Promise<TodayView> {
 /** Names for staff's "View as" picker: active agents on the roster. */
 async function pickList(actor: AuthUser): Promise<string[] | undefined> {
   if (!isStaff(actor)) return undefined;
-  return (await listAssignableAgents()).filter(a => a.role === "agent" || a.role === "admin").map(a => a.name).sort((a, b) => a.localeCompare(b));
+  return (await listAssignableAgents()).filter(a => a.role === "agent" || a.role === "broker" || a.role === "admin").map(a => a.name).sort((a, b) => a.localeCompare(b));
 }
 
 const findRow = async (email: string) => (await getOrm().select().from(loftyToday).where(eq(loftyToday.agentEmail, email)).limit(1))[0];

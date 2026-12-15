@@ -39,7 +39,8 @@
     "test:zillow": "tsx --test tests/listings/zillow.test.ts",
     "test:showingtime": "tsx --test tests/listings/showingtime.test.ts",
     "test:seller-lists": "tsx --test tests/seller-lists/*.test.ts",
-    "test:morning-report": "tsx --test tests/morning-report/*.test.ts"
+    "test:morning-report": "tsx --test tests/morning-report/*.test.ts",
+    "test:broker": "tsx --test tests/broker/*.test.ts"
   },
   "license": "UNLICENSED",
   "type": "module",

@@ -1,3 +1,4 @@
+import { z } from "zod";
 // HTTP only: validate input, call the service, send the result.
 import type { Request, Response } from "express";
 import type { AuthUser } from "../../types/auth.js";
@@ -71,6 +72,15 @@ export async function resendInvitation(req: Request, res: Response) {
 
 export async function completeOnboarding(req: Request, res: Response) {
   res.json(await service.completeOnboarding(actor(req), onboardingBody.parse(req.body)));
+}
+
+export async function chooseBroker(req: Request, res: Response) {
+  const { brokerId } = z.object({ brokerId: z.string().min(1).max(64).nullable() }).strict().parse(req.body);
+  res.json(await service.chooseBroker(actor(req), brokerId));
+}
+
+export async function listBrokers(_req: Request, res: Response) {
+  res.json({ brokers: await service.listBrokers() });
 }
 
 export async function finishTour(req: Request, res: Response) {
