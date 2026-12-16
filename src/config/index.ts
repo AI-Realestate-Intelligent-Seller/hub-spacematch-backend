@@ -327,6 +327,16 @@ export const config = {
   /** Seller lists ("Mail the neighbors"): owner records from county open data. */
   sellerLists: { cookAppToken: env.COOK_COUNTY_APP_TOKEN },
 
+  /** Admin › Settings › API keys (api-keys module): the AI keys in use, and the optional admin keys that read spend. */
+  apiKeys: {
+    anthropic: env.ASSISTANT_ANTHROPIC_API_KEY ?? anthropicKey,
+    openai: openaiKey,
+    gemini: env.GEMINI_API_KEY,
+    elevenlabs: env.REEL_SCRIBE_KEY,
+    anthropicAdmin: env.ANTHROPIC_ADMIN_KEY,
+    openaiAdmin: env.OPENAI_ADMIN_KEY,
+  },
+
   /** Google Gemini (integrations/gemini). */
   gemini: { apiKey: env.GEMINI_API_KEY, imageModels: splitList(env.GEMINI_IMAGE_MODELS) },
 

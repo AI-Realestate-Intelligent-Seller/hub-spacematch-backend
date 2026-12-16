@@ -133,6 +133,9 @@ const EnvSchema = z.object({
   OPENAI_API_KEY: optionalString,
   OPENAI_KEY: optionalString,
   REEL_PLANNER_MODEL: z.string().trim().min(1).default("gpt-5.4-mini"),
+  // Optional admin keys, only for Admin › Settings › API keys to show what each account spent this month.
+  ANTHROPIC_ADMIN_KEY: optionalString,
+  OPENAI_ADMIN_KEY: optionalString,
   // Which planner edits reels when both keys are set: "openai" or "anthropic" (default: anthropic if its key is set).
   REEL_PLANNER: z.enum(["openai", "anthropic"]).optional(),
 

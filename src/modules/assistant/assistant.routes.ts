@@ -23,7 +23,7 @@
 //   POST   /assistant/images { prompt, upload?, name? } → a new upload: the attached image edited, or a new image (Gemini)
 //   GET    /assistant/memories · PATCH/DELETE /assistant/memories/:id · DELETE /assistant/memories   the person's own notes (Kohda RAG memory)
 //   POST   /assistant/feedback { threadId, messageId?, rating: 1 | -1, comment? }
-//   *      /assistant/admin/rag/…     (admins) the Knowledge page: status, knowledge bases, sources, documents, jobs, search
+//   *      /assistant/admin/rag/…     (admins) the Knowledge page: status, sources + sync, documents (list, upload, remove)
 import type { Request } from "express";
 import { Router } from "express";
 import { z } from "zod";
@@ -163,15 +163,22 @@ assistantRoutes.delete("/memories/:id", async (req, res) => { needKohda(); res.j
 assistantRoutes.delete("/memories", async (req, res) => { needKohda(); res.json(await kohda(req, "DELETE", "/memories")); });
 assistantRoutes.post("/feedback", async (req, res) => { needKohda(); res.json(await kohda(req, "POST", "/feedback", feedbackBody.parse(req.body))); });
 
-// Admin Knowledge page: /assistant/admin/rag/<path> → Kohda /admin/rag/<path>. Only known shapes of path pass.
-const RAG_PATH = /^(status|knowledge-bases(\/kb_[a-f0-9]{20})?|sources(\/src_[a-f0-9]{20}(\/sync)?)?|documents(\/upload|\/doc_[a-f0-9]{20}(\/reindex)?)?|jobs(\/job_[a-f0-9]{20}\/retry)?|retrievals|search)$/;
+// Admin Knowledge page: /assistant/admin/rag/<path> → Kohda /admin/rag/<path>. Only these method + path pairs pass
+// (the rest of Kohda's knowledge admin is its kohda-rag command line).
+const RAG_ROUTES: Array<[string, RegExp]> = [
+  ["GET", /^status$/],
+  ["GET", /^sources$/],
+  ["POST", /^sources\/src_[a-f0-9]{20}\/sync$/],
+  ["GET", /^documents$/],
+  ["POST", /^documents\/upload$/],
+  ["DELETE", /^documents\/doc_[a-f0-9]{20}$/],
+];
 const RAG_QUERY = ["days", "source", "status", "q", "offset"];
 assistantRoutes.all("/admin/rag/*rest", requireRole("admin"), async (req, res) => {
   needKohda();
   const rest = ([] as string[]).concat((req.params as { rest?: string | string[] }).rest ?? []).join("/");
-  if (!RAG_PATH.test(rest)) throw new HttpError(404, "not_found", "Not found.");
-  const method = req.method as "GET" | "POST" | "PATCH" | "DELETE";
-  if (!["GET", "POST", "PATCH", "DELETE"].includes(method)) throw new HttpError(405, "method_not_allowed", "Not allowed.");
+  const method = req.method as "GET" | "POST" | "DELETE";
+  if (!RAG_ROUTES.some(([m, path]) => m === method && path.test(rest))) throw new HttpError(404, "not_found", "Not found.");
   const query = new URLSearchParams();
   for (const key of RAG_QUERY) {
     const value = req.query[key];
