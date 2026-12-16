@@ -44,7 +44,8 @@
     "test:morning-report": "tsx --test tests/morning-report/*.test.ts",
     "test:broker": "tsx --test tests/broker/*.test.ts",
     "test:vendors": "tsx --test tests/vendors/*.test.ts",
-    "test:documents": "tsx --test tests/documents/*.test.ts"
+    "test:documents": "tsx --test tests/documents/*.test.ts",
+    "test:drive": "tsx --test tests/drive/*.test.ts"
   },
   "license": "UNLICENSED",
   "type": "module",

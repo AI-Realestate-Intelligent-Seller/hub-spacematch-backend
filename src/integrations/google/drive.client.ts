@@ -115,6 +115,15 @@ export async function createFolder(token: string, name: string, parent?: string)
   return call<DriveFile>(token, "files", { method: "POST", query: { fields: FILE_FIELDS }, body: JSON.stringify({ name, mimeType: FOLDER_MIME, ...(parent ? { parents: [parent] } : {}) }) });
 }
 
+/** Moves a file or folder into `to` (out of all its current parents). Its contents and links stay the same. */
+export async function moveTo(token: string, id: string, to: string, from: string[]): Promise<DriveFile> {
+  return call<DriveFile>(token, `files/${encodeURIComponent(id)}`, {
+    method: "PATCH",
+    query: { addParents: to, removeParents: from.join(","), fields: FILE_FIELDS, supportsAllDrives: "true" },
+    body: "{}",
+  });
+}
+
 /** Gives `email` access to a file or folder. Google Workspace/Gmail accounts aren't emailed; others get an invite. */
 export async function share(token: string, fileId: string, email: string, role: "reader" | "writer") {
   const body = JSON.stringify({ type: "user", role, emailAddress: email });

@@ -1,5 +1,6 @@
 // Agent Videos on Google Drive (Michael's personal Drive):
 //   SpaceMatch Drive (owner, connected once by an admin) › "Agent Videos" › <Agent Name>
+//   (agents linked to a broker: "Agent Videos" › <Broker Name> › <Agent Name>; see drive.folders.ts)
 // The Hub creates the folders with the owner's connection and shares each agent's folder with that agent (editor),
 // so they can also open it in Drive. Agents upload in the Hub (straight from the browser to Google), or connect
 // their own Google Drive (optional) and pick videos there; the worker copies those in. Reel Studio reads the
@@ -16,6 +17,8 @@ import { chatUpload, uploadStream } from "../assistant/assistant.uploads.js";
 import { enqueue } from "../jobs/job.service.js";
 import { getSetting, setSetting } from "../settings/setting.service.js";
 import { findActiveUserByEmail } from "../users/user.service.js";
+import type { UserRow } from "../users/user.model.js";
+import { folderAccess, underBroker } from "./drive.folders.js";
 import * as users from "../users/user.repository.js";
 import * as repo from "./drive.repository.js";
 
@@ -80,25 +83,48 @@ export async function ensureRoot(): Promise<Root> {
   return root;
 }
 
-/** The agent's own folder inside "Agent Videos", created and shared with them the first time. */
+/** The person's own folder (layout in drive.folders.ts): created and shared with them the first time, and moved
+ *  (videos and links kept) when they join or leave a broker. */
 export async function ensureAgentFolder(email: string): Promise<{ id: string; url: string }> {
-  const user = await findActiveUserByEmail(email);
-  if (!user) throw badRequest("That agent isn't in the Hub.");
+  const user = await users.findUserByEmail(email);
+  if (!user || user.status !== "active") throw badRequest("That agent isn't in the Hub.");
   const token = await ownerAccessToken();
   const root = await ensureRoot();
-  const row = await users.findUserByEmail(user.email);
-  if (row?.driveFolderId) {
-    const f = await google.getFile(token, row.driveFolderId).catch(() => null);
-    if (f && !f.trashed && f.parents?.includes(root.folderId)) return { id: f.id, url: folderUrl(f.id) };
+  const broker = user.brokerId ? await users.findUserById(user.brokerId) : null;
+  const parent = broker && underBroker(user, broker) ? (await personFolder(token, root, broker, root.folderId)).id : root.folderId;
+  return personFolder(token, root, user, parent);
+}
+
+/** `person`'s folder directly inside `parent`: reuses theirs (moving it if it sits elsewhere in Agent Videos) or makes one. */
+async function personFolder(token: string, root: Root, person: UserRow, parent: string): Promise<{ id: string; url: string }> {
+  const f = person.driveFolderId ? await google.getFile(token, person.driveFolderId).catch(() => null) : null;
+  if (f && !f.trashed && f.parents?.includes(parent)) return { id: f.id, url: folderUrl(f.id) };
+  if (f && !f.trashed && f.parents?.length && (await insideAgentVideos(token, root, f.parents))) {
+    await google.moveTo(token, f.id, parent, f.parents);
+    logger.info("drive: moved folder", { email: person.email, folderId: f.id, parent });
+    return { id: f.id, url: folderUrl(f.id) };
   }
-  const f = await google.createFolder(token, user.name || user.email, root.folderId);
-  await users.updateUser(user.id, { driveFolderId: f.id });
-  // Editor access: they can open their folder in Drive and add videos there too (Michael's choice, 2026-12-01).
-  for (const to of new Set([user.email.toLowerCase(), (await repo.findAgent(user.email))?.googleEmail].filter((x): x is string => !!x))) {
-    await google.share(token, f.id, to, "writer").catch(e => logger.warn("drive: couldn't share agent folder", { to, error: String(e) }));
+  const made = await google.createFolder(token, person.name || person.email, parent);
+  await users.updateUser(person.id, { driveFolderId: made.id });
+  // Agents edit their own folder: open it in Drive and add videos there too (Michael's choice, 2026-12-01).
+  // Brokers get view access; it carries down to their agents' folders inside.
+  const access = folderAccess(person);
+  for (const to of new Set([person.email.toLowerCase(), (await repo.findAgent(person.email))?.googleEmail].filter((x): x is string => !!x))) {
+    await google.share(token, made.id, to, access).catch(e => logger.warn("drive: couldn't share folder", { to, error: String(e) }));
   }
-  logger.info("drive: created agent folder", { email: user.email, folderId: f.id });
-  return { id: f.id, url: folderUrl(f.id) };
+  logger.info("drive: created folder", { email: person.email, folderId: made.id, parent });
+  return { id: made.id, url: folderUrl(made.id) };
+}
+
+/** Is a folder with these parents the Hub's (in Agent Videos, or in a broker's folder there)? Old folders from
+ *  elsewhere are left alone and a new one is made. */
+async function insideAgentVideos(token: string, root: Root, parents: string[]): Promise<boolean> {
+  if (parents.includes(root.folderId)) return true;
+  for (const id of parents) {
+    const p = await google.getFile(token, id).catch(() => null);
+    if (p && !p.trashed && p.parents?.includes(root.folderId)) return true;
+  }
+  return false;
 }
 
 /** Staff may act for an agent; everyone else for themselves. */
