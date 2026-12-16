@@ -9,7 +9,7 @@
 import { config } from "../../config/index.js";
 import * as google from "../../integrations/google/drive.client.js";
 import type { AuthUser } from "../../types/auth.js";
-import { badRequest, forbidden, serviceUnavailable } from "../../utils/http-error.js";
+import { badRequest, forbidden, HttpError, serviceUnavailable } from "../../utils/http-error.js";
 import { logger } from "../../utils/logger.js";
 import { open, seal } from "../../utils/secret-box.js";
 import { wakeWorker } from "../cma-builder/worker-wake.js";
@@ -21,6 +21,7 @@ import type { UserRow } from "../users/user.model.js";
 import { folderAccess, underBroker } from "./drive.folders.js";
 import * as users from "../users/user.repository.js";
 import * as repo from "./drive.repository.js";
+import type { DriveConnection } from "./drive.model.js";
 
 export const JOB_IMPORT = "drive.import";
 export const JOB_FROM_CHAT = "drive.from-chat";
@@ -40,15 +41,32 @@ function needConfigured() {
 // ---------- Tokens ----------
 
 /** Access token for the SpaceMatch Drive (owner) connection, or an error saying it isn't connected. */
+/** A token from a saved connection. When Google no longer accepts it (revoked, the app's access removed, a 7-day
+ * token of an app still in "Testing"), the dead connection is dropped so Settings shows Connect again, and the
+ * person gets a clear "connect again" message instead of a server error. */
+async function tokenOf(c: DriveConnection, gone: string): Promise<string> {
+  try {
+    return await google.accessToken(open(c.refreshToken, PURPOSE));
+  } catch (e) {
+    if (e instanceof google.DriveError && e.reason === "invalid_grant") {
+      logger.warn("drive: saved Google sign-in no longer works; removed", { kind: c.kind, user: c.userEmail });
+      await repo.remove(c.id).catch(() => undefined);
+      throw new HttpError(409, "drive_reconnect", gone);
+    }
+    if (e instanceof google.DriveError) throw new HttpError(502, "drive_unavailable", e.message);
+    throw e;
+  }
+}
+
 export async function ownerAccessToken(): Promise<string> {
   const c = await repo.findOwner();
   if (!c) throw serviceUnavailable("The SpaceMatch Google Drive isn't connected yet. An admin connects it in Settings.");
-  return google.accessToken(open(c.refreshToken, PURPOSE));
+  return tokenOf(c, "The SpaceMatch Google Drive connection expired or was removed. An admin connects it again in Settings › Google Drive.");
 }
 
 async function agentAccessToken(email: string): Promise<string | null> {
   const c = await repo.findAgent(email);
-  return c ? google.accessToken(open(c.refreshToken, PURPOSE)) : null;
+  return c ? tokenOf(c, "Your Google Drive connection expired or was removed. Connect Google Drive again in Settings.") : null;
 }
 
 /** Token that can see every clip in an agent's folder: the service account if set up, else the owner. */
