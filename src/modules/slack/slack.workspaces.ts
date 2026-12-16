@@ -23,7 +23,7 @@ import { forgetTeam, sealToken, withTeam } from "./slack.team.js";
  *  accounts), screenshots posted to it. Keep in step with docs/slack-app-manifest.yml. */
 export const BOT_SCOPES = [
   "app_mentions:read", "chat:write", "im:history", "im:read", "im:write",
-  "channels:read", "channels:join", "channels:history", "groups:history", "users:read", "users:read.email", "files:read",
+  "channels:read", "channels:join", "channels:history", "groups:history", "users:read", "users:read.email", "files:read", "files:write", "reactions:write",
 ];
 const STATE_TTL_MS = 10 * 60_000;
 const MAX_MEMBERS = 2000;

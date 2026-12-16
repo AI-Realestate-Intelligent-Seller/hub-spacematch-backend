@@ -34,6 +34,8 @@ oauth_config:
       - users:read
       - users:read.email
       - files:read
+      - files:write
+      - reactions:write
 settings:
   event_subscriptions:
     request_url: https://API_URL/api/v1/slack/events

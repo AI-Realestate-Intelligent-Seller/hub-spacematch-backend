@@ -36,8 +36,29 @@ export async function post(channel: string, threadTs: string, text: string, bloc
   return r.ok ? (r.ts ?? null) : null;
 }
 
-export async function update(channel: string, ts: string, text: string, blocks?: Block[]) {
-  await call("chat.update", { channel, ts, text, blocks: blocks ?? [] });
+/** Replaces a message; false if Slack refused (e.g. invalid_blocks). */
+export async function update(channel: string, ts: string, text: string, blocks?: Block[]): Promise<boolean> {
+  return (await call("chat.update", { channel, ts, text, blocks: blocks ?? [] })).ok;
+}
+
+/** An emoji reaction on a message (needs reactions:write). Quietly does nothing without it. */
+export async function react(channel: string, ts: string, name: string, remove = false) {
+  await call(remove ? "reactions.remove" : "reactions.add", { channel, timestamp: ts, name });
+}
+
+/** Puts a file in a thread (needs files:write): get an upload URL, send the bytes, then share it in the thread. */
+export async function uploadToThread(channel: string, threadTs: string, file: { name: string; bytes: Buffer; title?: string }): Promise<boolean> {
+  const slot = await call<{ upload_url?: string; file_id?: string }>("files.getUploadURLExternal", { filename: file.name, length: String(file.bytes.length) }, true);
+  if (!slot.ok || !slot.upload_url || !slot.file_id) return false;
+  try {
+    const res = await fetch(slot.upload_url, { method: "POST", body: new Uint8Array(file.bytes), signal: AbortSignal.timeout(30_000) });
+    if (!res.ok) return false;
+  } catch (e) {
+    logger.warn("slack: file upload failed", { error: String(e).slice(0, 200) });
+    return false;
+  }
+  const done = await call("files.completeUploadExternal", { files: [{ id: slot.file_id, title: file.title ?? file.name }], channel_id: channel, thread_ts: threadTs });
+  return done.ok;
 }
 
 /** A direct message to the Slack user with this email (needs users:read.email, im:write, chat:write).

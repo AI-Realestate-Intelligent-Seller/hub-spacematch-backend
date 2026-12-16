@@ -73,6 +73,44 @@ test("Slack chat: which way a message goes, Kohda's Markdown as Slack text, its 
   assert.equal(since(t0, 65 * 60_000), "1 h 05 min");
 });
 
+test("Slack chat, polished: real tables, divider lines, buttons in rows, the approval card and its stamp", async () => {
+  const { textBlocks, answerBlocks, pendingBlocks, decidedBlocks } = await import("../../src/modules/slack/slack.chat.js");
+  type B = { type: string; rows?: { text: string }[][]; text?: { text: string }; fields?: { text: string }[]; elements?: Record<string, unknown>[] };
+  const md = "Here you go\n\n---\n\n| Room | Size |\n|---|---|\n| **Kitchen** | 12x14 |\n| Bath | |\n\nAnd more\n\n| A | B |\n|---|---|\n| 1 | 2 |\n\n```\n---\n```";
+  const rich = textBlocks(md) as B[];
+  assert.deepEqual(rich.map(b => b.type), ["section", "divider", "table", "section"]);
+  const table = rich.find(b => b.type === "table")!;
+  assert.deepEqual(table.rows!.map(r => r.map(c => c.text)), [["Room", "Size"], ["Kitchen", "12x14"], ["Bath", "–"]]);
+  // Only one table a message: the second stays aligned text; "---" inside code stays code.
+  assert.match(rich[3]!.text!.text, /```A\s+B\n1\s+2```/);
+  assert.match(rich[3]!.text!.text, /```---```/);
+  // Plain: what Slack always takes.
+  assert.ok((textBlocks(md, false) as B[]).every(b => b.type === "section"));
+
+  const many = answerBlocks({ id: "r" }, { role: "assistant", text: "Pick", steps: [],
+    buttons: Array.from({ length: 7 }, (_, i) => ({ label: `B${i}`, kind: "reply" as const, value: `v${i}` })) }) as B[];
+  const rows = many.filter(b => b.type === "actions");
+  assert.deepEqual(rows.map(r => r.elements!.length), [5, 2]);
+  assert.equal(rows[0]!.elements![0]!.style, "primary");
+  assert.equal(rows[0]!.elements![1]!.style, undefined);
+
+  const card = pendingBlocks({ id: "row9" }, [{ id: "p", label: "Update the listing", summary: "Price to $450,000", fields: [["Listing", "12 Oak St"], ["Price", "$450,000"]] }]) as B[];
+  assert.equal(card[0]!.type, "header");
+  assert.deepEqual(card.find(b => b.fields)!.fields!.map(f => f.text), ["*Listing*\n12 Oak St", "*Price*\n$450,000"]);
+  const buttons = card.find(b => b.type === "actions")!.elements!;
+  assert.deepEqual(buttons.map(b => [b.action_id, b.style ?? null, b.value]), [["kohda_confirm", "primary", "row9"], ["kohda_cancel", null, "row9"]]);
+  assert.equal(buttons[0]!.confirm, undefined);
+  const risky = pendingBlocks({ id: "r" }, [{ id: "p", label: "Delete the lead", summary: "Jane Doe", fields: [] }]) as B[];
+  const red = risky.find(b => b.type === "actions")!.elements![0]!;
+  assert.equal(red.style, "danger");
+  assert.ok(red.confirm);
+
+  const stamped = decidedBlocks(card, ":white_check_mark: Approved by *Sam*") as B[];
+  assert.ok(!stamped.some(b => b.type === "actions"));
+  assert.equal(stamped.at(-1)!.type, "context");
+  assert.ok(stamped.some(b => b.fields));
+});
+
 test("Add to Slack: the signed state, the scopes in the manifest, welcome texts, one token per workspace", async () => {
   const { readFileSync } = await import("node:fs");
   const { BOT_SCOPES, checkState, signState, welcomeText } = await import("../../src/modules/slack/slack.workspaces.js");

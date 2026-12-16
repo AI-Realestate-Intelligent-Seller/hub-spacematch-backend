@@ -201,7 +201,7 @@ export async function handleEvent(e: SlackEvent) {
     return;
   }
   if (thread?.state === "chat") {
-    if (!(await locked(thread.id, t => chatReply(t, user, text, e.files)))) await slack.post(e.channel, root, BUSY);
+    if (!(await locked(thread.id, t => chatReply(t, user, text, e.files, e.ts)))) await slack.post(e.channel, root, BUSY);
     return;
   }
   if (thread) {
@@ -213,7 +213,7 @@ export async function handleEvent(e: SlackEvent) {
   const asked = stripPrefix(text);
   if (kind === "code") return newRequest(user, e, root, asked);
   const row = await startChat(user, { channel: e.channel, user: e.user }, root, asked);
-  if (row) await locked(row.id, t => chatReply(t, user, asked, e.files));
+  if (row) await locked(row.id, t => chatReply(t, user, asked, e.files, e.ts));
 }
 
 async function saveShots(actor: AuthUser, files: slack.SlackFile[] = []) {
@@ -520,7 +520,7 @@ async function kohdaAction(payload: Action, id: string, value: string) {
   }
   const user = await hubUserFor(payload.user!.id!);
   if (!user) return void (await slack.post(t.channel, t.threadTs, NOT_USER));
-  const where = { channel: payload.container?.channel_id, ts: payload.container?.message_ts };
+  const where = { channel: payload.container?.channel_id, ts: payload.container?.message_ts, blocks: payload.message?.blocks };
   if (!(await locked(t.id, row => chatAction(row, user, id, value, where)))) await slack.post(t.channel, t.threadTs, BUSY);
 }
 

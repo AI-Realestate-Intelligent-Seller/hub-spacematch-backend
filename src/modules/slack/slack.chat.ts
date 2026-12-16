@@ -16,7 +16,7 @@ import { HttpError } from "../../utils/http-error.js";
 import { newId } from "../../utils/id.js";
 import { logger } from "../../utils/logger.js";
 import { kohdaAs, kohdaEnabled, type KohdaEvent } from "../assistant/kohda.client.js";
-import { saveUpload } from "../assistant/assistant.uploads.js";
+import { readUpload, saveUpload } from "../assistant/assistant.uploads.js";
 import { getAuth } from "../auth/auth.js";
 import * as slack from "./slack.client.js";
 import { type SlackThread, slackThreads } from "./slack.model.js";
@@ -24,7 +24,7 @@ import { currentTeam } from "./slack.team.js";
 
 export type HubUser = { id: string; email: string; name: string; role: string };
 type Button = { label: string; kind: "reply" | "open" | "copy" | "text" | "email"; value: string };
-type Reply = { role: "assistant"; text: string; steps: string[]; buttons?: Button[]; sources?: { title: string; url: string }[]; images?: { name: string }[];
+type Reply = { role: "assistant"; text: string; steps: string[]; buttons?: Button[]; sources?: { title: string; url: string }[]; images?: { id?: string; name: string; mimeType?: string }[];
   references?: { n: number; title: string; url?: string }[];
   coding?: ({ kind: "plan"; title: string } | { kind: "task"; id: string; number?: number; title: string })[] };
 type Thread = { id: string; title: string; messages: (Reply | { role: "user" })[]; pending: { id: string; label: string; summary: string; fields: [string, string][] }[] };
@@ -128,16 +128,68 @@ function sections(text: string): slack.Block[] {
   return out.slice(0, 40);
 }
 
+const RULE = /^\s*(-{3,}|\*{3,}|_{3,})\s*$/;
+const TABLE_ROW = /^\s*\|.*\|\s*$/;
+const TABLE_DASHES = /^\s*\|?\s*:?-{2,}:?\s*(\|\s*:?-{2,}:?\s*)*\|?\s*$/;
+
+/** A Markdown table as Slack's own table block (Slack takes one a message: 100 rows, 20 columns). */
+export function tableBlock(lines: string[]): slack.Block {
+  const rows = lines.filter(l => !TABLE_DASHES.test(l))
+    .map(l => l.trim().replace(/^\||\|$/g, "").split("|").map(c => c.trim().replace(/\*\*|__|`/g, "")))
+    .slice(0, 100);
+  const cols = Math.min(20, Math.max(...rows.map(r => r.length)));
+  return {
+    type: "table",
+    rows: rows.map(r => Array.from({ length: cols }, (_, c) => ({ type: "raw_text", text: (r[c] ?? "").slice(0, 300) || "–" }))),
+  };
+}
+
+/** Kohda's words as blocks. rich: the first table is a real Slack table and "---" a divider line; otherwise (or when
+ * Slack refuses those) everything is text, tables as aligned columns. */
+export function textBlocks(md: string, rich = true): slack.Block[] {
+  if (!rich) return sections(toMrkdwn(md));
+  const out: slack.Block[] = [];
+  let text: string[] = [];
+  let fence = false;
+  let tabled = false;
+  const flush = () => {
+    if (text.join("").trim()) out.push(...sections(toMrkdwn(text.join("\n"))));
+    text = [];
+  };
+  const lines = md.split("\n");
+  for (let i = 0; i < lines.length; i++) {
+    const line = lines[i]!;
+    if (/^\s*```/.test(line)) fence = !fence;
+    if (!fence && RULE.test(line)) {
+      flush();
+      if (out.length && out[out.length - 1]!.type !== "divider") out.push({ type: "divider" });
+      continue;
+    }
+    if (!fence && !tabled && TABLE_ROW.test(line) && TABLE_DASHES.test(lines[i + 1] ?? "")) {
+      const table: string[] = [];
+      for (; i < lines.length && TABLE_ROW.test(lines[i]!); i++) table.push(lines[i]!);
+      i--;
+      flush();
+      out.push(tableBlock(table));
+      tabled = true;
+      continue;
+    }
+    text.push(line);
+  }
+  flush();
+  while (out[out.length - 1]?.type === "divider") out.pop();
+  return out.slice(0, 45);
+}
+
 const hubLink = (value: string) => (value.startsWith("/") ? `${config.appUrl}${value}` : value);
 
 /** The answer as Slack blocks: the words, its sources, images, and its buttons. */
-export function answerBlocks(row: Pick<SlackThread, "id">, reply: Reply): slack.Block[] {
-  const blocks = sections(toMrkdwn(reply.text || "Done."));
+export function answerBlocks(row: Pick<SlackThread, "id">, reply: Reply, rich = true): slack.Block[] {
+  const blocks = textBlocks(reply.text || "Done.", rich);
   const extra: string[] = [];
   if (reply.sources?.length) extra.push(`Sources: ${reply.sources.slice(0, 6).map(s => `<${s.url}|${s.title.replace(/[<>|]/g, "")}>`).join(" · ")}`);
   // Hub knowledge Kohda cited ([S1]…): a link only when the Hub has a page for it.
   if (reply.references?.length) extra.push(`From the Hub: ${reply.references.slice(0, 6).map(r => (r.url ? `<${hubLink(r.url)}|[S${r.n}] ${r.title.replace(/[<>|]/g, "")}>` : `[S${r.n}] ${r.title.replace(/[<>|]/g, "")}`)).join(" · ")}`);
-  if (reply.images?.length) extra.push(`Made ${reply.images.length === 1 ? "an image" : `${reply.images.length} images`}: <${config.appUrl}|open Kohda in the Hub> to see and download.`);
   // The Hub chat follows a plan or task live under the reply; Slack can't, so it gets the place to follow it.
   for (const w of reply.coding ?? []) {
     extra.push(w.kind === "task"
@@ -152,24 +204,50 @@ export function answerBlocks(row: Pick<SlackThread, "id">, reply: Reply): slack.
     if (b.kind === "open" && /^(\/|https:\/\/)/.test(b.value)) return [{ type: "button", action_id: `kohda_open_${i}`, text: label, url: hubLink(b.value) }];
     return [];
   });
-  if (shown.length) blocks.push({ type: "actions", elements: shown });
+  // The first choice stands out (green); five a row, so they don't squeeze onto one line.
+  if (shown[0]) shown[0] = { ...shown[0], style: "primary" };
+  for (let i = 0; i < shown.length; i += 5) blocks.push({ type: "actions", elements: shown.slice(i, i + 5) });
   const plain = buttons.filter(b => b.kind === "copy" || b.kind === "text" || b.kind === "email");
   if (plain.length) blocks.push({ type: "context", elements: [{ type: "mrkdwn", text: plain.map(b => `*${b.label}:* ${b.value}`).join("\n").slice(0, 2900) }] });
   return blocks;
 }
 
-function pendingBlocks(row: Pick<SlackThread, "id">, pending: Thread["pending"]): slack.Block[] {
-  const lines = pending.map(p => `*${p.summary}*${p.fields.length ? `\n${p.fields.slice(0, 8).map(([k, v]) => `${k}: ${String(v).slice(0, 200)}`).join("\n")}` : ""}`);
-  return [
-    { type: "section", text: { type: "mrkdwn", text: `:raised_hand: *Waiting for your OK*\n${lines.join("\n\n")}`.slice(0, 2900) } },
-    {
-      type: "actions",
-      elements: [
-        { type: "button", action_id: "kohda_confirm", style: "primary", text: { type: "plain_text", text: pending.length > 1 ? "Confirm all" : "Confirm" }, value: row.id },
-        { type: "button", action_id: "kohda_cancel", text: { type: "plain_text", text: "Cancel" }, value: row.id },
-      ],
-    },
+/** Changes that can't be taken back get a red button and an "are you sure?" popup. */
+const RISKY = /\b(delete|remove|cancel|archive|send|email|mail|text|sms|pay|charge|refund|publish|post|deactivate|disconnect)\b/i;
+
+/** Changes Kohda proposed, as an approval card: what it is, its details side by side, Approve / Reject. */
+export function pendingBlocks(row: Pick<SlackThread, "id">, pending: Thread["pending"]): slack.Block[] {
+  const many = pending.length > 1;
+  const blocks: slack.Block[] = [
+    { type: "header", text: { type: "plain_text", text: many ? `${pending.length} changes need your OK` : "Needs your OK" } },
   ];
+  for (const p of pending.slice(0, 10)) {
+    blocks.push({ type: "section", text: { type: "mrkdwn", text: `*${toMrkdwn(p.label || p.summary).replace(/\*/g, "")}*${p.label && p.summary && p.summary !== p.label ? `\n${toMrkdwn(p.summary)}` : ""}`.slice(0, 2900) } });
+    const fields = p.fields.slice(0, 10).map(([k, v]) => ({ type: "mrkdwn", text: `*${k.replace(/\*/g, "")}*\n${toMrkdwn(String(v)) || "–"}`.slice(0, 1900) }));
+    if (fields.length) blocks.push({ type: "section", fields });
+  }
+  const risky = pending.some(p => RISKY.test(`${p.label} ${p.summary}`));
+  const approve: slack.Block = {
+    type: "button", action_id: "kohda_confirm", style: risky ? "danger" : "primary", value: row.id,
+    text: { type: "plain_text", text: many ? "Approve all" : "Approve" },
+  };
+  if (risky) {
+    approve.confirm = {
+      title: { type: "plain_text", text: "Are you sure?" },
+      text: { type: "mrkdwn", text: `This can't be undone:\n${pending.map(p => `•  ${toMrkdwn(p.label || p.summary).replace(/\*/g, "")}`).join("\n")}`.slice(0, 300) },
+      confirm: { type: "plain_text", text: "Yes, do it" },
+      deny: { type: "plain_text", text: "Not yet" },
+      style: "danger",
+    };
+  }
+  blocks.push({ type: "actions", elements: [approve, { type: "button", action_id: "kohda_cancel", value: row.id, text: { type: "plain_text", text: "Reject" } }] });
+  return blocks;
+}
+
+/** The card after a click: its details stay, the buttons become who decided and when. */
+export function decidedBlocks(blocks: slack.Block[] | undefined, outcome: string): slack.Block[] {
+  const kept = (blocks ?? []).filter(b => b.type !== "actions");
+  return [...kept, { type: "context", elements: [{ type: "mrkdwn", text: outcome }] }];
 }
 
 // ---- Asking Kohda -----------------------------------------------------------------------------------------
@@ -237,26 +315,56 @@ async function attachmentsOf(user: HubUser, files: slack.SlackFile[] = []) {
 
 const failure = (e: unknown) => (e instanceof HttpError ? e.message : "something went wrong.");
 
-/** One turn with Kohda: the loader message becomes the answer; changes to confirm get their own message. */
-async function turn(row: SlackThread, user: HubUser, run: (who: Parameters<typeof kohdaAs>[0], onEvent: (e: KohdaEvent) => void) => Promise<Thread>) {
+/** The 👀 / ✅ / ⚠️ on the person's message (skipped when the app wasn't given reactions:write). */
+async function mark(channel: string, ts: string | undefined, from: string | null, to: string) {
+  if (!ts) return;
+  if (from) await slack.react(channel, ts, from, true).catch(() => undefined);
+  await slack.react(channel, ts, to).catch(() => undefined);
+}
+
+/** Pictures Kohda made, posted into the thread (the Hub link only if Slack won't take them). */
+async function postImages(row: SlackThread, user: HubUser, images: NonNullable<Reply["images"]>) {
+  let missed = 0;
+  for (const img of images.slice(0, 5)) {
+    try {
+      if (!img.id || !config.storage.isConfigured) throw new Error("no file");
+      const { body } = await readUpload(user, img.id, { maxBytes: MAX_FILE, types: /^image\//, what: "image" });
+      if (!(await slack.uploadToThread(row.channel, row.threadTs, { name: img.name || "image.png", bytes: body, title: img.name }))) missed++;
+    } catch {
+      missed++;
+    }
+  }
+  if (missed) await slack.post(row.channel, row.threadTs, `Made ${missed === 1 ? "an image" : `${missed} images`}: <${config.appUrl}|open Kohda in the Hub> to see and download.`);
+}
+
+/** One turn with Kohda: the loader message becomes the answer; changes to confirm get their own message.
+ * msgTs: the person's message, which gets 👀 while Kohda works, then ✅ or ⚠️. */
+async function turn(row: SlackThread, user: HubUser, run: (who: Parameters<typeof kohdaAs>[0], onEvent: (e: KohdaEvent) => void) => Promise<Thread>, msgTs?: string) {
+  await mark(row.channel, msgTs, null, "eyes");
   const statusTs = await slack.post(row.channel, row.threadTs, `${LOADER} Thinking…`);
   const live = progress(row.channel, statusTs);
   try {
     const thread = await asUser(user, row.channel, who => run(who, e => live.onEvent(e)));
     live.stop();
-    const reply = [...thread.messages].reverse().find((m): m is Reply => m.role === "assistant");
-    const blocks = answerBlocks(row, reply ?? { role: "assistant", text: "", steps: [] });
-    const text = (reply?.text || "Done.").slice(0, 300);
-    if (statusTs) await slack.update(row.channel, statusTs, text, blocks);
-    else await slack.post(row.channel, row.threadTs, text, blocks);
+    const reply = [...thread.messages].reverse().find((m): m is Reply => m.role === "assistant") ?? { role: "assistant", text: "", steps: [] };
+    const text = (reply.text || "Done.").slice(0, 300);
+    // Rich blocks first; if Slack refuses them (a table it doesn't like), the same answer as plain text.
+    const shown = statusTs ? await slack.update(row.channel, statusTs, text, answerBlocks(row, reply)) : !!(await slack.post(row.channel, row.threadTs, text, answerBlocks(row, reply)));
+    if (!shown) {
+      if (statusTs) await slack.update(row.channel, statusTs, text, answerBlocks(row, reply, false));
+      else await slack.post(row.channel, row.threadTs, text, answerBlocks(row, reply, false));
+    }
+    if (reply.images?.length) await postImages(row, user, reply.images);
     if (thread.pending.length) await slack.post(row.channel, row.threadTs, "Waiting for your OK", pendingBlocks(row, thread.pending));
     if (thread.id !== row.kohdaThreadId) await save(row, { kohdaThreadId: thread.id });
+    await mark(row.channel, msgTs, "eyes", "white_check_mark");
   } catch (e) {
     live.stop();
     logger.warn("slack: Kohda answer failed", { error: String((e as Error)?.message ?? e).slice(0, 300) });
     const text = `:warning: I couldn't answer: ${failure(e)}`;
     if (statusTs) await slack.update(row.channel, statusTs, text);
     else await slack.post(row.channel, row.threadTs, text);
+    await mark(row.channel, msgTs, "eyes", "warning");
     // A chat Kohda no longer has (deleted in the Hub): the next message starts a new one.
     if (e instanceof HttpError && e.status === 404) await save(row, { kohdaThreadId: null });
   }
@@ -278,29 +386,30 @@ export async function startChat(user: HubUser, e: { channel: string; user: strin
 }
 
 /** A message in a Kohda conversation thread. */
-export async function chatReply(row: SlackThread, user: HubUser, text: string, files?: slack.SlackFile[]) {
+export async function chatReply(row: SlackThread, user: HubUser, text: string, files?: slack.SlackFile[], msgTs?: string) {
   if (!kohdaEnabled()) return void (await slack.post(row.channel, row.threadTs, NO_KOHDA));
   const attachments = await attachmentsOf(user, files);
   const question = text || (attachments.length ? "Here's a file." : "");
   if (!question) return;
   await turn(row, user, (who, onEvent) =>
-    kohdaAs<Thread>(who, "POST", "/ask", { text: question.slice(0, 4000), ...(row.kohdaThreadId ? { threadId: row.kohdaThreadId } : {}), ...(attachments.length ? { attachments } : {}) }, onEvent));
+    kohdaAs<Thread>(who, "POST", "/ask", { text: question.slice(0, 4000), ...(row.kohdaThreadId ? { threadId: row.kohdaThreadId } : {}), ...(attachments.length ? { attachments } : {}) }, onEvent), msgTs);
 }
 
 /** Confirm / Cancel on a change Kohda proposed, or one of its reply buttons. */
-export async function chatAction(row: SlackThread, user: HubUser, actionId: string, value: string, message?: { channel?: string; ts?: string; text?: string }) {
+export async function chatAction(row: SlackThread, user: HubUser, actionId: string, value: string, message?: { channel?: string; ts?: string; text?: string; blocks?: slack.Block[] }) {
   if (!row.kohdaThreadId) return;
+  const when = () => `<!date^${Math.floor(Date.now() / 1000)}^{time}|${new Date().toISOString().slice(11, 16)} UTC>`;
   const close = async (outcome: string) => {
-    if (message?.channel && message.ts) await slack.update(message.channel, message.ts, outcome, [{ type: "section", text: { type: "mrkdwn", text: outcome } }]);
+    if (message?.channel && message.ts) await slack.update(message.channel, message.ts, outcome.replace(/<[^>]+>/g, "").trim(), decidedBlocks(message.blocks, outcome));
   };
   if (actionId === "kohda_confirm") {
-    await close(`:white_check_mark: Confirmed by ${user.name}.`);
+    await close(`:white_check_mark: Approved by *${user.name}* · ${when()}`);
     return turn(row, user, (who, onEvent) => kohdaAs<Thread>(who, "POST", `/threads/${encodeURIComponent(row.kohdaThreadId!)}/confirm`, undefined, onEvent));
   }
   if (actionId === "kohda_cancel") {
     try {
       await asUser(user, row.channel, who => kohdaAs(who, "POST", `/threads/${encodeURIComponent(row.kohdaThreadId!)}/cancel`));
-      await close(`Cancelled by ${user.name}. Nothing was changed.`);
+      await close(`:x: Rejected by *${user.name}* · ${when()}. Nothing was changed.`);
     } catch (e) {
       await slack.post(row.channel, row.threadTs, `:warning: Couldn't cancel: ${failure(e)}`);
     }
