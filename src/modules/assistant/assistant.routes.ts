@@ -16,7 +16,8 @@
 //   POST   /assistant/admin/voice { assetId, name, consent }  → starts making it from an uploaded recording
 //   DELETE /assistant/admin/voice      read aloud goes back to the default voice
 //   DELETE /assistant/threads/:id
-//   POST   /assistant/listen { language? } → { url }   (single-use ElevenLabs live-transcription socket for the mic)
+//   POST   /assistant/listen { language? } → { url }   (single-use ElevenLabs live-transcription socket for the mic, in one of
+//                                                     their preferred languages: the one asked for if it's theirs, else the main one)
 //   POST   /assistant/speak { text }  → audio/mpeg (an answer read aloud)
 //   GET    /assistant/uploads/:id/content  → an image the person attached or Kohda made (theirs only), for the chat and Kohda
 //   GET    /assistant/uploads/:id/file     → a document the person attached (PDF, Word, Excel, CSV, text; theirs only), for Kohda to read
@@ -38,7 +39,7 @@ import * as images from "./assistant.images.js";
 import { HttpError } from "../../utils/http-error.js";
 
 const id = z.string().uuid();
-const listenBody = z.object({ language: z.enum(voice.LISTEN_LANGUAGES).default("auto") });
+const listenBody = z.object({ language: z.string().max(10).optional() }); // checked against their preferred languages
 const speakBody = z.object({ text: z.string().trim().min(1).max(8000) });
 // Files the person attached in the chat, already uploaded (POST /assistant/uploads, assistant.uploads.ts): Kohda only gets their ids.
 const attachment = z.object({
@@ -125,7 +126,7 @@ assistantRoutes.get("/uploads/:id/file", async (req, res) => {
     "Content-Disposition": "attachment", "Content-Security-Policy": "default-src 'none'; sandbox" }).send(body);
 });
 assistantRoutes.post("/images", async (req, res) => { res.status(201).json(await images.makeImage(req.user!, images.imageBody.parse(req.body))); });
-assistantRoutes.post("/listen", async (req, res) => { res.json(await voice.listenSession(listenBody.parse(req.body ?? {}).language)); });
+assistantRoutes.post("/listen", async (req, res) => { res.json(await voice.listenSession(req.user!, listenBody.parse(req.body ?? {}).language)); });
 assistantRoutes.post("/speak", async (req, res) => {
   const audio = await voice.speak(speakBody.parse(req.body).text);
   res.set("Content-Type", "audio/mpeg").send(audio);

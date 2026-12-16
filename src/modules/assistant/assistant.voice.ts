@@ -13,6 +13,8 @@ import { enqueue } from "../jobs/job.service.js";
 import { deleteVoiceAt, fishSpeak, getPlatformVoice, REEL_CLONE, savePlatformVoice } from "../reel-studio/reel-voice.js";
 import { reelAssets } from "../reel-studio/reel.model.js";
 import { scribeSessionUrl } from "../voice-fill/voice-fill.service.js";
+import { cleanLanguages, type LanguageCode } from "../../shared/languages.js";
+import { findUserById } from "../users/user.repository.js";
 
 const MAX_SPOKEN = 2500;
 
@@ -24,14 +26,24 @@ function key(): string {
   return k;
 }
 
-/** What the person speaks (the chat's language button). "auto" lets ElevenLabs detect it, which tends to write spoken
- *  Urdu in Hindi letters; picking Urdu keeps it in Urdu. */
-export const LISTEN_LANGUAGES = ["auto", "en", "ur", "hi"] as const;
-export type ListenLanguage = (typeof LISTEN_LANGUAGES)[number];
+/** ElevenLabs' code where it differs from ours (Tagalog is listed as Filipino). */
+const SCRIBE_CODE: Partial<Record<LanguageCode, string>> = { tl: "fil" };
 
-/** A single-use WebSocket URL for the mic button. */
-export const listenSession = (language: ListenLanguage = "auto") =>
-  scribeSessionUrl(key(), { languageCode: language === "auto" ? undefined : language, vadSilenceSeconds: 1.2 });
+/** What the mic may transcribe, from the person's preferred languages (Settings › Profile), main first:
+ *  - one picked on the chat's language button (if it's theirs): only that language;
+ *  - otherwise: ElevenLabs detects the language, but only among theirs (secondary_languages). Open detection could
+ *    write anything, e.g. spoken Urdu in Hindi letters; with Urdu chosen and Hindi not, it stays Urdu. */
+export function listenLanguages(asked: string | undefined, preferred: readonly string[] | null | undefined): LanguageCode[] {
+  const mine = cleanLanguages(preferred);
+  const picked = mine.find(code => code === asked);
+  return picked ? [picked] : mine;
+}
+
+/** A single-use WebSocket URL for the mic button, limited to the person's preferred languages. */
+export async function listenSession(user: AuthUser, asked?: string) {
+  const [main, ...others] = listenLanguages(asked, (await findUserById(user.id))?.preferredLanguages).map(c => SCRIBE_CODE[c] ?? c);
+  return scribeSessionUrl(key(), { languageCode: main, secondaryLanguages: others, vadSilenceSeconds: 1.2 });
+}
 
 /** The usual (fast, half-price) model can't speak Urdu, so text in Urdu script is read by Eleven v3. */
 const URDU_TTS_MODEL = "eleven_v3";

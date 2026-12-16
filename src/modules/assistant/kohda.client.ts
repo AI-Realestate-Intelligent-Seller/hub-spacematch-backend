@@ -5,6 +5,8 @@ import type { Request, Response as ExpressResponse } from "express";
 import { config } from "../../config/index.js";
 import { HttpError } from "../../utils/http-error.js";
 import { logger } from "../../utils/logger.js";
+import { cleanLanguages } from "../../shared/languages.js";
+import { findUserById } from "../users/user.repository.js";
 
 const FORWARD = ["cookie", "authorization", "x-spacematch-client"];
 const b64 = (value: unknown) => Buffer.from(JSON.stringify(value)).toString("base64url");
@@ -27,8 +29,19 @@ function whoOf(req: Request): Who {
   return { user: req.user!, forward, channel: "web" };
 }
 
+/** Languages they chose in Settings (main first), for Kohda to talk in. A failed lookup just means English. */
+async function languagesOf(userId: string): Promise<string[]> {
+  try {
+    return cleanLanguages((await findUserById(userId))?.preferredLanguages);
+  } catch (error) {
+    logger.warn("kohda: couldn't read preferred languages", { error: String(error) });
+    return cleanLanguages([]);
+  }
+}
+
 async function send(req: Request | Who, method: Method, path: string, body: unknown, accept: string, timeoutMs: number): Promise<Response> {
   const { user, forward, channel } = "headers" in req ? whoOf(req) : req;
+  const languages = await languagesOf(user.id);
   try {
     return await fetch(`${config.kohda.url}${path}`, {
       method,
@@ -36,7 +49,7 @@ async function send(req: Request | Who, method: Method, path: string, body: unkn
         Accept: accept,
         ...(body === undefined ? {} : { "Content-Type": "application/json" }),
         "X-Kohda-Key": config.kohda.serviceKey!,
-        "X-Kohda-User": b64({ id: user.id, name: user.name, email: user.email, role: user.role }),
+        "X-Kohda-User": b64({ id: user.id, name: user.name, email: user.email, role: user.role, languages }),
         "X-Kohda-Forward": b64(forward),
         "X-Kohda-Channel": channel ?? "web",
       },

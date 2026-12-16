@@ -1,7 +1,10 @@
 import { z } from "zod";
 import { ROLES } from "../../types/auth.js";
+import { LANGUAGE_CODES } from "../../shared/languages.js";
 
 const optionalText = (max: number) => z.string().trim().max(max).nullable().optional();
+/** Languages Kohda uses with them, first choice first (at least one). */
+const languages = z.array(z.enum(LANGUAGE_CODES, { error: "Pick languages from the list." })).min(1, "Pick at least one language.").max(LANGUAGE_CODES.length).optional();
 
 export const updateMeBody = z
   .object({
@@ -12,6 +15,7 @@ export const updateMeBody = z
     bio: optionalText(2000),
     brokerageName: optionalText(160),
     brokeragePhone: optionalText(40),
+    preferredLanguages: languages,
   })
   .strict();
 
@@ -64,6 +68,7 @@ export const onboardingBody = z
     brokerId: z.string().min(1).max(64).nullable().optional(),
     brokerageName: optionalText(160),
     brokeragePhone: optionalText(40),
+    preferredLanguages: languages,
   })
   .strict();
 

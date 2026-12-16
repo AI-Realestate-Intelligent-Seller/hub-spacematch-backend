@@ -31,7 +31,7 @@ export async function listUsers(filter: { role?: Role; status?: Status }): Promi
 
 export async function updateUser(
   id: string,
-  patch: Partial<Pick<UserRow, "name" | "phone" | "title" | "licenseNo" | "bio" | "photoKey" | "driveFolderId" | "role" | "status" | "removedAt" | "lastLoginAt" | "addedBy" | "onboardedAt" | "tourCompletedAt" | "deletionRequestedAt" | "deletionReason" | "brokerId" | "brokerStatus" | "brokerageName" | "brokeragePhone">>,
+  patch: Partial<Pick<UserRow, "name" | "phone" | "title" | "licenseNo" | "preferredLanguages" | "bio" | "photoKey" | "driveFolderId" | "role" | "status" | "removedAt" | "lastLoginAt" | "addedBy" | "onboardedAt" | "tourCompletedAt" | "deletionRequestedAt" | "deletionReason" | "brokerId" | "brokerStatus" | "brokerageName" | "brokeragePhone">>,
 ): Promise<UserRow | undefined> {
   const [row] = await getOrm().update(users).set(patch).where(eq(users.id, id)).returning();
   // Role, status, name… are in the cached signed-in user: drop it (a login time alone changes nothing there).

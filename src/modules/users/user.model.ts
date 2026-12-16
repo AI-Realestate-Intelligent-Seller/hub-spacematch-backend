@@ -32,6 +32,8 @@ export const users = pgTable(
     phone: text(),
     title: text(),
     licenseNo: text(),
+    // Languages they want the Hub (Kohda) to use with them, first choice first. Default English.
+    preferredLanguages: text().array().notNull().default(["en"]),
     bio: text(),
     photoKey: text(), // storage key of the headshot
     driveFolderId: text(), // agent's Google Drive video folder

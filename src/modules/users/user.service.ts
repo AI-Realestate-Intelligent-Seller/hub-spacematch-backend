@@ -1,5 +1,6 @@
 // Business rules for users: who may sign up, profile edits, admin changes to role/status.
 import { config } from "../../config/index.js";
+import { cleanLanguages } from "../../shared/languages.js";
 import { deleteObject, putObject, reportObjectExists, signedDownloadUrl } from "../../integrations/storage/storage.client.js";
 import { invalidateAgentDraftExports } from "../cma-builder/cma-builder.repository.js";
 import { checkEmailDomain, getLoginDomains } from "../settings/login-domains.service.js";
@@ -21,6 +22,7 @@ export function toPublicUser(u: UserRow) {
     phone: u.phone,
     title: u.title,
     licenseNo: u.licenseNo,
+    preferredLanguages: cleanLanguages(u.preferredLanguages),
     bio: u.bio,
     photoKey: u.photoKey,
     driveFolderId: u.driveFolderId,
@@ -131,10 +133,11 @@ export async function updateMe(
   actor: AuthUser,
   patch: {
     name?: string; phone?: string | null; title?: string | null; licenseNo?: string | null; bio?: string | null;
-    brokerageName?: string | null; brokeragePhone?: string | null;
+    brokerageName?: string | null; brokeragePhone?: string | null; preferredLanguages?: string[];
   },
 ): Promise<PublicUser> {
-  const user = await repo.updateUser(actor.id, patch);
+  const { preferredLanguages, ...rest } = patch;
+  const user = await repo.updateUser(actor.id, { ...rest, ...(preferredLanguages ? { preferredLanguages: cleanLanguages(preferredLanguages) } : {}) });
   if (!user) throw notFound("Your account was not found.");
   return toPublicUser(user);
 }
@@ -145,6 +148,7 @@ export async function completeOnboarding(
   input: {
     name: string; phone: string; title?: string | null; licenseNo: string; bio?: string | null;
     accountType?: "agent" | "broker"; brokerId?: string | null; brokerageName?: string | null; brokeragePhone?: string | null;
+    preferredLanguages?: string[];
   },
 ): Promise<PublicUser> {
   if (input.name.trim().split(/\s+/).length < 2) throw badRequest("Add your first and last name.");
@@ -158,6 +162,7 @@ export async function completeOnboarding(
     title: input.title?.trim() || null,
     licenseNo: input.licenseNo.trim(),
     bio: input.bio?.trim() || null,
+    ...(input.preferredLanguages ? { preferredLanguages: cleanLanguages(input.preferredLanguages) } : {}),
     brokerageName: input.brokerageName?.trim() || me.brokerageName || null,
     brokeragePhone: input.brokeragePhone?.trim() || me.brokeragePhone || null,
     onboardedAt: new Date(),

@@ -34,7 +34,8 @@ export async function startSession(actor: AuthUser, input: SessionInput): Promis
 }
 
 /** A single-use WebSocket URL for ElevenLabs live transcription (also used by Jarvis's mic button). */
-export async function scribeSessionUrl(key: string, input: SessionInput): Promise<{ url: string }> {
+/** `secondaryLanguages` (the chat mic): with languageCode, detection only chooses among these languages. */
+export async function scribeSessionUrl(key: string, input: SessionInput & { secondaryLanguages?: string[] }): Promise<{ url: string }> {
   let res: Response;
   try {
     res = await fetch(`${ELEVEN}/v1/single-use-token/realtime_scribe?max_session_duration_seconds=${MAX_SESSION_SECONDS}`, {
@@ -65,6 +66,7 @@ export async function scribeSessionUrl(key: string, input: SessionInput): Promis
     vad_silence_threshold_secs: String(input.vadSilenceSeconds ?? 1.2),
   });
   if (input.languageCode) q.set("language_code", input.languageCode);
+  for (const code of input.secondaryLanguages ?? []) q.append("secondary_languages", code);
   for (const term of input.keyterms ?? []) q.append("keyterms", term);
   return { url: `wss://api.elevenlabs.io/v1/speech-to-text/realtime?${q}` };
 }
