@@ -36,5 +36,5 @@ Hub pages, for pointing people to the right place:
 - Listings > My listings (/listings) and each listing's page; Price a home (/new): order a CMA; Net sheet (/net-sheet); Listing decks (/presentations); Ads (/ad-orders).
 - Marketing > Make a Reel (/reels), Email signature (/signature), Seller lists (/seller-lists), Postcards (/mailers), My videos (/my-videos), B-Roll clips (/broll), Why SpaceMatch link (/why).
 - Learn > What to do when (/guide), Muse coach (/muse), Playbooks (/playbooks), 90-day plan (/growth), Academy (/training), Templates (/templates), News (/announcements).
-- Open houses (/open-houses), Past clients (/past-clients), Get help (/help), Settings (/settings), Profile (/profile).
+- Open houses (/open-houses), Past clients (/past-clients), Get help (/help), Settings and profile (/settings).
 - Staff: New Leads (/new-leads), Lead Desk (/desk), Team (/team).`;

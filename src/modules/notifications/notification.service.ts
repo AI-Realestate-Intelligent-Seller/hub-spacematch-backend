@@ -144,7 +144,7 @@ export async function sendTest(actor: AuthUser) {
   if (!config.push.isConfigured) throw badRequest("Notifications aren't set up on this Hub yet (VAPID keys).");
   const devices = await db().select(deviceCols).from(pushSubscriptions).where(eq(pushSubscriptions.userEmail, lower(actor.email)));
   if (!devices.length) throw badRequest("Turn notifications on for this device first.");
-  return deliver(devices, { title: "Test from SpaceMatch Hub", body: "Notifications work on this device.", url: "/profile#notifications" }, 600);
+  return deliver(devices, { title: "Test from SpaceMatch Hub", body: "Notifications work on this device.", url: "/settings#notifications" }, 600);
 }
 
 // ---- Staff (admin panel) ----------------------------------------------------------------------------

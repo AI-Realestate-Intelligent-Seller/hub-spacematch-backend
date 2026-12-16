@@ -111,7 +111,7 @@ export function connectUrl(actor: AuthUser) {
 
 /** dotloop sends the agent back here. Returns where to send the browser next (Settings, with a result). */
 export async function handleCallback(actor: AuthUser, query: Record<string, unknown>): Promise<string> {
-  const back = (result: string) => `${config.appUrl}/profile?app=dotloop&dotloop=${result}`;
+  const back = (result: string) => `${config.appUrl}/settings?app=dotloop&dotloop=${result}`;
   if (!config.dotloop.isConfigured || !config.auth.secret) return back("not-configured");
   if (!checkState(query.state, actor.id)) return back("expired");
   if (query.error || typeof query.code !== "string") return back("cancelled");

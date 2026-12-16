@@ -181,7 +181,7 @@ export async function connect(actor: AuthUser, apiKey: string, feeMode: FeeMode)
   try {
     const s = await stripe(key, "POST", "/checkout/sessions", sessionParams({
       code: "HUB-CHECK", label: "SpaceMatch Hub connection check (not a real order)", amountCents: 100, feeCents: feeMode === "agent" ? 3 : 0,
-      agentEmail: "", agentName: actor.name || actor.email, kind: "check", refId: "check", backPath: "/profile",
+      agentEmail: "", agentName: actor.name || actor.email, kind: "check", refId: "check", backPath: "/settings",
     }));
     if (!s.id || !s.url) throw new Error("Stripe didn't return a payment page for the test. Try again.");
     await stripe(key, "POST", `/checkout/sessions/${s.id}/expire`).catch(() => null);
