@@ -3,7 +3,8 @@ import type { Request, Response } from "express";
 import type { AuthUser } from "../../types/auth.js";
 import { unauthorized } from "../../utils/http-error.js";
 import * as service from "./vendor.service.js";
-import { moderateBody, rateBody, vendorBody, vendorIdParams } from "./vendor.validation.js";
+import { proContact as unlockPro } from "./pro-contact.service.js";
+import { moderateBody, proContactBody, rateBody, vendorBody, vendorIdParams } from "./vendor.validation.js";
 
 function actor(req: Request): AuthUser {
   if (!req.user) throw unauthorized();
@@ -41,4 +42,9 @@ export async function rate(req: Request, res: Response) {
 
 export async function publicPros(req: Request, res: Response) {
   res.json({ items: await service.publicPros() });
+}
+
+export async function proContact(req: Request, res: Response) {
+  res.setHeader("Cache-Control", "no-store");
+  res.json(await unlockPro(proContactBody.parse(req.body)));
 }

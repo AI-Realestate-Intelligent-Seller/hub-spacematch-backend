@@ -101,8 +101,9 @@ const AFFECTS: Record<string, readonly string[]> = {
   notifications: [],
   // public routes: /public/<x> writes belong to these resources
   reviews: ["market-me"], appointments: ["desk", "today"], "public-mailers": ["mailers", "seller-lists"],
+  "public-pros": ["forms", "today"], // a website pro request is a new inbox lead
 };
-const PUBLIC_RESOURCE: Record<string, string> = { reviews: "reviews", appointments: "appointments", mailers: "public-mailers", why: "why", roster: "team", pros: "vendors" };
+const PUBLIC_RESOURCE: Record<string, string> = { reviews: "reviews", appointments: "appointments", mailers: "public-mailers", why: "why", roster: "team", pros: "vendors", "pro-contact": "public-pros" };
 
 /** Writes that change nothing a cached page shows (beacons, push sign-ups). */
 const NO_INVALIDATE = [

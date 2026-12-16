@@ -1,10 +1,10 @@
 // The Coding desk in Slack. A Hub admin mentions the bot (or DMs it) with a change:
 //   1. the request (plus the thread's earlier messages and any screenshots) becomes a task draft (Gemini, as Voice);
 //   2. the AI plans it (coding.plan.ts); the bot's "on it" message shows progress, then the plan is posted with
-//      "Build it" / "Cancel" buttons. A reply in the thread changes the request and plans again;
+//      "Build it" / "Cancel" buttons. Mentioning the bot in the thread (any reply in a DM) changes the request and plans again;
 //   3. "Build it" (or "ok build") starts the Coding desk task with that plan;
-//   4. the task's news (ready to preview, needs you, live) is posted in the thread; replies ask for changes;
-//   5. "Approve" / "Reject" on the ready message (or a reply "approve" / "reject") finish it, as in the Hub.
+//   4. the task's news (ready to preview, needs you, live) is posted in the thread; mentions ask for changes;
+//   5. "Approve" / "Reject" on the ready message (or mentioning the bot with "approve" / "reject") finish it, as in the Hub.
 //      The buttons carry the commits that were announced, so a newer version is never approved unseen;
 //      a task that changes the database is approved only with the button, which asks to confirm that.
 // Anything that isn't a change to the Hub (a question, "summarize my emails", a lookup) goes to Kohda instead,
@@ -107,7 +107,7 @@ function planBlocks(t: SlackThread, plan: string, costCents: number): slack.Bloc
   return [
     { type: "header", text: { type: "plain_text", text: `Plan: ${t.title}`.slice(0, 150) } },
     ...planMrkdwn(plan).map(text => ({ type: "section", text: { type: "mrkdwn", text } })),
-    { type: "context", elements: [{ type: "mrkdwn", text: `Planning cost ${dollars(costCents)}, counted in the task's ${dollars(DEFAULT_BUDGET)} budget. Reply in this thread to change something; I'll update the plan.` }] },
+    { type: "context", elements: [{ type: "mrkdwn", text: `Planning cost ${dollars(costCents)}, counted in the task's ${dollars(DEFAULT_BUDGET)} budget. Mention me in this thread to change something; I'll update the plan.` }] },
     {
       type: "actions",
       elements: [
@@ -175,16 +175,25 @@ const said = (e: unknown, fallback: string) => (e instanceof HttpError ? e.messa
 
 // ---- Events -------------------------------------------------------------------------------------------------
 
-/** A mention, a DM, or a reply in one of our threads. */
+/**
+ * Is this event addressed to the bot? Channels: only an @mention (app_mention), in threads too, since
+ * people talk to each other there. (A mention also arrives as a plain message event: skipped, the
+ * app_mention copy handles it.) DMs: every message, mentioned or not; Slack sends no app_mention there.
+ */
+export function isForMe(e: Pick<SlackEvent, "type" | "channel_type">): boolean {
+  if (e.type === "app_mention") return e.channel_type !== "im";
+  return e.type === "message" && e.channel_type === "im";
+}
+
+/** A mention (channels: the only way in, threads too) or a DM. */
 export async function handleEvent(e: SlackEvent) {
   if (!e.channel || !e.user || !e.ts || e.bot_id || (e.subtype && e.subtype !== "file_share")) return;
   if (e.type !== "app_mention" && e.type !== "message") return;
-  const me = await slack.botUserId();
-  if (e.type === "message" && me && (e.text ?? "").includes(`<@${me}>`)) return; // the app_mention event handles it
+  if (!isForMe(e)) return;
   const dm = e.channel_type === "im";
   const root = e.thread_ts ?? e.ts;
   const thread = await findThread(e.channel, root);
-  if (e.type === "message" && !thread && !(dm && !e.thread_ts)) return; // ordinary chatter
+  if (dm && e.thread_ts && !thread) return;
   const text = stripMentions(e.text ?? "");
   const user = await hubUserFor(e.user);
   if (!user) {
@@ -268,7 +277,7 @@ async function plan(t: SlackThread, actor: AuthUser, again: boolean) {
     return await save(t, { state: "planning", sessionId: started.sessionId, planFile: started.file, plan: null, error: null, planTs: null, statusTs });
   } catch (e) {
     const why = said(e, "The plan couldn't be started.");
-    await slack.post(t.channel, t.threadTs, `I couldn't start the plan: ${why}\nReply *try again*, or reply with more details.`);
+    await slack.post(t.channel, t.threadTs, `I couldn't start the plan: ${why}\nMention me with *try again*, or with more details.`);
     return save(t, { state: "failed", error: why });
   }
 }
@@ -277,7 +286,7 @@ async function reply(t: SlackThread, actor: AuthUser, text: string, e: SlackEven
   const intent = intentOf(text);
   switch (t.state) {
     case "planning":
-      await slack.post(t.channel, t.threadTs, "I'm still writing the plan. Once it's posted, reply with changes and I'll update it.");
+      await slack.post(t.channel, t.threadTs, "I'm still writing the plan. Once it's posted, mention me with your changes and I'll update it.");
       return;
     case "cancelled":
       await slack.post(t.channel, t.threadTs, "This request was cancelled. Mention me in a new message to ask for something else.");
@@ -338,7 +347,7 @@ async function taskReply(t: SlackThread, actor: AuthUser, text: string, intent: 
   if (intent === "approve") return approveTask(t, actor, task, null);
   if (intent === "reject") return rejectTask(t, actor, task);
   if (intent === "cancel") {
-    await slack.post(t.channel, t.threadTs, `To throw this task away, reply *reject* (or press *Reject* on the ready message). ${open}.`);
+    await slack.post(t.channel, t.threadTs, `To throw this task away, mention me with *reject* (or press *Reject* on the ready message). ${open}.`);
     return;
   }
   if (task.status === "live" || task.status === "rejected") {
@@ -346,7 +355,7 @@ async function taskReply(t: SlackThread, actor: AuthUser, text: string, intent: 
     return;
   }
   if (task.status === "working" || task.status === "checking" || task.status === "deploying") {
-    await slack.post(t.channel, t.threadTs, "The AI is still on it. I'll post here when it's ready; reply then to ask for changes.");
+    await slack.post(t.channel, t.threadTs, "The AI is still on it. I'll post here when it's ready; mention me then to ask for changes.");
     return;
   }
   if (!text) return;
@@ -434,7 +443,7 @@ function readyBlocks(t: SlackThread, task: CodingTask): slack.Block[] {
         },
       ],
     },
-    { type: "context", elements: [{ type: "mrkdwn", text: "Or reply in this thread to ask for changes." }] },
+    { type: "context", elements: [{ type: "mrkdwn", text: "Or mention me in this thread to ask for changes." }] },
   ];
 }
 
@@ -525,7 +534,7 @@ async function followPlan(t: SlackThread) {
   } catch (e) {
     if (e instanceof HttpError && (e.status === 404 || e.status === 409)) {
       await save(t, { state: "failed", error: e.message });
-      await slack.post(t.channel, t.threadTs, `The plan was lost: ${e.message} Reply *try again*.`);
+      await slack.post(t.channel, t.threadTs, `The plan was lost: ${e.message} Mention me with *try again*.`);
     }
     return; // Anthropic hiccup: next run
   }
@@ -533,19 +542,19 @@ async function followPlan(t: SlackThread) {
     const row = await save(t, { state: "ready", plan: s.plan });
     const planTs = await slack.post(t.channel, t.threadTs, `Plan: ${t.title}`, planBlocks(row, s.plan, s.costCents));
     await save(row, { planTs });
-    if (t.statusTs) await slack.update(t.channel, t.statusTs, `:white_check_mark: Plan ready (read ${s.filesRead} files, ${since(t.updatedAt)}). It's below: *Build it*, or reply to change something.`);
+    if (t.statusTs) await slack.update(t.channel, t.statusTs, `:white_check_mark: Plan ready (read ${s.filesRead} files, ${since(t.updatedAt)}). It's below: *Build it*, or mention me to change something.`);
     return;
   }
   if (s.stage === "failed") {
     await save(t, { state: "failed", error: s.error ?? "Planning failed." });
-    await slack.post(t.channel, t.threadTs, `I couldn't finish the plan: ${s.error ?? "planning failed."}\nReply *try again*, or reply with more details.`);
+    await slack.post(t.channel, t.threadTs, `I couldn't finish the plan: ${s.error ?? "planning failed."}\nMention me with *try again*, or with more details.`);
     if (t.statusTs) await slack.update(t.channel, t.statusTs, ":x: Planning stopped.");
     return;
   }
   if (Date.now() - t.updatedAt.getTime() > PLAN_TIMEOUT_MS) {
     await stopPlan(t.sessionId).catch(() => undefined);
     await save(t, { state: "failed", error: "Planning took too long." });
-    await slack.post(t.channel, t.threadTs, "Planning took longer than 25 minutes, so I stopped it. Reply *try again*, or make the request smaller.");
+    await slack.post(t.channel, t.threadTs, "Planning took longer than 25 minutes, so I stopped it. Mention me with *try again*, or make the request smaller.");
     return;
   }
   if (t.statusTs) await slack.update(t.channel, t.statusTs, `${LOADER} Planning (${since(t.updatedAt)}): ${s.note}${s.costCents ? ` · ${dollars(s.costCents)} so far` : ""}. I'll post the plan here.`);

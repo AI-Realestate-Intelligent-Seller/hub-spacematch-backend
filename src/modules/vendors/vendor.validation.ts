@@ -48,3 +48,12 @@ export const rateBody = z
   .strict();
 
 export type VendorInput = z.infer<typeof vendorBody>;
+
+// Public "Trusted Local Pros" unlock. Field rules (name, email or phone) are checked in pro-contact.service
+// so the website gets plain-language messages; this only bounds the sizes.
+const loose = (max: number) => z.string().max(max).optional();
+export const proContactBody = z.object({
+  id: z.string().min(1).max(120),
+  fullName: z.string().max(200),
+  email: loose(300), phone: loose(60), need: loose(2000), page: loose(500), website: loose(500),
+});

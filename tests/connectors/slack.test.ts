@@ -106,3 +106,13 @@ test("Add to Slack: the signed state, the scopes in the manifest, welcome texts,
   });
   assert.equal(currentTeam(), null);
 });
+
+test("slack: answers only when mentioned in channels (threads too), and every message in a DM", async () => {
+  const { isForMe } = await import("../../src/modules/slack/slack.flow.js");
+  assert.equal(isForMe({ type: "app_mention" }), true); // @mention in a channel or a channel thread
+  assert.equal(isForMe({ type: "message", channel_type: "channel" }), false); // plain reply in a channel thread
+  assert.equal(isForMe({ type: "message", channel_type: "group" }), false); // private channel
+  assert.equal(isForMe({ type: "message", channel_type: "im" }), true); // DM, mentioned or not
+  assert.equal(isForMe({ type: "app_mention", channel_type: "im" }), false); // never twice in a DM
+  assert.equal(isForMe({ type: "reaction_added" }), false);
+});

@@ -26,6 +26,8 @@ const EnvSchema = z.object({
   NODE_ENV: z.enum(["development", "test", "production"]).default("development"),
   PORT: z.coerce.number().int().positive().default(4000),
   CORS_ORIGINS: z.string().default("http://localhost:5173"),
+  // The company website: may call the public "Trusted Local Pros" routes only (no cookies).
+  WEBSITE_ORIGINS: z.string().default("https://spacematchinc.com,https://www.spacematchinc.com"),
   LOG_LEVEL: z.enum(["debug", "info", "warn", "error"]).default("info"),
   API_URL: z.url().default("http://localhost:4000"),
   // Public URL of the Hub web app (links in emails, e.g. "Open help requests").

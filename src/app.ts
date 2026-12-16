@@ -33,12 +33,15 @@ export function createApp(): Express {
   app.use(requestLogger);
   app.use(requestTimeout);
   app.use(createHelmetMiddleware(helmetExport));
-  app.use(
-    cors({
-      origin: config.cors.origins,
-      credentials: true, // auth cookies
-    }),
-  );
+  const hubCors = cors({
+    origin: config.cors.origins,
+    credentials: true, // auth cookies
+  });
+  // The website's "Trusted Local Pros" widget: the pros list and the contact unlock, from the
+  // company website too, never with cookies.
+  const websiteCors = cors({ origin: [...config.cors.origins, ...config.cors.website], methods: ["GET", "POST"], credentials: false });
+  const WEBSITE_PATHS = new Set(["/api/v1/public/pros", "/api/v1/public/pro-contact"]);
+  app.use((req, res, next) => (WEBSITE_PATHS.has(req.path.replace(/\/$/, "")) ? websiteCors : hubCors)(req, res, next));
   // Better Auth reads the raw body itself, so it is mounted before express.json().
   // A "View as" tab never talks to sign-in (its sign-out would end the admin's own admin-panel session).
   app.all("/api/v1/auth/{*any}", (req, res, next) => {
