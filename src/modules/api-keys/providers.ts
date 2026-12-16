@@ -147,7 +147,8 @@ export async function readOpenAiCost(adminKey: string, since: Date, fetchFn: typ
 
 /** USD spent on the Anthropic organization since `since`: one aggregated row from the cost analytics API. */
 export async function readAnthropicCost(adminKey: string, since: Date): Promise<{ costUsd: number; refreshedAt: string | null }> {
-  const { default: Anthropic } = await import("@anthropic-ai/sdk"); // loaded only when an admin key is set
+  // The named export: Vercel's build reads `default` of a dynamic import as the whole module (not constructable).
+  const { Anthropic } = await import("@anthropic-ai/sdk"); // loaded only when an admin key is set
   const client = new Anthropic({ apiKey: adminKey, timeout: TIMEOUT_MS, maxRetries: 0 });
   let cents = 0;
   let refreshedAt: string | null = null;
