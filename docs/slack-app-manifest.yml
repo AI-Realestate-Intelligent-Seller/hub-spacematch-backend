@@ -28,6 +28,8 @@ oauth_config:
       - im:read
       - im:write
       - channels:history
+      - channels:read
+      - channels:join
       - groups:history
       - users:read
       - users:read.email
@@ -37,6 +39,7 @@ settings:
     request_url: https://API_URL/api/v1/slack/events
     bot_events:
       - app_mention
+      - channel_created
       - message.im
       - message.channels
       - message.groups

@@ -4,6 +4,7 @@
   "description": "SpaceMatch Agent Hub API (Express, modular monolith)",
   "main": "dist/server.js",
   "scripts": {
+    "slack:sync-channels": "tsx src/cli/slack-sync-channels.ts",
     "dev": "tsx watch --include .env src/server.ts",
     "build": "tsc -p tsconfig.json",
     "vercel-build": "npm run build && node dist/cli/migrate.js --preview",

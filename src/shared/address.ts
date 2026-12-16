@@ -106,6 +106,10 @@ export function normalizeAddressFields<T extends AddressParts>(a: T): T {
   };
 }
 
+/** Every US state (and DC, PR) by its 2-letter code. An address without one is assumed to be in Illinois. */
+const US_STATES = new Set(("AL AK AZ AR CA CO CT DE DC FL GA HI ID IL IN IA KS KY LA ME MD MA MI MN MS MO MT NE NV NH NJ NM NY NC ND OH OK OR PA PR RI SC SD TN TX UT VT VA WA WV WI WY").split(" "));
+export const isUsState = (code: string | undefined) => !!code && US_STATES.has(code.toUpperCase());
+
 /** Free-text address ("950 michigan ave, evanston il 60202") → "950 Michigan Ave, Evanston, IL 60202". */
 export function formatFreeAddress(raw: string): string {
   const s = (raw ?? "").trim().replace(/\s+/g, " ");
@@ -113,7 +117,7 @@ export function formatFreeAddress(raw: string): string {
   const zip = s.match(/\b(\d{5})(?:-\d{4})?\s*$/)?.[1];
   let rest = zip ? s.replace(/[,\s]*\d{5}(?:-\d{4})?\s*$/, "") : s;
   const st = rest.match(/[,\s]+([A-Za-z]{2})\.?\s*$/);
-  const state = st && st[1] && /^(il|in|wi|mi|ia|mo|fl|ny|ca|tx)$/i.test(st[1]) ? st[1].toUpperCase() : undefined;
+  const state = st && isUsState(st[1]) ? st[1]!.toUpperCase() : undefined;
   if (state) rest = rest.slice(0, st!.index);
   const parts = rest.split(",").map(p => p.trim()).filter(Boolean);
   const street = parts.shift() ?? "";

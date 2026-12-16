@@ -1,7 +1,7 @@
 // Seller Launch Portal business rules (was convex/listings.ts + convex/suggestions.ts).
 // Agents manage their own listings; admins and ops see and manage every listing.
 // Sellers read a private /s/:token page with no login (see the portal functions at the bottom).
-import { formatFreeAddress } from "../../shared/address.js";
+import { formatFreeAddress, isUsState } from "../../shared/address.js";
 import { diffListing, recordListingChanges } from "../morning-report/morning-report.changes.js";
 import { isBrokerOf } from "../broker/broker.service.js";
 import { addressKey, LAUNCH_STEPS, weekOf } from "../../shared/launch-steps.js";
@@ -521,7 +521,7 @@ function splitListingAddress(address: string) {
   const zip = s.match(/\b(\d{5})(?:-\d{4})?\s*$/)?.[1] ?? "";
   let rest = zip ? s.replace(/[,\s]*\d{5}(?:-\d{4})?\s*$/, "") : s;
   const st = rest.match(/[,\s]+([A-Za-z]{2})\.?\s*$/);
-  const known = !!st?.[1] && /^(il|in|wi|mi|ia|mo)$/i.test(st[1]);
+  const known = isUsState(st?.[1]);
   const state = known ? st![1]!.toUpperCase() : "IL";
   if (known) rest = rest.slice(0, st!.index);
   const parts = rest

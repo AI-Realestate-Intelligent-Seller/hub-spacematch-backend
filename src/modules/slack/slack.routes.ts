@@ -11,6 +11,7 @@ import { config } from "../../config/index.js";
 import { logger } from "../../utils/logger.js";
 import { handleAction, handleEvent, type SlackEvent } from "./slack.flow.js";
 import { withTeam } from "./slack.team.js";
+import { channelCreated } from "./slack.channels.js";
 import { removeWorkspace } from "./slack.workspaces.js";
 
 const FIVE_MINUTES = 5 * 60;
@@ -63,6 +64,22 @@ slackRoutes.post("/events", async (req, res) => {
   // Saving the Request URL in the Slack app: Slack sends a challenge and expects it back.
   if (body.type === "url_verification") {
     res.json({ challenge: body.challenge });
+    return;
+  }
+  // Membership is idempotent. Allow Slack to retry transient lookup or join failures.
+  if (body.type === "event_callback" && body.event?.type === "channel_created") {
+    const channel: unknown = body.event.channel;
+    const id = typeof channel === "object" && channel && "id" in channel ? channel.id : null;
+    if (body.team_id && typeof id === "string") {
+      try {
+        await channelCreated(body.team_id, id);
+      } catch (error) {
+        logger.warn("slack: auto-join failed", { team: body.team_id, channel: id, error: String(error) });
+        res.sendStatus(503);
+        return;
+      }
+    }
+    res.sendStatus(200);
     return;
   }
   // Slack retries when we're slow (> 3 s); the first try already handled it.

@@ -92,7 +92,7 @@ test("Add to Slack: the signed state, the scopes in the manifest, welcome texts,
   const manifest = readFileSync(new URL("../../docs/slack-app-manifest.yml", import.meta.url), "utf8");
   const bot = manifest.split("bot:")[1]!.split("settings:")[0]!.match(/- ([a-z.:_]+)/g)!.map(s => s.slice(2));
   assert.deepEqual([...bot].sort(), [...BOT_SCOPES].sort());
-  for (const e of ["app_mention", "message.im", "app_uninstalled", "tokens_revoked"]) assert.match(manifest, new RegExp(`- ${e}\\n`));
+  for (const e of ["channel_created", "app_mention", "message.im", "app_uninstalled", "tokens_revoked"]) assert.match(manifest, new RegExp(`- ${e}\\n`));
 
   assert.match(welcomeText("admin", "Michael"), /^Hi Michael.*feature:/s);
   assert.doesNotMatch(welcomeText("agent", "Sam"), /feature:/);
@@ -115,4 +115,44 @@ test("slack: answers only when mentioned in channels (threads too), and every me
   assert.equal(isForMe({ type: "message", channel_type: "im" }), true); // DM, mentioned or not
   assert.equal(isForMe({ type: "app_mention", channel_type: "im" }), false); // never twice in a DM
   assert.equal(isForMe({ type: "reaction_added" }), false);
+});
+
+test("Slack channel eligibility excludes private, archived, joined, external and incomplete channels", async () => {
+  const { eligible } = await import("../../src/modules/slack/slack.channels.js");
+  const channel = { id: "C123", is_channel: true, is_private: false, is_archived: false, is_ext_shared: false, is_pending_ext_shared: false };
+  assert.equal(eligible(channel), true);
+  for (const key of ["is_private", "is_archived", "is_member", "is_ext_shared", "is_pending_ext_shared"]) {
+    assert.equal(eligible({ ...channel, [key]: true }), false, key);
+  }
+  assert.equal(eligible({ ...channel, pending_connected_team_ids: ["T999"] }), false);
+  assert.equal(eligible({ id: "C123" }), false);
+});
+
+test("Slack auto-join verifies token workspace, checks channel metadata and paginates dry runs", async t => {
+  const { channelCreated, syncChannels } = await import("../../src/modules/slack/slack.channels.js");
+  const { currentTeam } = await import("../../src/modules/slack/slack.team.js");
+  const calls: string[] = [];
+  const channel = { id: "C123", is_channel: true, is_private: false, is_archived: false, is_ext_shared: false, is_pending_ext_shared: false };
+  const lookup = async () => "test-token";
+  t.mock.method(globalThis, "fetch", async (url: string, init: RequestInit) => {
+    const method = url.split("/").pop()!;
+    calls.push(method);
+    assert.equal(new Headers(init.headers).get("Authorization"), "Bearer test-token");
+    if (method === "auth.test") return Response.json({ ok: true, team_id: "T123" });
+    if (method === "conversations.list") return String(init.body).includes("cursor=next")
+      ? Response.json({ ok: true, channels: [channel] })
+      : Response.json({ ok: true, channels: [], response_metadata: { next_cursor: "next" } });
+    if (method === "conversations.info") return Response.json({ ok: true, channel });
+    assert.deepEqual(JSON.parse(String(init.body)), { channel: "C123" });
+    return Response.json({ ok: true });
+  });
+  await assert.rejects(channelCreated("T999", "C123", lookup), /verification failed/);
+  assert.deepEqual(calls.splice(0), ["auth.test"]);
+  await channelCreated("T123", "C123", async () => {
+    assert.equal(currentTeam(), "T123");
+    return lookup();
+  });
+  assert.deepEqual(calls.splice(0), ["auth.test", "conversations.info", "conversations.join"]);
+  assert.deepEqual(await syncChannels("T123", false, lookup), ["C123"]);
+  assert.deepEqual(calls, ["auth.test", "conversations.list", "conversations.list"]);
 });
