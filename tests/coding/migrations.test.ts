@@ -45,6 +45,11 @@ test("applying records each file like Drizzle's migrator, in order", async () =>
   assert.equal(applied[0]![0]!.hash, createHash("sha256").update(files["src/db/migrations/0047_new.sql"]!).digest("hex"));
 });
 
+test("a migration file the journal doesn't list is refused, never silently skipped", async () => {
+  const handMade = { status: "ready", repos: { backend: { base: "b", head: "h1", files: [{ path: "src/db/migrations/0049_by_hand.sql", status: "added" }] } } } as unknown as CodingTask;
+  await assert.rejects(pendingMigrations(handMade, deps(100).d), /0049_by_hand\.sql.*db:generate/);
+});
+
 test("nothing runs unless the task is ready and the files are exactly what the admin saw", async () => {
   const { d, applied } = deps(100);
   await assert.rejects(applyMigrations(task(), ["0047_new"], d), /changed since/i);

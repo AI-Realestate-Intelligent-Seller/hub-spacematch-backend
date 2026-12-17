@@ -51,6 +51,13 @@ export async function pendingMigrations(t: CodingTask, deps: MigrationDeps = liv
   const journal = await deps.readFile(`${FOLDER}/meta/_journal.json`, head);
   if (!journal) return [];
   const entries = (JSON.parse(journal) as { entries: { tag: string; when: number }[] }).entries;
+  // A migration file the task adds but never listed in the journal would be skipped by every migrator: the task
+  // would look like it needs nothing while the live database lacks its tables. Refuse it instead.
+  const listed = new Set(entries.map(e => `${FOLDER}/${e.tag}.sql`));
+  const unlisted = (t.repos.backend?.files ?? []).filter(f => f.status !== "deleted" && /^src\/db\/migrations\/[^/]+\.sql$/.test(f.path) && !listed.has(f.path));
+  if (unlisted.length) {
+    throw conflict(`The task adds ${unlisted.map(f => f.path.split("/").pop()).join(", ")} without listing it in the migration journal (made by hand, not with db:generate). Ask the Coding desk for changes: generate the migration with npm run db:generate.`);
+  }
   const last = await deps.lastApplied();
   return Promise.all(entries.filter(e => e.when > last).sort((a, b) => a.when - b.when).map(async e => {
     const sql = await deps.readFile(`${FOLDER}/${e.tag}.sql`, head);
