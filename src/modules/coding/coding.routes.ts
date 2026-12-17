@@ -12,6 +12,8 @@
 //   POST /coding/tasks/:id/budget      { budgetCents }
 //   POST /coding/tasks/:id/approve     { heads, databaseUpdated? }   merges into main → Vercel puts it live
 //   POST /coding/tasks/:id/reject
+//   GET  /coding/tasks/:id/database    → { pending: [{ name, sql }] }   migrations the live database hasn't run
+//   POST /coding/tasks/:id/database    { files } → { applied, task }  runs exactly those on the live database
 import express, { Router } from "express";
 import { z } from "zod";
 import { previewLink } from "./coding.preview.js";
@@ -37,6 +39,9 @@ codingRoutes.get("/tasks/:id", async (req, res) => void res.json(await service.g
 codingRoutes.post("/tasks/:id/changes", async (req, res) => void res.json(await service.askForChanges(req.user!, idOf(req), service.changesBody.parse(req.body).text)));
 codingRoutes.post("/tasks/:id/retry", async (req, res) => void res.json(await service.retry(idOf(req))));
 codingRoutes.post("/tasks/:id/budget", async (req, res) => void res.json(await service.raiseBudget(idOf(req), service.budgetBody.parse(req.body).budgetCents)));
+codingRoutes.get("/tasks/:id/database", async (req, res) => void res.json(await service.databaseChange(idOf(req))));
+codingRoutes.post("/tasks/:id/database", async (req, res) =>
+  void res.json(await service.applyDatabase(req.user!, idOf(req), service.filesBody.parse(req.body).files)));
 // One click into the task's preview, signed in (coding.preview.ts). to: the page to open there.
 codingRoutes.post("/tasks/:id/preview-link", async (req, res) =>
   void res.json(previewLink(req.user!, await service.loadTask(idOf(req)), typeof req.body?.to === "string" ? req.body.to : undefined)));

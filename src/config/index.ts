@@ -218,6 +218,11 @@ export const config = {
     },
   },
 
+  /** Kohda's database tool for admins (modules/admin-db): the kohda_admin login from migration 0047. */
+  adminDb: {
+    url: env.ADMIN_DB_URL,
+  },
+
   storage: {
     endpoint: env.STORAGE_S3_ENDPOINT,
     region: env.STORAGE_S3_REGION,

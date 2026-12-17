@@ -91,6 +91,12 @@ export async function pointBranch(repo: Repo, branch: string, sha: string, exist
   if (exists) await call("PATCH", repo, `/git/refs/heads/${branch}`, { sha, force: false });
   else await call("POST", repo, "/git/refs", { ref: `refs/heads/${branch}`, sha });
 }
+/** A text file at a commit (null when it isn't there). Files over 1 MB come back empty from this API: not used for those. */
+export async function readFile(repo: Repo, path: string, ref: string): Promise<string | null> {
+  const got = await call("GET", repo, `/contents/${path.split("/").map(encodeURIComponent).join("/")}?ref=${encodeURIComponent(ref)}`).catch(missing);
+  return got && typeof got.content === "string" ? Buffer.from(got.content, "base64").toString("utf8") : null;
+}
+
 export const deleteBranch = (repo: Repo, branch: string) => call("DELETE", repo, `/git/refs/heads/${branch}`).catch(missing);
 
 export async function openPull(repo: Repo, branch: string, title: string, body: string) {

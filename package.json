@@ -42,6 +42,7 @@
     "test:seller-lists": "tsx --test tests/seller-lists/*.test.ts",
     "morning-report": "node --import tsx src/cli/morning-report.ts",
     "test:morning-report": "tsx --test tests/morning-report/*.test.ts",
+    "test:admin-db": "tsx --test tests/admin-db/*.test.ts",
     "test:broker": "tsx --test tests/broker/*.test.ts",
     "test:vendors": "tsx --test tests/vendors/*.test.ts",
     "test:documents": "tsx --test tests/documents/*.test.ts",

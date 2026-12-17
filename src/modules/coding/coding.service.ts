@@ -17,6 +17,7 @@ import { notify } from "../notifications/notification.service.js";
 import * as ai from "./coding.agent.js";
 import * as github from "./coding.github.js";
 import { type CodingTask, codingTasks, type Problem, REPOS, type Repo, type RepoWork } from "./coding.model.js";
+import { applyMigrations, pendingMigrations } from "./coding.migrations.js";
 
 const MINUTE = 60_000;
 const LOCK_SECONDS = 180;
@@ -348,6 +349,23 @@ export function approvalOf(t: CodingTask) {
   };
 }
 
+/** The task's database change the live database hasn't run yet (name + SQL), for the admin or Kohda to look at. */
+export async function databaseChange(id: string) {
+  return { pending: (await pendingMigrations(await load(id))).map(({ name, sql }) => ({ name, sql })) };
+}
+
+export const filesBody = z.object({ files: z.array(z.string().regex(/^\d{4}_[\w-]+$/)).max(50) });
+
+/** Puts the task's database change on the live database, exactly the migrations the admin saw (`files`). */
+export async function applyDatabase(actor: AuthUser, id: string, files: string[]) {
+  let applied: string[] = [];
+  const task = await act(id, async t => {
+    applied = (await applyMigrations(t, files)).applied;
+    return applied.length ? save(t, { log: line(t, `Live database updated by ${actor.name}: ${applied.join(", ")}`) }) : t;
+  });
+  return { applied, task };
+}
+
 export const approve = (actor: AuthUser, id: string, input: z.infer<typeof approveBody>) => act(id, async before => {
   if (before.status !== "ready" && !(before.status === "attention" && WATCHED.includes(before.problem))) throw conflict("This task isn't waiting for approval.");
   let t = await evaluate(before); // the state right now, not what the page showed
@@ -355,7 +373,8 @@ export const approve = (actor: AuthUser, id: string, input: z.infer<typeof appro
   for (const repo of changed(t)) {
     if (input.heads[repo] !== t.repos[repo]!.head) throw conflict("The task changed since you opened it. Look at the newest preview, then approve.");
   }
-  if ((await view(t)).databaseChange && !input.databaseUpdated) throw badRequest("This task changes the database. Update the live database first, then tick the box.");
+  // Updated from the chat or the task (applyDatabase): nothing left to run, so no box to tick.
+  if ((await view(t)).databaseChange && !input.databaseUpdated && (await pendingMigrations(t)).length) throw badRequest("This task changes the database. Update the live database first, then tick the box.");
 
   t = await save(t, { approvedBy: actor.email, approvedAt: new Date(), log: line(t, `Approved by ${actor.name}`) });
   for (const repo of changed(t)) {

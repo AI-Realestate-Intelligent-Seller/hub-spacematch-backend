@@ -330,6 +330,13 @@
       "when": 1797432500688,
       "tag": "0046_preferred_languages",
       "breakpoints": true
+    },
+    {
+      "idx": 47,
+      "version": "7",
+      "when": 1797495336631,
+      "tag": "0047_kohda_admin_role",
+      "breakpoints": true
     }
   ]
 }
