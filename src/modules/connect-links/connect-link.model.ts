@@ -8,7 +8,9 @@ export const connectLinks = pgTable(
     id: text().primaryKey(),
     tokenHash: text().notNull(),
     userId: text().notNull(),
-    app: text().$type<"google-drive" | "google-calendar">().notNull(),
+    app: text().$type<"google-drive" | "google-calendar" | "google-mail">().notNull(),
+    /** Gmail links are for one listing (the one the agent named); null for the other apps. */
+    listingId: text(),
     /** Made from a Slack DM: the workspace (null = the hand-set one), so the "connected" note goes back there. */
     slackTeam: text(),
     fromSlack: text().$type<"dm">(),

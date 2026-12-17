@@ -1,11 +1,16 @@
 import { createHash, createHmac, randomBytes, timingSafeEqual } from "node:crypto";
 import { Router } from "express";
 import { z } from "zod";
+import type { Response } from "express";
 import { config } from "../../config/index.js";
+import { invalidateCache } from "../../integrations/cache/redis-cache.js";
 import { requireAuth } from "../../middlewares/auth.js";
 import { badRequest, serviceUnavailable } from "../../utils/http-error.js";
+import { logger } from "../../utils/logger.js";
+import { finishLink } from "../connect-links/connect-link.service.js";
 import { manageableListing } from "../listings/listing.service.js";
 import { getSetting, setSetting } from "../settings/setting.service.js";
+import { findActiveUser } from "../users/user.service.js";
 
 const callbackPath = "/api/v1/google-mail/callback";
 const cookieName = "hub_google_mail_state";
@@ -13,6 +18,8 @@ const ttl = 10 * 60 * 1000;
 const idSchema = z.string().regex(/^[a-zA-Z0-9_-]{1,120}$/);
 const pendingSchema = z.object({
   userId: z.string(), listingId: idSchema, state: z.string(), verifier: z.string(), expires: z.number(),
+  /** Started from a one-time connect link (connect-links module): the connect_links row id. */
+  link: z.string().optional(),
 });
 const profileSchema = z.object({ email: z.email(), email_verified: z.literal(true) });
 const settingsKey = (userId: string) => `googleMail.user.${userId}`;
@@ -26,6 +33,10 @@ function oauthConfig() {
   if (!clientId || !clientSecret || !config.auth.secret) return null;
   return { clientId, clientSecret, secret: config.auth.secret, redirectUri: redirectUri ?? `${config.appUrl}${callbackPath}` };
 }
+
+export const gmailConfigured = () => !!oauthConfig();
+/** The Gmail address this person connected (null: none yet). */
+export const connectedGmail = (userId: string) => getSetting<string | null>(settingsKey(userId), null);
 
 function pendingCookie(value: string, secret: string) {
   return createHmac("sha256", secret).update("google-mail:v1:").update(value).digest("base64url");
@@ -57,13 +68,79 @@ function composeUrl(email: string, listing: { address: string; token: string; se
   return gmail.toString();
 }
 
+/** Sets the pending cookie and sends the browser to Google's account picker (listing page button or a connect link). */
+export function startGmail(res: Response, start: { userId: string; listingId: string; link?: string }) {
+  const oauth = oauthConfig();
+  if (!oauth) throw serviceUnavailable("Google Mail is not configured.");
+  const state = randomBytes(32).toString("base64url");
+  const verifier = randomBytes(32).toString("base64url");
+  const payload = Buffer.from(JSON.stringify({ ...start, state, verifier, expires: Date.now() + ttl })).toString("base64url");
+  res.cookie(cookieName, `${payload}.${pendingCookie(payload, oauth.secret)}`, { ...cookieOptions(), maxAge: ttl });
+  const authorization = new URL("https://accounts.google.com/o/oauth2/v2/auth");
+  authorization.search = new URLSearchParams({
+    client_id: oauth.clientId, redirect_uri: oauth.redirectUri, response_type: "code",
+    scope: "openid email", prompt: "select_account", state,
+    code_challenge: createHash("sha256").update(verifier).digest("base64url"), code_challenge_method: "S256",
+  }).toString();
+  res.redirect(authorization.toString());
+}
+
+/** The Gmail address Google signed in, from the callback's code. */
+async function signedInEmail(oauth: NonNullable<ReturnType<typeof oauthConfig>>, code: string, verifier: string) {
+  const tokens = await fetch("https://oauth2.googleapis.com/token", {
+    method: "POST",
+    body: new URLSearchParams({
+      code, client_id: oauth.clientId, client_secret: oauth.clientSecret,
+      code_verifier: verifier, grant_type: "authorization_code", redirect_uri: oauth.redirectUri,
+    }),
+    signal: AbortSignal.timeout(8000),
+  });
+  if (!tokens.ok) throw new Error("Google token exchange failed");
+  const { access_token } = z.object({ access_token: z.string().min(1) }).parse(await tokens.json());
+  const profile = await fetch("https://openidconnect.googleapis.com/v1/userinfo", {
+    headers: { Authorization: `Bearer ${access_token}` }, signal: AbortSignal.timeout(8000),
+  });
+  if (!profile.ok) throw new Error("Google profile lookup failed");
+  return profileSchema.parse(await profile.json()).email;
+}
+
+async function saveEmail(userId: string, email: string, by: string) {
+  await setSetting(settingsKey(userId), email, by);
+  await invalidateCache(["google-mail"]); // GET /google-mail is cached per person
+}
+
 export const googleMailRoutes = Router();
-googleMailRoutes.use(requireAuth);
 googleMailRoutes.use((_req, res, next) => {
   res.setHeader("Cache-Control", "no-store");
   res.setHeader("Referrer-Policy", "no-referrer");
   next();
 });
+
+// Started from a one-time connect link: no Hub sign-in in this browser. The signed cookie can only have been set by
+// this server, in this browser, for this person; the listing is checked again. Ends on the "connected" page.
+// Anything else falls through to the signed-in callback below (the listing page's button).
+googleMailRoutes.get("/callback", async (req, res, next) => {
+  const oauth = oauthConfig();
+  const pending = oauth ? readPending(req.headers.cookie, oauth.secret) : null;
+  if (!oauth || !pending?.link) return next();
+  res.clearCookie(cookieName, cookieOptions());
+  if (pending.state !== req.query.state) return void res.redirect(`${config.appUrl}/connected?app=google-mail&result=expired`);
+  const link = pending.link;
+  if (req.query.error === "access_denied") return void res.redirect(await finishLink(link, "cancelled"));
+  const user = await findActiveUser(pending.userId);
+  if (typeof req.query.code !== "string" || !user) return void res.redirect(await finishLink(link, "failed"));
+  try {
+    await manageableListing(user, pending.listingId);
+    const email = await signedInEmail(oauth, req.query.code, pending.verifier);
+    await saveEmail(user.id, email, user.email);
+    res.redirect(await finishLink(link, "connected"));
+  } catch (e) {
+    logger.warn("google-mail: connect link failed", { error: String(e) });
+    res.redirect(await finishLink(link, "failed"));
+  }
+});
+
+googleMailRoutes.use(requireAuth);
 
 googleMailRoutes.get("/", async (req, res) => {
   const configured = !!oauthConfig();
@@ -86,26 +163,12 @@ googleMailRoutes.get("/callback", async (req, res) => {
 
   let email: string;
   try {
-    const tokens = await fetch("https://oauth2.googleapis.com/token", {
-      method: "POST",
-      body: new URLSearchParams({
-        code: req.query.code, client_id: oauth.clientId, client_secret: oauth.clientSecret,
-        code_verifier: pending.verifier, grant_type: "authorization_code", redirect_uri: oauth.redirectUri,
-      }),
-      signal: AbortSignal.timeout(8000),
-    });
-    if (!tokens.ok) throw new Error("Google token exchange failed");
-    const { access_token } = z.object({ access_token: z.string().min(1) }).parse(await tokens.json());
-    const profile = await fetch("https://openidconnect.googleapis.com/v1/userinfo", {
-      headers: { Authorization: `Bearer ${access_token}` }, signal: AbortSignal.timeout(8000),
-    });
-    if (!profile.ok) throw new Error("Google profile lookup failed");
-    email = profileSchema.parse(await profile.json()).email;
+    email = await signedInEmail(oauth, req.query.code, pending.verifier);
   } catch {
     res.redirect(`${back}failed`);
     return;
   }
-  await setSetting(settingsKey(req.user!.id), email, req.user!.email);
+  await saveEmail(req.user!.id, email, req.user!.email);
   res.redirect(listing.sellerEmail ? composeUrl(email, listing) : `${back}missing-seller`);
 });
 
@@ -118,15 +181,5 @@ googleMailRoutes.get("/seller/:listingId", async (req, res) => {
   const email = await getSetting<string | null>(settingsKey(req.user!.id), null);
   if (email && req.query.switch !== "1") { res.redirect(composeUrl(email, listing)); return; }
 
-  const state = randomBytes(32).toString("base64url");
-  const verifier = randomBytes(32).toString("base64url");
-  const payload = Buffer.from(JSON.stringify({ userId: req.user!.id, listingId, state, verifier, expires: Date.now() + ttl })).toString("base64url");
-  res.cookie(cookieName, `${payload}.${pendingCookie(payload, oauth.secret)}`, { ...cookieOptions(), maxAge: ttl });
-  const authorization = new URL("https://accounts.google.com/o/oauth2/v2/auth");
-  authorization.search = new URLSearchParams({
-    client_id: oauth.clientId, redirect_uri: oauth.redirectUri, response_type: "code",
-    scope: "openid email", prompt: "select_account", state,
-    code_challenge: createHash("sha256").update(verifier).digest("base64url"), code_challenge_method: "S256",
-  }).toString();
-  res.redirect(authorization.toString());
+  startGmail(res, { userId: req.user!.id, listingId });
 });
