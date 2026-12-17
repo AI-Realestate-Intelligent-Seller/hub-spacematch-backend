@@ -337,6 +337,13 @@
       "when": 1797495336631,
       "tag": "0047_kohda_admin_role",
       "breakpoints": true
+    },
+    {
+      "idx": 48,
+      "version": "7",
+      "when": 1797503976749,
+      "tag": "0048_vendor_notes",
+      "breakpoints": true
     }
   ]
 }

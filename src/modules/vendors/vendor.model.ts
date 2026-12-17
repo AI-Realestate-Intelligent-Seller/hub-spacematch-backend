@@ -57,6 +57,24 @@ export const vendorReviews = pgTable(
   t => [uniqueIndex("vendor_reviews_vendor_user_idx").on(t.vendorId, t.userEmail)],
 ).enableRLS();
 
+/** Admin notes on a vendor. Admins write them; anyone who can see the vendor can read them. */
+export const vendorNotes = pgTable(
+  "vendor_notes",
+  {
+    id: text().primaryKey(),
+    vendorId: text()
+      .notNull()
+      .references(() => vendors.id, { onDelete: "cascade" }),
+    note: text().notNull(),
+    authorUserId: text().references(() => users.id, { onDelete: "set null" }),
+    authorEmail: text().notNull(),
+    authorName: text().notNull(),
+    ...timestamps,
+  },
+  t => [index("vendor_notes_vendor_idx").on(t.vendorId, t.createdAt)],
+).enableRLS();
+
 export type VendorRow = typeof vendors.$inferSelect;
 export type NewVendorRow = typeof vendors.$inferInsert;
 export type VendorReviewRow = typeof vendorReviews.$inferSelect;
+export type VendorNoteRow = typeof vendorNotes.$inferSelect;

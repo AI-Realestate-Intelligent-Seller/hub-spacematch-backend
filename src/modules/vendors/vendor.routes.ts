@@ -11,6 +11,8 @@ vendorRoutes.put("/:id", c.update); //                PUT    /vendors/:id   (ful
 vendorRoutes.delete("/:id", c.remove); //             DELETE /vendors/:id
 vendorRoutes.patch("/:id/moderation", c.moderate); // PATCH  /vendors/:id/moderation (admins)
 vendorRoutes.put("/:id/rating", c.rate); //           PUT    /vendors/:id/rating
+vendorRoutes.get("/:id/notes", c.listNotes); //       GET    /vendors/:id/notes  (anyone who can see the vendor)
+vendorRoutes.post("/:id/notes", c.addNote); //        POST   /vendors/:id/notes  (admins)
 
 // /api/v1/public/pros (no login): the spacematchinc.com "Trusted Local Pros" list
 export const publicVendorRoutes = Router();

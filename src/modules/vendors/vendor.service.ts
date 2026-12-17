@@ -16,7 +16,7 @@ const canSee = (v: VendorRow, u: AuthUser) => {
 const isOwner = (v: VendorRow, u: AuthUser) => v.addedByEmail === u.email.toLowerCase();
 
 export async function listVendors(actor: AuthUser) {
-  const [all, reviews] = await Promise.all([repo.listVendors(), repo.listReviews()]);
+  const [all, reviews, noteCounts] = await Promise.all([repo.listVendors(), repo.listReviews(), repo.countNotes()]);
   const me = actor.email.toLowerCase();
   const items = all
     .filter(v => canSee(v, actor))
@@ -28,6 +28,7 @@ export async function listVendors(actor: AuthUser) {
         rating: rs.length ? rs.reduce((s, r) => s + r.rating, 0) / rs.length : null,
         myRating: rs.find(r => r.userEmail === me)?.rating ?? null,
         notes: rs.filter(r => r.note).map(r => ({ by: r.userName, note: r.note!, rating: r.rating })),
+        noteCount: noteCounts.get(v.id) ?? 0,
       };
     });
   return { viewer: viewer(actor), items };
@@ -89,6 +90,22 @@ export async function rateVendor(actor: AuthUser, id: string, rating: number, no
   // A rating without a note keeps the earlier note (same as before).
   await repo.upsertReview({ vendorId: id, userEmail: me, userName: actor.name || actor.email, rating, note: note === undefined ? (existing?.note ?? null) : note });
   return { ok: true };
+}
+
+/** Admin notes on a vendor, newest first. Anyone who can see the vendor can read them. */
+export async function listVendorNotes(actor: AuthUser, id: string) {
+  const v = await repo.findVendor(id);
+  if (!v || !canSee(v, actor)) throw notFound("Vendor not found.");
+  const items = (await repo.listNotes(id)).map(n => ({ id: n.id, note: n.note, by: n.authorName, createdAt: n.createdAt }));
+  return { items };
+}
+
+export async function addVendorNote(actor: AuthUser, id: string, note: string) {
+  if (!isAdmin(actor)) throw forbidden("Only admins can add notes to vendors.");
+  const v = await repo.findVendor(id);
+  if (!v) throw notFound("Vendor not found.");
+  const n = await repo.insertNote({ vendorId: id, note, authorUserId: actor.id, authorEmail: actor.email.toLowerCase(), authorName: actor.name || actor.email });
+  return { id: n.id, note: n.note, by: n.authorName, createdAt: n.createdAt };
 }
 
 /** Public "Trusted Local Pros" list for spacematchinc.com: no contact details, perks, notes,
