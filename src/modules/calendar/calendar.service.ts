@@ -92,6 +92,17 @@ export async function disconnect(actor: AuthUser, removeCopies = false) {
   return { disconnected: true, removed };
 }
 
+/** Account deleted: the Hub forgets their calendar (copied events stay in their Google Calendar) and its links. */
+export async function forgetUser(userEmail: string) {
+  const e = userEmail.toLowerCase();
+  const c = await findConnection(e);
+  await db().delete(calendarSyncedEvents).where(eq(calendarSyncedEvents.userEmail, e));
+  if (c) {
+    await db().delete(calendarConnections).where(eq(calendarConnections.id, c.id));
+    await revokeIfUnused(c.googleEmail, c.refreshToken);
+  }
+}
+
 /** Google revokes a whole grant (Drive included: same sign-in client) when one token is revoked: only when no other
  *  Hub connection uses that Google account. */
 async function revokeIfUnused(googleEmail: string, sealed: string) {

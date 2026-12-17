@@ -5,7 +5,8 @@ import { deleteObject, putObject, reportObjectExists, signedDownloadUrl } from "
 import { invalidateAgentDraftExports } from "../cma-builder/cma-builder.repository.js";
 import { checkEmailDomain, getLoginDomains } from "../settings/login-domains.service.js";
 import type { AuthUser } from "../../types/auth.js";
-import { badRequest, forbidden, notFound } from "../../utils/http-error.js";
+import { badRequest, forbidden, HttpError, notFound } from "../../utils/http-error.js";
+import { logger } from "../../utils/logger.js";
 import * as repo from "./user.repository.js";
 import { endViewsOf } from "./view-as.service.js";
 import type { InvitationRow, UserRow } from "./user.model.js";
@@ -390,7 +391,7 @@ export async function requestDeletion(actor: AuthUser, reason?: string): Promise
  * phone subscriptions and personal connections (Follow Up Boss, dotloop, own Drive, past clients). Team records the
  * person worked on (listings, CMAs, leads, orders) stay, still showing their name and email.
  */
-export async function deleteUserPermanently(actor: AuthUser, id: string, confirmEmail: string): Promise<{ ok: true; email: string }> {
+export async function deleteUserPermanently(actor: AuthUser, id: string, confirmEmail: string): Promise<{ ok: true; email: string; files: number; voice: boolean }> {
   const target = await repo.findUserById(id);
   if (!target) throw notFound("User not found.");
   if (target.id === actor.id) throw badRequest("You can't delete your own account.");
@@ -399,10 +400,17 @@ export async function deleteUserPermanently(actor: AuthUser, id: string, confirm
   if (confirmEmail.trim().toLowerCase() !== target.email.toLowerCase()) throw badRequest("Type their email exactly to confirm.");
   await endViewsOf(target.id, "deleted");
   await repo.deleteSessionsForUser(target.id);
-  const keys = [cmaHeadshotKey(target.id), target.photoKey?.startsWith(`headshots/${target.id}/`) ? target.photoKey : null].filter((k): k is string => !!k);
-  await Promise.all(keys.map(k => deleteObject(k).catch(() => undefined)));
+  // Their files first: if storage can't be cleaned, nothing else is deleted and the admin can try again.
+  const { deleteUserFiles } = await import("./user.files.js");
+  const removed = await deleteUserFiles({ id: target.id, email: target.email }).catch(e => {
+    logger.warn("account deletion: files not removed", { user: target.id, error: String((e as Error)?.message ?? e).slice(0, 300) });
+    throw new HttpError(502, "files_not_deleted", "Their files couldn't all be removed from storage, so the account wasn't deleted. Try again in a minute.");
+  });
+  // Their Google Calendar connection (its sign-in is revoked unless another Hub connection uses that Google account).
+  const { forgetUser } = await import("../calendar/calendar.service.js");
+  await forgetUser(target.email).catch(e => logger.warn("account deletion: calendar not disconnected", { user: target.id, error: String(e).slice(0, 200) }));
   await repo.deletePersonalData(target.id, target.email);
-  return { ok: true, email: target.email };
+  return { ok: true, email: target.email, ...removed };
 }
 
 // ---------- Welcome email ----------

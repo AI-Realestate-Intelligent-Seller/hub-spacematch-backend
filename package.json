@@ -47,7 +47,8 @@
     "test:broker": "tsx --test tests/broker/*.test.ts",
     "test:vendors": "tsx --test tests/vendors/*.test.ts",
     "test:documents": "tsx --test tests/documents/*.test.ts",
-    "test:drive": "tsx --test tests/drive/*.test.ts"
+    "test:drive": "tsx --test tests/drive/*.test.ts",
+    "test:users": "tsx --test tests/users/*.test.ts"
   },
   "license": "UNLICENSED",
   "type": "module",

@@ -1,6 +1,6 @@
 // File storage through the S3 API (Supabase Storage today, Cloudflare R2 possible later).
 // Modules never import the AWS SDK directly; they use this adapter.
-import { CopyObjectCommand, DeleteObjectCommand, GetObjectCommand, HeadBucketCommand, HeadObjectCommand, PutObjectCommand, S3Client } from "@aws-sdk/client-s3";
+import { CopyObjectCommand, DeleteObjectCommand, GetObjectCommand, HeadBucketCommand, HeadObjectCommand, ListObjectsV2Command, PutObjectCommand, S3Client } from "@aws-sdk/client-s3";
 import { getSignedUrl } from "@aws-sdk/s3-request-presigner";
 import { config } from "../../config/index.js";
 import { serviceUnavailable } from "../../utils/http-error.js";
@@ -90,6 +90,25 @@ export async function stableDownloadUrl(key: string, expiresInSeconds: number): 
 
 export async function deleteObject(key: string): Promise<void> {
   await getStorage().send(new DeleteObjectCommand({ Bucket: config.storage.bucket, Key: key }));
+}
+
+/** Deletes every file whose key starts with `prefix` (a folder such as "chat-uploads/<user id>/"). Returns how many.
+ *  Throws if the storage can't be listed or a file can't be deleted, so the caller knows something is left. */
+export async function deletePrefix(prefix: string): Promise<number> {
+  if (!prefix.endsWith("/") || prefix.length < 3) throw new Error(`Refusing to delete "${prefix}": only a folder path ending in "/".`);
+  let deleted = 0;
+  let token: string | undefined;
+  do {
+    const page = await getStorage().send(new ListObjectsV2Command({ Bucket: config.storage.bucket, Prefix: prefix, ContinuationToken: token }));
+    const keys = (page.Contents ?? []).map(o => o.Key).filter((k): k is string => !!k && k.startsWith(prefix));
+    // One by one, 8 at a time: batch delete (DeleteObjects) isn't dependable on every S3-compatible store.
+    for (let i = 0; i < keys.length; i += 8) {
+      await Promise.all(keys.slice(i, i + 8).map(k => withStorageRetry(() => deleteObject(k))));
+      deleted += Math.min(8, keys.length - i);
+    }
+    token = page.IsTruncated ? page.NextContinuationToken : undefined;
+  } while (token);
+  return deleted;
 }
 
 /** Copies a stored file to another key inside the bucket (no bytes through the API). */

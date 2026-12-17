@@ -150,16 +150,18 @@ export async function expireAccessLinks(email: string): Promise<void> {
  *  past clients… go with it by foreign key; team records keep their name/email). */
 export async function deletePersonalData(userId: string, email: string): Promise<void> {
   const e = email.toLowerCase();
-  const [{ pushSubscriptions }, { notificationPrefs }, { driveConnections }] = await Promise.all([
+  const [{ pushSubscriptions }, { notificationPrefs }, { driveConnections }, { connectLinks }] = await Promise.all([
     import("../announcements/announcement.model.js"),
     import("../notifications/notification.model.js"),
     import("../drive/drive.model.js"),
+    import("../connect-links/connect-link.model.js"),
   ]);
   await getOrm().transaction(async tx => {
     await tx.delete(pushSubscriptions).where(eq(pushSubscriptions.userEmail, e));
     await tx.delete(notificationPrefs).where(eq(notificationPrefs.userEmail, e));
     await tx.delete(driveConnections).where(and(eq(driveConnections.userEmail, e), eq(driveConnections.kind, "agent")));
     await tx.delete(userAccessLinks).where(eq(userAccessLinks.email, e));
+    await tx.delete(connectLinks).where(eq(connectLinks.userId, userId));
     await tx.delete(userInvitations).where(eq(userInvitations.email, e));
     await tx.delete(users).where(eq(users.id, userId));
   });
