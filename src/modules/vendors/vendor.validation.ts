@@ -1,5 +1,5 @@
 import { z } from "zod";
-import { idParam, optionalEmail, optionalPhone, optionalText, optionalWebsite } from "../../utils/fields.js";
+import { idParam, optionalEmail, optionalPhone, optionalText, optionalWebsite, requiredText } from "../../utils/fields.js";
 
 export const VENDOR_CATEGORIES = [
   "Lenders", "Attorneys", "Title & closing", "Inspectors", "Contractors", "Maintenance & handyman",
@@ -46,6 +46,8 @@ export const rateBody = z
     note: optionalText(500, "Note").optional(),
   })
   .strict();
+
+export const noteBody = z.object({ note: requiredText(2000, "Note", "Write a note first.") }).strict();
 
 export type VendorInput = z.infer<typeof vendorBody>;
 
