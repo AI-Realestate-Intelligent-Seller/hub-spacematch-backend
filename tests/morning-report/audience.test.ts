@@ -36,48 +36,22 @@ test("filter ownership before computing totals or prompts, including pending and
   }
 });
 
-test("user DM verifies sender, matches email and posts to the opened conversation only", async () => {
-  const calls: string[] = [];
-  const api = async (_token: string, method: string, body: Record<string, unknown>) => {
-    calls.push(method);
-    if (method === "auth.test") return { ok: true, user_id: "S", team_id: "T" };
-    if (method === "users.list") return { ok: true, members: [
-      { id: "S", profile: { email: staff.email } }, { id: "A", profile: { email: agent.email } },
-    ] };
-    if (method === "conversations.open") {
-      assert.equal(body.users, "A");
-      return { ok: true, channel: { id: "D" } };
-    }
-    assert.equal(method, "chat.postMessage");
-    assert.equal(body.channel, "D");
-    return { ok: true };
+test("report DMs go through Kohda's bot in every workspace, and need at least one", async () => {
+  const sent: string[] = [];
+  const slack = {
+    teams: async () => [null, "T2"],
+    find: async (email: string) => (email === agent.email ? { team: "T2", user: "A" } : null),
+    dm: async (email: string) => {
+      sent.push(email);
+      return email === agent.email ? { ok: true as const } : { ok: false as const, reason: "users_not_found" };
+    },
   };
-  const fake = api as unknown as Parameters<typeof reportingSender>[2];
-  await assert.rejects(reportingSender("xoxp-test", undefined, fake));
-  await assert.rejects(reportingSender("xoxa-test", staff.email, fake));
-  await assert.rejects(reportingSender("xoxp-test", other.email, fake));
-  const sender = await reportingSender("xoxp-test", staff.email, fake);
-  assert.equal((await sender.send(other.email, "report", [])).ok, false);
-  assert.equal((await sender.send(agent.email, "report", [])).ok, true);
-  assert.deepEqual(calls.filter(m => m !== "auth.test" && m !== "users.list"), ["conversations.open", "chat.postMessage"]);
-});
-
-test("bot token sends from the app: no sender email, and the installer gets a real DM too", async () => {
-  const opened: unknown[] = [];
-  const api = async (_token: string, method: string, body: Record<string, unknown>) => {
-    if (method === "auth.test") return { ok: true, user_id: "B", team_id: "T" };
-    if (method === "users.list") return { ok: true, members: [
-      { id: "B", is_bot: true, profile: {} }, { id: "S", profile: { email: staff.email } }, { id: "A", profile: { email: agent.email } },
-    ] };
-    if (method === "conversations.open") { opened.push(body.users); return { ok: true, channel: { id: "D" + String(body.users) } }; }
-    assert.equal(method, "chat.postMessage");
-    return { ok: true };
-  };
-  const fake = api as unknown as Parameters<typeof reportingSender>[2];
-  const sender = await reportingSender("xoxb-test", undefined, fake);
-  assert.equal(sender.bot, true);
-  assert.equal((await sender.send(staff.email, "report", [])).ok, true);
-  assert.equal((await sender.send(agent.email, "report", [])).ok, true);
-  assert.equal((await sender.send(other.email, "report", [])).ok, false);
-  assert.deepEqual(opened, ["S", "A"]);
+  await assert.rejects(reportingSender({ ...slack, teams: async () => [] }));
+  const sender = await reportingSender(slack);
+  assert.equal(sender.workspaces, 2);
+  assert.equal(await sender.matches(agent.email), true);
+  assert.equal(await sender.matches(other.email), false);
+  assert.deepEqual(await sender.send(agent.email, "report", []), { ok: true });
+  assert.deepEqual(await sender.send(other.email, "report", []), { ok: false, reason: "users_not_found" });
+  assert.deepEqual(sent, [agent.email, other.email]);
 });

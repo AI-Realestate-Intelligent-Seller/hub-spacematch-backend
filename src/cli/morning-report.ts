@@ -15,21 +15,21 @@ async function main(args: string[]) {
     return;
   }
   const check = mode === "--check" && args.length === 1;
-  const preview = mode === "--preview" && args.length <= 2;
+  const preview = mode === "--preview" && Boolean(address) && args.length === 2;
   if (!check && !preview && !(mode === "--to" && address && args.length === 2)) {
-    throw new Error("Usage: npm run morning-report -- --check | --preview [EMAIL] | --to EMAIL | --scheduled");
+    throw new Error("Usage: npm run morning-report -- --check | --preview EMAIL | --to EMAIL | --scheduled");
   }
   const roster = await reportRoster();
   const members = audience(roster);
   if (check) {
     console.log("Eligible Hub members:", members.length, "Hub URL:", config.appUrl);
     const sender = await reportingSender();
-    console.log("Verified sender:", sender.bot ? "Kohda bot (SLACK_BOT_TOKEN)" : config.slack.reportEmail, "Workspace:", sender.team,
-      "Matched recipients:", members.filter(m => sender.matches(m.email)).length);
+    let matched = 0;
+    for (const m of members) if (await sender.matches(m.email)) matched++;
+    console.log("Sender: Kohda bot · Slack workspaces:", sender.workspaces, "· Matched recipients:", matched);
     return;
   }
-  const email = address?.trim().toLowerCase() ?? config.slack.reportEmail;
-  if (!email) throw new Error("Give an email: --preview EMAIL.");
+  const email = address?.trim().toLowerCase() ?? "";
   const member = members.find(m => m.email === email);
   if (!member) throw new Error("The email is not an active Hub member eligible for reports.");
   const { report } = await latest();

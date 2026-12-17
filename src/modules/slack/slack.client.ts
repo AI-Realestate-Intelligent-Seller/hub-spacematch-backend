@@ -61,26 +61,29 @@ export async function uploadToThread(channel: string, threadTs: string, file: { 
   return done.ok;
 }
 
-/** A direct message to the Slack user with this email (needs users:read.email, im:write, chat:write).
- *  `reason` is Slack's error (not_configured, users_not_found, missing_scope, …). */
-export async function dmByEmail(email: string, text: string, blocks?: Block[]): Promise<{ ok: true } | { ok: false; reason: string }> {
-  // Inside one workspace's work: there. Otherwise every connected workspace, until one has this person.
-  if (currentTeam()) return dmHere(email, text, blocks);
-  let last: { ok: true } | { ok: false; reason: string } = { ok: false, reason: "not_configured" };
-  for (const team of await allTeams()) {
-    last = await withTeam(team, () => dmHere(email, text, blocks));
-    if (last.ok || last.reason !== "users_not_found") return last;
+/** The connected workspace (hand-set first, then each "Add to Slack" one) with an active Slack user for this
+ *  email, and that user. A workspace that can't look people up (missing scope, revoked token) is passed over. */
+export async function workspaceOf(email: string): Promise<{ team: string | null; user: string } | null> {
+  const here = currentTeam();
+  for (const team of here ? [here] : await allTeams()) {
+    const who = await withTeam(team, () =>
+      call<{ user?: { id?: string; deleted?: boolean; is_bot?: boolean } }>("users.lookupByEmail", { email }, true));
+    if (who.ok && who.user?.id && !who.user.deleted && !who.user.is_bot) return { team, user: who.user.id };
   }
-  return last;
+  return null;
 }
 
-async function dmHere(email: string, text: string, blocks?: Block[]): Promise<{ ok: true } | { ok: false; reason: string }> {
-  const who = await call<{ user?: { id?: string } }>("users.lookupByEmail", { email }, true);
-  if (!who.ok || !who.user?.id) return { ok: false, reason: who.error ?? "users_not_found" };
-  const im = await call<{ channel?: { id?: string } }>("conversations.open", { users: who.user.id });
-  if (!im.ok || !im.channel?.id) return { ok: false, reason: im.error ?? "no_channel" };
-  const sent = await call("chat.postMessage", { channel: im.channel.id, text, unfurl_links: false, ...(blocks ? { blocks } : {}) });
-  return sent.ok ? { ok: true } : { ok: false, reason: sent.error ?? "post_failed" };
+/** A direct message from the bot to the Slack user with this email, in the first workspace that has them
+ *  (needs users:read.email, im:write, chat:write). `reason` is Slack's error (users_not_found, …). */
+export async function dmByEmail(email: string, text: string, blocks?: Block[]): Promise<{ ok: true } | { ok: false; reason: string }> {
+  const found = await workspaceOf(email);
+  if (!found) return { ok: false, reason: "users_not_found" };
+  return withTeam(found.team, async () => {
+    const im = await call<{ channel?: { id?: string } }>("conversations.open", { users: found.user });
+    if (!im.ok || !im.channel?.id) return { ok: false as const, reason: im.error ?? "no_channel" };
+    const sent = await call("chat.postMessage", { channel: im.channel.id, text, unfurl_links: false, unfurl_media: false, ...(blocks ? { blocks } : {}) });
+    return sent.ok ? { ok: true as const } : { ok: false as const, reason: sent.error ?? "post_failed" };
+  });
 }
 
 const botUsers = new Map<string, Promise<string | null>>();
