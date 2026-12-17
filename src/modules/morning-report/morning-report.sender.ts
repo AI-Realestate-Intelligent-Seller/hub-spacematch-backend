@@ -4,9 +4,14 @@ import type { SendResult } from "./morning-report.slack.js";
 
 type Member = { id: string; deleted?: boolean; is_bot?: boolean; profile?: { email?: string } };
 
-// The normal bot and its other workspaces must never handle a reporting user DM.
+// The normal bot and its other workspaces must never handle a report DM. Preferred: the report app's own bot
+// token (xoxb-, SLACK_REPORT_BOT_TOKEN): DMs come from the app, so everyone, the installer included, gets a
+// notification. Fallback: a user token (xoxp-) whose DMs come from that person, checked against SLACK_REPORT_EMAIL.
 export async function reportingSender(token = config.slack.reportToken, email = config.slack.reportEmail, api = callWithToken) {
-  if (!email || !token?.startsWith("xoxp-")) throw new Error("Set SLACK_REPORT_EMAIL and SLACK_REPORT_USER_TOKEN for the reporting account.");
+  const bot = Boolean(token?.startsWith("xoxb-"));
+  if (!token || (!bot && !(email && token.startsWith("xoxp-")))) {
+    throw new Error("Set SLACK_REPORT_BOT_TOKEN (the report app's bot token), or SLACK_REPORT_EMAIL and SLACK_REPORT_USER_TOKEN.");
+  }
   const auth = await api<{ user_id: string; team_id: string }>(token, "auth.test", {});
   if (!auth.ok || !auth.user_id || !auth.team_id) throw new Error(`Slack sender authentication failed: ${auth.error ?? "invalid account"}`);
   const ids = new Map<string, string>();
@@ -22,9 +27,10 @@ export async function reportingSender(token = config.slack.reportToken, email = 
     }
     cursor = page.response_metadata?.next_cursor ?? "";
   } while (cursor);
-  if (ids.get(email.toLowerCase()) !== auth.user_id) throw new Error("Slack user token does not match SLACK_REPORT_EMAIL. Check the account and email scope.");
+  if (!bot && ids.get(email!.toLowerCase()) !== auth.user_id) throw new Error("Slack user token does not match SLACK_REPORT_EMAIL. Check the account and email scope.");
   return {
     team: auth.team_id,
+    bot,
     matches: (to: string) => ids.has(to.toLowerCase()),
     async send(to: string, text: string, blocks: Block[]): Promise<SendResult> {
       const user = ids.get(to.toLowerCase());
