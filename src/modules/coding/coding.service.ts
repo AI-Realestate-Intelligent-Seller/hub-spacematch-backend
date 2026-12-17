@@ -17,7 +17,7 @@ import { notify } from "../notifications/notification.service.js";
 import * as ai from "./coding.agent.js";
 import * as github from "./coding.github.js";
 import { type CodingTask, codingTasks, type Problem, REPOS, type Repo, type RepoWork } from "./coding.model.js";
-import { applyMigrations, pendingMigrations } from "./coding.migrations.js";
+import { pendingMigrations, undoLiveDatabase, undoOf, undoTestDatabase, updateLiveDatabase, type Migration } from "./coding.migrations.js";
 
 const MINUTE = 60_000;
 const LOCK_SECONDS = 180;
@@ -45,7 +45,8 @@ export const budgetBody = z.object({ budgetCents: z.number().int().max(MAX_BUDGE
 export const approveBody = z.object({
   /** The commits the admin saw; approving anything newer is refused. */
   heads: z.partialRecord(z.enum(REPOS), z.string()),
-  databaseUpdated: z.boolean().default(false),
+  /** No longer used: Approve updates the live database itself. Still accepted from older pages. */
+  databaseUpdated: z.boolean().optional(),
 }).strict();
 
 const db = () => getOrm();
@@ -323,11 +324,18 @@ export const raiseBudget = (id: string, budgetCents: number) => act(id, async t 
   return save(t, { budgetCents, ...(resumed ? { status: "working", problem: null, note: null, waitingSince: null } : {}), log: line(t, `Budget raised to $${(budgetCents / 100).toFixed(2)}`) });
 });
 
-/** "Reject": stops the AI, closes the pull requests and removes the branches. Nothing reached the live site. */
+/** "Reject": stops the AI, undoes its database change on the test database, closes the pull requests and removes
+ * the branches. Nothing reached the live site. */
 export const reject = (id: string) => act(id, async t => {
   if (t.status === "rejected") return t;
   if (t.status === "live" || t.status === "deploying" || mergedAny(t)) throw conflict("This task is already live. Add a new task to undo it.");
   if (t.sessionId && t.status === "working") await ai.interrupt(t.sessionId).catch(e => logger.warn("coding desk: interrupt failed", { task: t.number, error: String(e).slice(0, 200) }));
+  // While the branch still exists (its migrations are read from it). A failure here never blocks the reject.
+  const undone = await undoTestDatabase(t).catch(e => {
+    logger.warn("coding desk: test database not cleaned up", { task: t.number, error: String((e as Error)?.message ?? e).slice(0, 300) });
+    return 0;
+  });
+  if (undone) t = await save(t, { log: line(t, "Test database change undone") });
   for (const repo of REPOS) {
     const work = t.repos[repo];
     if (work?.pull) await github.closePull(repo, work.pull.number);
@@ -349,21 +357,18 @@ export function approvalOf(t: CodingTask) {
   };
 }
 
-/** The task's database change the live database hasn't run yet (name + SQL), for the admin or Kohda to look at. */
+/** The task's database change the live database hasn't run yet (name + SQL), for the admin or Kohda to look at.
+ * Approve puts it live; `error` says when it can't (it changes or removes something that's already there). */
 export async function databaseChange(id: string) {
-  return { pending: (await pendingMigrations(await load(id))).map(({ name, sql }) => ({ name, sql })) };
-}
-
-export const filesBody = z.object({ files: z.array(z.string().regex(/^\d{4}_[\w-]+$/)).max(50) });
-
-/** Puts the task's database change on the live database, exactly the migrations the admin saw (`files`). */
-export async function applyDatabase(actor: AuthUser, id: string, files: string[]) {
-  let applied: string[] = [];
-  const task = await act(id, async t => {
-    applied = (await applyMigrations(t, files)).applied;
-    return applied.length ? save(t, { log: line(t, `Live database updated by ${actor.name}: ${applied.join(", ")}`) }) : t;
-  });
-  return { applied, task };
+  const t = await load(id);
+  const pending = await pendingMigrations(t);
+  let error: string | null = null;
+  try {
+    pending.forEach(undoOf);
+  } catch (e) {
+    error = said(e);
+  }
+  return { pending: pending.map(({ name, sql }) => ({ name, sql })), error };
 }
 
 export const approve = (actor: AuthUser, id: string, input: z.infer<typeof approveBody>) => act(id, async before => {
@@ -373,10 +378,18 @@ export const approve = (actor: AuthUser, id: string, input: z.infer<typeof appro
   for (const repo of changed(t)) {
     if (input.heads[repo] !== t.repos[repo]!.head) throw conflict("The task changed since you opened it. Look at the newest preview, then approve.");
   }
-  // Updated from the chat or the task (applyDatabase): nothing left to run, so no box to tick.
-  if ((await view(t)).databaseChange && !input.databaseUpdated && (await pendingMigrations(t)).length) throw badRequest("This task changes the database. Update the live database first, then tick the box.");
 
-  t = await save(t, { approvedBy: actor.email, approvedAt: new Date(), log: line(t, `Approved by ${actor.name}`) });
+  // The live database first, so the new code never runs without its tables. Additions only (checked before anything
+  // runs), so the code that's live now keeps working with them.
+  let added: Migration[] = [];
+  try {
+    added = await updateLiveDatabase(t);
+  } catch (e) {
+    await save(t, { note: said(e), log: line(t, `Couldn't update the live database: ${said(e)}`) });
+    throw e instanceof HttpError ? e : new HttpError(502, "database_failed", `The live database couldn't be updated, so nothing was approved: ${said(e)}`);
+  }
+  const tables = added.length ? ` and updated the live database (${added.map(m => m.name).join(", ")})` : "";
+  t = await save(t, { approvedBy: actor.email, approvedAt: new Date(), log: line(t, `Approved by ${actor.name}${tables}`) });
   for (const repo of changed(t)) {
     const work = t.repos[repo]!;
     if (work.merged) continue;
@@ -385,8 +398,18 @@ export const approve = (actor: AuthUser, id: string, input: z.infer<typeof appro
       t = await save(t, { repos: { ...t.repos, [repo]: { ...work, merged: sha, live: { state: "waiting" } } } });
     } catch (e) {
       const half = mergedAny(t) ? " The API part is already going live; press Approve again for the website part." : "";
-      await save(t, { note: `${said(e)}${half}`, log: line(t, `Couldn't merge ${NAMES[repo]}: ${said(e)}`) });
-      throw new HttpError(502, "merge_failed", `${said(e)}${half}`);
+      // Nothing merged: the live database goes back to how it was, and the task can be approved again later.
+      let back = "";
+      if (!mergedAny(t) && added.length) {
+        back = await undoLiveDatabase(added).then(
+          () => " The live database change was undone.",
+          u => {
+            logger.error("coding desk: live database change not undone", { task: t.number, error: String((u as Error)?.message ?? u).slice(0, 300) });
+            return " The live database change couldn't be undone (its new tables stay, unused); approving again carries on.";
+          });
+      }
+      await save(t, { note: `${said(e)}${half}${back}`, log: line(t, `Couldn't merge ${NAMES[repo]}: ${said(e)}${back}`) });
+      throw new HttpError(502, "merge_failed", `${said(e)}${half}${back}`);
     }
   }
   for (const repo of REPOS) await github.deleteBranch(repo, branchOf(t)).catch(() => undefined);

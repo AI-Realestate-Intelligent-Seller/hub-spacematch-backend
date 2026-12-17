@@ -9,7 +9,7 @@ const READ = new Set(["select", "with", "table", "explain", "values", "show"]);
 const WRITE = new Set(["insert", "update", "delete"]);
 
 /** The text with strings, quoted names and comments blanked out (same length), so only real SQL is left. */
-function code(sql: string): string {
+export function code(sql: string): string {
   let out = "";
   let i = 0;
   const blank = (to: number) => {

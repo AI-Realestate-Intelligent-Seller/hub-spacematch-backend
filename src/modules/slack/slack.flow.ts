@@ -368,9 +368,9 @@ async function taskReply(t: SlackThread, actor: AuthUser, text: string, intent: 
   }
 }
 
-/** Approve from Slack: merges, then Vercel puts it live ("It's live" follows in the thread).
- *  `heads` = the commits on the button the admin pressed; null = a typed "approve" (the newest version). */
-async function approveTask(t: SlackThread, actor: AuthUser, task: CodingTask, heads: Record<string, string> | null, databaseUpdated = false) {
+/** Approve from Slack: updates the live database when the task adds to it, merges, then Vercel puts it live ("It's
+ *  live" follows in the thread). `heads` = the commits on the button the admin pressed; null = a typed "approve". */
+async function approveTask(t: SlackThread, actor: AuthUser, task: CodingTask, heads: Record<string, string> | null) {
   const open = link(taskUrl(task.id), "the task in the Hub");
   if (task.status !== "ready") {
     const why = task.status === "live" || task.status === "deploying" ? "It's already approved." : task.status === "rejected" ? "It was rejected." : "It isn't ready to approve yet.";
@@ -378,13 +378,10 @@ async function approveTask(t: SlackThread, actor: AuthUser, task: CodingTask, he
     return false;
   }
   const now = approvalOf(task);
-  if (now.databaseChange && !databaseUpdated) {
-    await slack.post(t.channel, t.threadTs, `This one changes the database. Update the live database first, then press *Approve* on the ready message (it asks you to confirm that), or approve in ${open}.`);
-    return false;
-  }
   try {
-    await approve(actor, task.id, approveBody.parse({ heads: heads ?? now.heads, databaseUpdated }));
-    await slack.post(t.channel, t.threadTs, `Approved by ${esc(actor.name)}. Merged; Vercel is putting it live, usually within a few minutes. I'll post here when it's live.`);
+    await approve(actor, task.id, approveBody.parse({ heads: heads ?? now.heads }));
+    const tables = now.databaseChange ? " The live database is updated." : "";
+    await slack.post(t.channel, t.threadTs, `Approved by ${esc(actor.name)}.${tables} Merged; Vercel is putting it live, usually within a few minutes. I'll post here when it's live.`);
     return true;
   } catch (e) {
     await slack.post(t.channel, t.threadTs, `I couldn't approve it: ${said(e, "something went wrong.")} You can also do it in ${open}.`);
@@ -395,7 +392,8 @@ async function approveTask(t: SlackThread, actor: AuthUser, task: CodingTask, he
 async function rejectTask(t: SlackThread, actor: AuthUser, task: CodingTask) {
   try {
     await reject(task.id);
-    await slack.post(t.channel, t.threadTs, `Rejected by ${esc(actor.name)}. Nothing reached the live site; the AI's work was thrown away.`);
+    const tables = approvalOf(task).databaseChange ? " What it added to the test database was removed." : "";
+    await slack.post(t.channel, t.threadTs, `Rejected by ${esc(actor.name)}. Nothing reached the live site; the AI's work was thrown away.${tables}`);
     return true;
   } catch (e) {
     await slack.post(t.channel, t.threadTs, `I couldn't reject it: ${said(e, "something went wrong.")} ${link(taskUrl(task.id), "Open it in the Hub")}.`);
@@ -410,7 +408,7 @@ function readyBlocks(t: SlackThread, task: CodingTask): slack.Block[] {
   const summary = task.summary ? `\n${esc(task.summary.slice(0, 2500))}${task.summary.length > 2500 ? "…" : ""}` : "";
   const value = JSON.stringify({ t: t.id, h: heads, d: databaseChange });
   const notes = [
-    databaseChange && ":warning: *It changes the database.* Update the live database first; Approve asks you to confirm that.",
+    databaseChange && ":information_source: *It adds to the database* (for example a new table). Approve adds it to the live database too; Reject removes it from the test database.",
     ...cautions.map(c => `:warning: ${esc(c)}`),
   ].filter((x): x is string => Boolean(x));
   return [
@@ -426,8 +424,8 @@ function readyBlocks(t: SlackThread, task: CodingTask): slack.Block[] {
           text: { type: "plain_text", text: "Approve and put live" },
           confirm: {
             title: { type: "plain_text", text: "Put it on the live site?" },
-            text: { type: "mrkdwn", text: databaseChange ? "This task changes the database. *Have you updated the live database?* Approving merges the code and Vercel puts it live." : "Approving merges the code and Vercel puts it live within a few minutes." },
-            confirm: { type: "plain_text", text: databaseChange ? "Database updated, approve" : "Approve" },
+            text: { type: "mrkdwn", text: databaseChange ? "Approving adds this task's change to the live database, merges the code, and Vercel puts it live within a few minutes." : "Approving merges the code and Vercel puts it live within a few minutes." },
+            confirm: { type: "plain_text", text: "Approve" },
             deny: { type: "plain_text", text: "Not yet" },
           },
         },
@@ -495,7 +493,7 @@ async function taskAction(payload: Action, id: "coding_approve" | "coding_reject
     const [task] = await db().select().from(codingTasks).where(eq(codingTasks.id, row.taskId!));
     if (!task) return;
     const done = id === "coding_approve"
-      ? await approveTask(row, actor, task, value.h, value.d) // the button asked to confirm the database
+      ? await approveTask(row, actor, task, value.h)
       : await rejectTask(row, actor, task);
     if (done) await closeButtons(payload, id === "coding_approve" ? `Approved by ${esc(actor.name)}.` : `Rejected by ${esc(actor.name)}.`);
   });

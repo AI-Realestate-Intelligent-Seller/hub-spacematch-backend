@@ -38,6 +38,9 @@ const EnvSchema = z.object({
   DIRECT_DATABASE_URL: optionalUrl,
   // Kohda's admin database tool (modules/admin-db): the limited kohda_admin login, never the owner. Empty = off.
   ADMIN_DB_URL: optionalUrl,
+  // The Coding desk's test database (the one previews use). The live backend reads it on Reject, to undo what a
+  // rejected task's preview added there. Empty = that clean-up is skipped.
+  PREVIEW_DATABASE_URL: optionalUrl,
 
   // Storage (Supabase Storage through its S3-compatible API; works the same with Cloudflare R2)
   STORAGE_S3_ENDPOINT: optionalUrl,

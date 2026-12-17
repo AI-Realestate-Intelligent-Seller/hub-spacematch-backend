@@ -299,6 +299,8 @@ export const config = {
     previewSecret: env.DESK_PREVIEW_SECRET,
     previewBypass: env.CODING_PREVIEW_BYPASS,
     repos: { backend: env.CODING_BACKEND_REPO, frontend: env.CODING_FRONTEND_REPO },
+    /** The previews' test database: Reject undoes a task's database change there. */
+    testDatabaseUrl: env.PREVIEW_DATABASE_URL,
   },
 
   /** Listing "Neighborhood & marketing plan" (listing-plans module): OpenAI. */
