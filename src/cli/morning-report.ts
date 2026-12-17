@@ -24,7 +24,7 @@ async function main(args: string[]) {
   if (check) {
     console.log("Eligible Hub members:", members.length, "Hub URL:", config.appUrl);
     const sender = await reportingSender();
-    console.log("Verified sender:", sender.bot ? "report app (bot token)" : config.slack.reportEmail, "Workspace:", sender.team,
+    console.log("Verified sender:", sender.bot ? "Kohda bot (SLACK_BOT_TOKEN)" : config.slack.reportEmail, "Workspace:", sender.team,
       "Matched recipients:", members.filter(m => sender.matches(m.email)).length);
     return;
   }

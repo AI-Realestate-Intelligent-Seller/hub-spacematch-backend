@@ -1,12 +1,12 @@
 # Morning report delivery
 
-The scheduled job runs at 13:30 UTC. It saves the staff report, then DMs each member from a separate Slack app, SpaceMatch Reports. The DMs come from that app's own bot, so everyone gets a notification, including whoever installed the app. The regular Slack bot (Coding desk) never sends report DMs.
+The scheduled job runs at 13:30 UTC. It saves the staff report, then DMs each member from the Kohda bot, using the hand-set SLACK_BOT_TOKEN. The DMs go to that workspace only, never to workspaces connected with "Add to Slack". The DMs land in each person's Kohda conversation with a notification. A reply there is an ordinary Kohda chat.
 
 ## Connect the sender
 
-1. Open [Slack apps](https://api.slack.com/apps) and pick the SpaceMatch Reports app, or create one from a manifest using [slack-reporting.yml](./slack-reporting.yml).
-2. In OAuth & Permissions, add the Bot Token Scopes `chat:write`, `im:write`, `users:read` and `users:read.email`. In App Home, turn on the Messages Tab (members can read the reports there; replying can stay off). Reinstall the app to the workspace.
-3. In the backend environment set SLACK_REPORT_BOT_TOKEN to the Bot User OAuth Token (`xoxb-…`) from OAuth & Permissions. SLACK_REPORT_EMAIL and SLACK_REPORT_USER_TOKEN are no longer needed: they are only used when SLACK_REPORT_BOT_TOKEN is empty, and then the DMs come from that person's own account (their own copy lands in their self-DM with no notification). Keep the token in the backend secret store or the ignored local .env file. Set APP_URL to a Hub address recipients can reach.
+1. Kohda's bot already has the scopes reports need: `chat:write`, `im:write`, `users:read` and `users:read.email` (see [slack-app-manifest.yml](./slack-app-manifest.yml)).
+2. Make sure SLACK_BOT_TOKEN (`xoxb-…`) is set in the backend environment, and APP_URL is a Hub address recipients can reach.
+3. SLACK_REPORT_EMAIL and SLACK_REPORT_USER_TOKEN are no longer needed. They are used only when SLACK_BOT_TOKEN is empty, and then the DMs come from that person's own account (their own copy lands in their self-DM with no notification).
 4. Run the checks below from backend. Apply the settings to the deployed backend and redeploy to enable scheduled delivery.
 
 ## Commands

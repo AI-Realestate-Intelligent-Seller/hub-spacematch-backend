@@ -112,7 +112,8 @@ export const config = {
   slack: {
     /** One workspace connected by hand (optional once "Add to Slack" is used). */
     botToken: env.SLACK_BOT_TOKEN,
-    reportToken: env.SLACK_REPORT_BOT_TOKEN ?? env.SLACK_REPORT_USER_TOKEN,
+    // Kohda's hand-set bot (one workspace, never the Add to Slack ones); the user token only without it.
+    reportToken: env.SLACK_BOT_TOKEN ?? env.SLACK_REPORT_USER_TOKEN,
     reportEmail: env.SLACK_REPORT_EMAIL?.toLowerCase(),
     signingSecret: env.SLACK_SIGNING_SECRET,
     clientId: env.SLACK_CLIENT_ID,

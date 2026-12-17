@@ -4,13 +4,13 @@ import type { SendResult } from "./morning-report.slack.js";
 
 type Member = { id: string; deleted?: boolean; is_bot?: boolean; profile?: { email?: string } };
 
-// The normal bot and its other workspaces must never handle a report DM. Preferred: the report app's own bot
-// token (xoxb-, SLACK_REPORT_BOT_TOKEN): DMs come from the app, so everyone, the installer included, gets a
-// notification. Fallback: a user token (xoxp-) whose DMs come from that person, checked against SLACK_REPORT_EMAIL.
+// Report DMs come from Kohda's hand-set bot token (SLACK_BOT_TOKEN, xoxb-) in that one workspace only: never the
+// workspaces connected with "Add to Slack". Everyone gets a real DM with a notification. Fallback when it's empty:
+// a user token (xoxp-) whose DMs come from that person, checked against SLACK_REPORT_EMAIL.
 export async function reportingSender(token = config.slack.reportToken, email = config.slack.reportEmail, api = callWithToken) {
   const bot = Boolean(token?.startsWith("xoxb-"));
   if (!token || (!bot && !(email && token.startsWith("xoxp-")))) {
-    throw new Error("Set SLACK_REPORT_BOT_TOKEN (the report app's bot token), or SLACK_REPORT_EMAIL and SLACK_REPORT_USER_TOKEN.");
+    throw new Error("Set SLACK_BOT_TOKEN (Kohda's bot token), or SLACK_REPORT_EMAIL and SLACK_REPORT_USER_TOKEN.");
   }
   const auth = await api<{ user_id: string; team_id: string }>(token, "auth.test", {});
   if (!auth.ok || !auth.user_id || !auth.team_id) throw new Error(`Slack sender authentication failed: ${auth.error ?? "invalid account"}`);

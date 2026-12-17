@@ -264,8 +264,7 @@ const EnvSchema = z.object({
   // SLACK_BOT_TOKEN connects one workspace by hand; "Add to Slack" (admin Settings) connects any number of workspaces
   // and needs the app's Client ID and Client Secret (Basic Information) and public distribution turned on.
   SLACK_BOT_TOKEN: optionalString,
-  // Morning report DMs: the report app's Bot User OAuth Token (xoxb-…). Wins over the older user-token pair below.
-  SLACK_REPORT_BOT_TOKEN: optionalString,
+  // Morning report DMs come from the bot above (SLACK_BOT_TOKEN). These two are an older option, used only when it's empty.
   SLACK_REPORT_USER_TOKEN: optionalString,
   SLACK_REPORT_EMAIL: optionalString,
   SLACK_SIGNING_SECRET: optionalString,
