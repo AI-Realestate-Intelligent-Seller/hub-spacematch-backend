@@ -14,6 +14,7 @@ import { afternoon as followUpsAfternoon, morning as followUpsMorning } from "..
 import { sync as syncNewLeads } from "../modules/new-leads/new-leads.service.js";
 import { checkAll as checkGrowthScores, monthlyEmail as growthMonthlyEmail } from "../modules/growth-score/growth-score.service.js";
 import { syncAll as syncDotloop } from "../modules/dotloop/dotloop.service.js";
+import { syncAll as syncCalendars } from "../modules/calendar/calendar.service.js";
 import { scanDeskIntake } from "../modules/desk/desk.intake.js";
 import { cleanupReelUploads } from "../modules/reel-studio/reel-cleanup.js";
 import { refreshAllWeb, refreshPaidAds } from "../modules/listing-ads/listing-ad.feeds.js";
@@ -52,6 +53,8 @@ export const TASKS: Record<string, () => Promise<unknown>> = {
   "followups-afternoon": () => followUpsAfternoon(),
   /** Every 4 hours (vercel.json): copy each connected agent's dotloop loops (read-only). */
   "dotloop-sync": () => syncDotloop(),
+  /** Every 15 minutes (vercel.json): copy Hub appointments and open houses into connected Google Calendars. */
+  "calendar-sync": () => syncCalendars(),
   /** Every 5 minutes: New Leads tracker reads new Lofty leads + texts/calls (read-only); reply alerts if NEW_LEADS_ALERTS=on. */
   "new-leads-sync": () => syncNewLeads(),
   /** Mondays ~6am + 6:30am Chicago: re-check every agent's Growth Score (the second run finishes what the first couldn't). */

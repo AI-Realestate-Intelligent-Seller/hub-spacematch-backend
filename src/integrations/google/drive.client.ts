@@ -24,14 +24,20 @@ export class DriveError extends Error {
 export const driveConfigured = () => !!(config.drive.clientId && config.drive.clientSecret && config.auth.secret);
 export const redirectUri = () => `${config.appUrl}/api/v1/drive/callback`;
 
+/** What a Google sign-in is for: Drive (default) or Calendar. Same OAuth client, its own scope and return address
+ *  (each return address must be listed on the OAuth client in Google Cloud). */
+export type GoogleGrant = { scope: string; redirect: string; missing: string };
+const DRIVE_GRANT = (): GoogleGrant => ({ scope: DRIVE_SCOPE, redirect: redirectUri(), missing: "Drive access wasn't granted. Tick the Google Drive box on Google's screen." });
+
 /** Google's consent page. access_type=offline + prompt=consent so Google returns a refresh token every time. */
-export function authUrl(o: { state: string; codeChallenge: string; loginHint?: string }) {
+export function authUrl(o: { state: string; codeChallenge: string; loginHint?: string; grant?: GoogleGrant }) {
+  const grant = o.grant ?? DRIVE_GRANT();
   const u = new URL("https://accounts.google.com/o/oauth2/v2/auth");
   u.search = new URLSearchParams({
     client_id: config.drive.clientId ?? "",
-    redirect_uri: redirectUri(),
+    redirect_uri: grant.redirect,
     response_type: "code",
-    scope: `openid email ${DRIVE_SCOPE}`,
+    scope: `openid email ${grant.scope}`,
     access_type: "offline",
     prompt: "consent select_account",
     include_granted_scopes: "true",
@@ -44,15 +50,15 @@ export function authUrl(o: { state: string; codeChallenge: string; loginHint?: s
 }
 
 /** Code → tokens + the Google account's email. */
-export async function exchangeCode(code: string, verifier: string) {
+export async function exchangeCode(code: string, verifier: string, grant: GoogleGrant = DRIVE_GRANT()) {
   const r = await fetch(TOKEN_URL, {
     method: "POST",
-    body: new URLSearchParams({ code, client_id: config.drive.clientId ?? "", client_secret: config.drive.clientSecret ?? "", code_verifier: verifier, grant_type: "authorization_code", redirect_uri: redirectUri() }),
+    body: new URLSearchParams({ code, client_id: config.drive.clientId ?? "", client_secret: config.drive.clientSecret ?? "", code_verifier: verifier, grant_type: "authorization_code", redirect_uri: grant.redirect }),
     signal: AbortSignal.timeout(10_000),
   });
   if (!r.ok) throw new DriveError("Google didn't accept the sign-in.", r.status);
   const t = z.object({ access_token: z.string(), refresh_token: z.string().optional(), scope: z.string().default(""), expires_in: z.number() }).parse(await r.json());
-  if (!t.scope.includes(DRIVE_SCOPE)) throw new DriveError("Drive access wasn't granted. Tick the Google Drive box on Google's screen.", 403, "scope");
+  if (!t.scope.split(" ").includes(grant.scope)) throw new DriveError(grant.missing, 403, "scope");
   if (!t.refresh_token) throw new DriveError("Google didn't return a long-term token. Try connecting again.", 400, "no_refresh");
   const p = await fetch("https://openidconnect.googleapis.com/v1/userinfo", { headers: { Authorization: `Bearer ${t.access_token}` }, signal: AbortSignal.timeout(10_000) });
   if (!p.ok) throw new DriveError("Couldn't read the Google account.", p.status);

@@ -40,3 +40,5 @@ export * from "../modules/assistant/assistant.model.js";
 export * from "../modules/coding/coding.model.js";
 export * from "../modules/slack/slack.model.js";
 export * from "../modules/morning-report/morning-report.model.js";
+export * from "../modules/calendar/calendar.model.js";
+export * from "../modules/connect-links/connect-link.model.js";

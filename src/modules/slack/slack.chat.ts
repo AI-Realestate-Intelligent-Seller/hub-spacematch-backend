@@ -261,7 +261,10 @@ async function asUser<T>(user: HubUser, channel: string, run: (who: Parameters<t
   const session = await ctx.internalAdapter.createSession(user.id);
   try {
     const cookie = (await serializeSignedCookie(ctx.authCookies.sessionToken.name, session.token, ctx.secret, ctx.authCookies.sessionToken.attributes)).split(";")[0]!;
-    return await run({ user, forward: { cookie }, channel: slackChannelKind(channel) });
+    // Where it's asked, for the Hub's own checks too (a connect link is never made in a shared channel).
+    const kind = slackChannelKind(channel);
+    const team = currentTeam();
+    return await run({ user, forward: { cookie, "x-hub-channel": kind, ...(team ? { "x-hub-slack-team": team } : {}) }, channel: kind });
   } finally {
     await ctx.internalAdapter.deleteSession(session.token).catch(() => undefined);
   }

@@ -42,6 +42,8 @@ import { newLeadsRoutes } from "./new-leads/new-leads.routes.js";
 import { growthScoreRoutes } from "./growth-score/growth-score.routes.js";
 import { fubRoutes } from "./fub/fub.routes.js";
 import { dotloopRoutes } from "./dotloop/dotloop.routes.js";
+import { calendarRoutes } from "./calendar/calendar.routes.js";
+import { connectLinkRoutes } from "./connect-links/connect-link.routes.js";
 import { slackConnectRoutes } from "./slack/slack-connect.routes.js";
 import { cardPaymentRoutes } from "./card-payments/card-payment.routes.js";
 import { notificationRoutes } from "./notifications/notification.routes.js";
@@ -106,6 +108,8 @@ export function moduleRoutes(): Router {
   router.use("/growth-score", growthScoreRoutes); // Growth Score cards + staff ranking
   router.use("/notifications", notificationRoutes); // phone / browser notifications (Web Push)
   router.use("/dotloop", dotloopRoutes); // the agent's own dotloop (read-only loops)
+  router.use("/calendar", calendarRoutes); // the person's own Google Calendar (copies Hub items in; Kohda reads/adds)
+  router.use("/connect-links", connectLinkRoutes); // one-time links that start connecting an app (from Slack too)
   router.use("/slack-connect", slackConnectRoutes); // admins: "Add to Slack" workspaces
   router.use("/card-payments", cardPaymentRoutes); // Pay by card (Stripe Checkout); the webhook is in app.ts
   router.use("/fub", fubRoutes); // the agent's own Follow Up Boss (copies Hub leads into it)

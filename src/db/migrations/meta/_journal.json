@@ -344,6 +344,13 @@
       "when": 1797503976749,
       "tag": "0048_vendor_notes",
       "breakpoints": true
+    },
+    {
+      "idx": 49,
+      "version": "7",
+      "when": 1797510168164,
+      "tag": "0049_calendar_and_connect_links",
+      "breakpoints": true
     }
   ]
 }
