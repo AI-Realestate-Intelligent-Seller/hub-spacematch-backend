@@ -6,9 +6,15 @@ import { index, integer, jsonb, pgTable, text, timestamp } from "drizzle-orm/pg-
 export const TASK_STATUSES = ["working", "checking", "ready", "attention", "deploying", "live", "rejected"] as const;
 export type TaskStatus = (typeof TASK_STATUSES)[number];
 
-/** Backend first: it is merged first, so a new page never goes live before the API it needs. */
-export const REPOS = ["backend", "frontend"] as const;
+/** Merged in this order: the API first, so nothing goes live before the API it needs; then Kohda (it calls the API,
+ *  and the website reaches it through the API); the website last. */
+export const REPOS = ["backend", "kohda", "frontend"] as const;
 export type Repo = (typeof REPOS)[number];
+/** Repos with a Vercel preview: their branch always exists (an empty commit when unchanged), so the preview has both
+ *  halves. Kohda runs on Render and has no preview: it gets a branch only when a task changes it, and only its
+ *  automatic checks run before Approve. */
+export const PREVIEWED: readonly Repo[] = ["backend", "frontend"];
+export const hasPreview = (repo: Repo) => PREVIEWED.includes(repo);
 
 /** Why a task needs a person; decides which button the desk offers. */
 export const PROBLEMS = ["start", "budget", "stopped", "empty", "checks", "preview", "conflict", "deploy", "closed"] as const;
@@ -25,7 +31,7 @@ export type RepoWork = {
   files: ChangedFile[];
   pull?: { number: number; url: string };
   checks?: Check;
-  /** The Vercel preview of this repo's branch. */
+  /** The Vercel preview of this repo's branch (none for Kohda). */
   preview?: Check;
   /** The commit on main after Approve, and its live deployment. */
   merged?: string;

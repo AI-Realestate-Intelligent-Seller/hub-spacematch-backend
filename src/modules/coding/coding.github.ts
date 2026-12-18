@@ -59,6 +59,10 @@ export const mainHead = async (repo: Repo) => {
 export const isOnMain = (repo: Repo, sha: string) =>
   call("GET", repo, `/compare/${sha}...${MAIN}?per_page=1`).then(r => r.status === "ahead" || r.status === "identical", e => missing(e) ?? false);
 
+/** True when commit `sha` is part of `ref`'s history (`ref` is it, or came after it). */
+export const contains = (repo: Repo, sha: string, ref: string) =>
+  call("GET", repo, `/compare/${sha}...${ref}?per_page=1`).then(r => r.status === "ahead" || r.status === "identical", e => missing(e) ?? false);
+
 export type NewFile = ChangedFile & { mode?: "100644" | "100755" | "120000"; content?: string };
 const utf8 = new TextDecoder("utf-8", { fatal: true });
 

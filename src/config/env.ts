@@ -89,6 +89,9 @@ const EnvSchema = z.object({
   CODING_GITHUB_READ_TOKEN: optionalString,
   CODING_FRONTEND_REPO: z.string().trim().regex(/^[\w.-]+\/[\w.-]+$/).default("AI-Realestate-Intelligent-Seller/hub-spacematch-frontend"),
   CODING_BACKEND_REPO: z.string().trim().regex(/^[\w.-]+\/[\w.-]+$/).default("AI-Realestate-Intelligent-Seller/hub-spacematch-backend"),
+  CODING_KOHDA_REPO: z.string().trim().regex(/^[\w.-]+\/[\w.-]+$/).default("AI-Realestate-Intelligent-Seller/kohda-agent"),
+  /** Render's deploy hook for Kohda (Render › Kohda › Settings › Deploy Hook): called after Approve merges a Kohda change. */
+  CODING_KOHDA_DEPLOY_HOOK: optionalString,
   /** The team in Vercel's preview addresses (…-<team>.vercel.app). */
   // One-click previews (coding.preview.ts). Shared secret for the sign-in ticket: set it here AND as
   // PREVIEW_DESK_PREVIEW_SECRET in the backend's Vercel Preview settings (same value). Any long random string.

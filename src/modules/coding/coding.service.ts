@@ -1,6 +1,7 @@
 // Coding desk: an admin describes a change → the AI codes it (coding.agent.ts) → its changes go on the branch desk/<n>
-// in both repos → GitHub runs the checks and Vercel builds a preview (test data only) → the admin approves → merged
-// into main, which Vercel puts live.
+// in the API and website repos (and in Kohda's, when it changed) → GitHub runs the checks and Vercel builds a preview
+// (test data only) → the admin approves → merged into main, which Vercel puts live; for Kohda, Render's deploy hook
+// (coding.kohda.ts).
 //
 // Nothing here waits: each task moves one step per sync. A sync runs when an admin has the task open and from the
 // "coding-sync" cron every 5 minutes. A lock per task keeps two syncs (or a sync and a button) apart.
@@ -16,7 +17,8 @@ import { logger } from "../../utils/logger.js";
 import { notify } from "../notifications/notification.service.js";
 import * as ai from "./coding.agent.js";
 import * as github from "./coding.github.js";
-import { type CodingTask, codingTasks, type Problem, REPOS, type Repo, type RepoWork } from "./coding.model.js";
+import { deployKohda, kohdaLive } from "./coding.kohda.js";
+import { type CodingTask, codingTasks, hasPreview, PREVIEWED, type Problem, REPOS, type Repo, type RepoWork } from "./coding.model.js";
 import { pendingMigrations, undoLiveDatabase, undoOf, undoTestDatabase, updateLiveDatabase, type Migration } from "./coding.migrations.js";
 
 const MINUTE = 60_000;
@@ -27,7 +29,7 @@ export const MAX_BUDGET = 2500;
 /** Less than this left isn't worth starting a new session with. */
 export const MIN_START = 50;
 const SHOT_TYPES: Record<string, string> = { "image/png": "png", "image/jpeg": "jpg", "image/webp": "webp", "image/gif": "gif" };
-const NAMES: Record<Repo, string> = { backend: "the API", frontend: "the website" };
+const NAMES: Record<Repo, string> = { backend: "the API", kohda: "Kohda", frontend: "the website" };
 
 export const taskBody = z.object({
   title: z.string().trim().min(3, "Give the task a short title.").max(120),
@@ -53,6 +55,7 @@ const db = () => getOrm();
 export const branchOf = (t: Pick<CodingTask, "number">) => `desk/${t.number}`;
 const spent = (t: CodingTask) => t.earlierCostCents + t.costCents;
 const changed = (t: CodingTask) => REPOS.filter(r => t.repos[r]?.files.length);
+const kohdaChanged = (t: Pick<CodingTask, "repos">) => Boolean(t.repos.kohda?.files.length);
 const since = (d: Date | null) => (d ? Date.now() - d.getTime() : 0);
 const said = (e: unknown) => (e instanceof HttpError ? e.message : "Something went wrong. It will be tried again by itself.");
 const MIGRATION = /^src\/db\/migrations\/[^/]+\.sql$/;
@@ -136,12 +139,15 @@ async function park(t: CodingTask, status: "ready" | "attention" | "live", note:
 
 /** What the admin should know before approving, from the list of changed files. */
 function cautions(t: CodingTask) {
-  const files = changed(t).flatMap(repo => t.repos[repo]!.files.map(f => f.path));
+  const files = changed(t).flatMap(repo => t.repos[repo]!.files.map(f => `${repo}/${f.path}`));
   return [
-    files.some(p => /(^|\/)package\.json$/.test(p)) && "It adds or updates an outside package.",
-    files.some(p => p === "src/config/env.ts") && "It adds or changes a setting on the backend. The summary says whether you need to fill it in.",
-    files.some(p => /^src\/(modules\/(auth|users|settings)|middlewares|auth)\//.test(p)) && "It touches sign-in, accounts or permissions. Ask a developer to look at it too.",
+    files.some(p => /(^|\/)(package\.json|pyproject\.toml)$/.test(p)) && "It adds or updates an outside package.",
+    files.some(p => p === "backend/src/config/env.ts") && "It adds or changes a setting on the backend. The summary says whether you need to fill it in.",
+    files.some(p => p === "kohda/src/kohda/core/config.py") && "It adds or changes a setting on Kohda. The summary says whether you need to fill it in (Render › Kohda › Environment).",
+    files.some(p => /^backend\/src\/(modules\/(auth|users|settings)|middlewares|auth)\//.test(p) || /^kohda\/src\/kohda\/(api\/security|rag\/access|code\/github)\.py$/.test(p))
+      && "It touches sign-in, accounts or permissions. Ask a developer to look at it too.",
     files.some(p => /card-payment|stripe/i.test(p)) && "It touches card payments. Ask a developer to look at it too.",
+    kohdaChanged(t) && "It changes Kohda, which has no preview: only its automatic checks test that part, and the preview still talks to the live Kohda.",
   ].filter((x): x is string => Boolean(x));
 }
 
@@ -219,14 +225,15 @@ async function begin(t: CodingTask, request?: string): Promise<CodingTask> {
   const work = { status: "working", problem: null, note: null, waitingSince: null } as const;
   try {
     const [shots, hints] = await Promise.all([loadShots(t.shotKeys), ai.technicalHints(`${t.title}\n${t.details}`)]);
-    const onBranch = REPOS.every(r => t.repos[r]);
+    const onBranch = PREVIEWED.every(r => t.repos[r]);
     const session = await ai.startSession(t, {
       budgetCents: left,
       shots,
-      branch: onBranch ? branchOf(t) : null,
+      // Kohda has a branch only when the task changed it.
+      branches: onBranch ? Object.fromEntries(REPOS.filter(r => t.repos[r]).map(r => [r, branchOf(t)])) : {},
       text: names => [
         ai.taskText(t, names),
-        onBranch && `## Already done\nEarlier work on this task is in both repos (you are on its branch).\n\n${t.summary ?? ""}`,
+        onBranch && `## Already done\nEarlier work on this task is in the repos (you are on its branch).\n\n${t.summary ?? ""}`,
         request && `## Now\n${ai.changeText(request)}`,
         hints,
       ].filter(Boolean).join("\n\n"),
@@ -397,7 +404,7 @@ export const approve = (actor: AuthUser, id: string, input: z.infer<typeof appro
       const sha = await github.merge(repo, work.pull!.number, work.head, `${t.title} (desk #${t.number})`);
       t = await save(t, { repos: { ...t.repos, [repo]: { ...work, merged: sha, live: { state: "waiting" } } } });
     } catch (e) {
-      const half = mergedAny(t) ? " The API part is already going live; press Approve again for the website part." : "";
+      const half = mergedAny(t) ? " Part of it is already merged and going live; press Approve again for the rest." : "";
       // Nothing merged: the live database goes back to how it was, and the task can be approved again later.
       let back = "";
       if (!mergedAny(t) && added.length) {
@@ -413,14 +420,22 @@ export const approve = (actor: AuthUser, id: string, input: z.infer<typeof appro
     }
   }
   for (const repo of REPOS) await github.deleteBranch(repo, branchOf(t)).catch(() => undefined);
-  return save(t, { status: "deploying", problem: null, note: "Merged. Vercel is putting it live, usually within a few minutes.", waitingSince: new Date() });
+  let kohda = "";
+  if (kohdaChanged(t)) {
+    kohda = (await deployKohda())
+      ? " Render is deploying Kohda."
+      : " Deploy Kohda on Render to put its part live (set CODING_KOHDA_DEPLOY_HOOK on the backend to do this by itself).";
+    t = await save(t, { log: line(t, kohda.trim()) });
+  }
+  return save(t, { status: "deploying", problem: null, note: `Merged. Vercel is putting it live, usually within a few minutes.${kohda}`, waitingSince: new Date() });
 });
 
 // ---- Moving a task forward --------------------------------------------------------------------------------
 
 const submission = z.object({
   summary: z.string().max(20_000),
-  repos: z.record(z.enum(REPOS), z.object({
+  // Partial: a session that started before a repo was added doesn't hand that repo over (= unchanged).
+  repos: z.partialRecord(z.enum(REPOS), z.object({
     base: z.string().regex(/^[0-9a-f]{40}$/),
     files: z.array(z.object({
       path: z.string().min(1).max(400),
@@ -431,25 +446,32 @@ const submission = z.object({
   })),
 });
 /** Checked here too, not only by the AI's script: these would change how checks, previews and deployments run. */
-export const isForbidden = (path: string) =>
+export const isForbidden = (path: string, repo?: Repo) =>
   path.startsWith("/") || path.split("/").some(p => p === ".." || p === "." || p === "" || p.toLowerCase() === ".git") ||
-  /^(\.github(\/|$)|vercel\.(json|ts|js|mjs)$|\.vercel(\/|$))/i.test(path) || (/^\.env/i.test(path) && path !== ".env.example");
+  /^(\.github(\/|$)|vercel\.(json|ts|js|mjs)$|\.vercel(\/|$)|render\.ya?ml$)/i.test(path) || (/^\.env/i.test(path) && path !== ".env.example") ||
+  (repo === "kohda" && /^Dockerfile$/i.test(path));
 
-/** Puts what the AI handed over on the task's branch in both repos and opens the pull requests. */
+/** Puts what the AI handed over on the task's branch in each repo and opens the pull requests. */
 async function publish(t: CodingTask, output: { id: string; text: string }, remark: string | null): Promise<CodingTask> {
   const parsed = z.string().transform((s, c) => { try { return JSON.parse(s) as unknown; } catch { c.addIssue({ code: "custom", message: "not JSON" }); return z.NEVER; } }).pipe(submission).safeParse(output.text);
   if (!parsed.success) return park(t, "attention", "The AI handed over its work in a form the desk can't read.", "empty", { outputId: output.id });
   const data = parsed.data;
-  const bad = REPOS.flatMap(r => data.repos[r].files.map(f => f.path)).find(isForbidden);
-  if (bad) return park(t, "attention", `The AI tried to change ${bad}, which coding tasks may not touch.`, "empty", { outputId: output.id });
+  const bad = REPOS.flatMap(r => (data.repos[r]?.files ?? []).map(f => [r, f.path] as const)).find(([r, p]) => isForbidden(p, r));
+  if (bad) return park(t, "attention", `The AI tried to change ${bad[1]}, which coding tasks may not touch.`, "empty", { outputId: output.id });
 
   const branch = branchOf(t);
   const summary = remark ? `${data.summary}\n\nThe AI's own review still had a remark: ${remark}` : data.summary;
   const repos: CodingTask["repos"] = {};
   for (const repo of REPOS) {
-    const { base: reported, files } = data.repos[repo];
-    const current = await github.branchHead(repo, branch);
+    const { base: reported, files } = data.repos[repo] ?? { base: "", files: [] };
     const before = t.repos[repo];
+    // Kohda unchanged: no branch and no pull request (it has no preview that would need one).
+    if (!hasPreview(repo) && !files.length) {
+      if (before?.pull) await github.closePull(repo, before.pull.number);
+      if (before) await github.deleteBranch(repo, branch);
+      continue;
+    }
+    const current = await github.branchHead(repo, branch);
     // Nothing to change here: the branch still exists (an empty commit), so the preview has its other half.
     if (!files.length && current && !before?.files.length) {
       repos[repo] = { ...before!, base: before?.base ?? reported, head: current, files: [] };
@@ -471,7 +493,7 @@ async function publish(t: CodingTask, output: { id: string; text: string }, rema
   }
   return save(t, {
     repos, summary, outputId: output.id, status: "checking", problem: null, waitingSince: new Date(),
-    note: "Running the automatic checks and building the preview.", log: line(t, "Finished coding. Running the checks and building the preview"),
+    note: "Running the automatic checks and building the preview.", log: line(t, `Finished coding${repos.kohda ? " (Kohda too)" : ""}. Running the checks and building the preview`),
   });
 }
 
@@ -517,7 +539,10 @@ async function evaluate(t: CodingTask): Promise<CodingTask> {
   let settled = true;
   for (const repo of REPOS) {
     const work = repos[repo];
-    if (!work) return t;
+    if (!work) {
+      if (hasPreview(repo)) return t;
+      continue; // Kohda wasn't changed
+    }
     if (work.merged) continue;
     const next: RepoWork = { ...work };
     if (work.files.length) {
@@ -532,10 +557,10 @@ async function evaluate(t: CodingTask): Promise<CodingTask> {
       if (pull.mergeable === false) conflicts.push(repo);
       if (pull.mergeable === null) settled = false;
     }
-    next.preview = await github.readDeployment(repo, next.head);
+    next.preview = hasPreview(repo) ? await github.readDeployment(repo, next.head) : undefined;
     repos[repo] = next;
   }
-  const open = REPOS.filter(r => !repos[r]!.merged);
+  const open = REPOS.filter(r => repos[r] && !repos[r]!.merged);
   const work = open.map(r => [r, repos[r]!] as const);
   if (changed(t).every(r => repos[r]!.merged)) return save(t, { repos, status: "deploying", problem: null, note: "Merged on GitHub. Vercel is putting it live.", waitingSince: new Date() });
 
@@ -546,8 +571,9 @@ async function evaluate(t: CodingTask): Promise<CodingTask> {
   if (failedPreview.length) return park(t, "attention", `The preview of ${failedPreview.map(([r]) => NAMES[r]).join(" and ")} couldn't be built.`, "preview", { repos });
 
   const noChecks = work.some(([, w]) => w.files.length && w.checks?.state !== "passed");
-  const noPreview = work.some(([, w]) => w.preview?.state !== "passed");
-  if (settled && !noChecks && !noPreview) return park(t, "ready", "Checks passed and the preview is up. Look at it, then approve.", null, { repos });
+  const noPreview = work.some(([r, w]) => hasPreview(r) && w.preview?.state !== "passed");
+  const kohdaNote = repos.kohda?.files.length ? " Kohda's part has no preview: its checks passed, and the preview still uses the live Kohda." : "";
+  if (settled && !noChecks && !noPreview) return park(t, "ready", `Checks passed and the preview is up. Look at it, then approve.${kohdaNote}`, null, { repos });
   if (since(t.waitingSince) > 30 * MINUTE) {
     const what = noChecks ? "The automatic checks haven't finished after 30 minutes. Are the ci.yml files on main, and is GitHub Actions on?" : "Vercel hasn't reported a preview after 30 minutes. Is each repository connected to its Vercel project?";
     return park(t, "attention", what, noChecks ? "checks" : "preview", { repos });
@@ -559,11 +585,18 @@ async function evaluate(t: CodingTask): Promise<CodingTask> {
 /** After Approve: is the new version live? */
 async function watchDeploy(t: CodingTask): Promise<CodingTask> {
   const repos = { ...t.repos };
-  for (const repo of changed(t)) repos[repo] = { ...repos[repo]!, live: await github.readDeployment(repo, repos[repo]!.merged!) };
+  for (const repo of changed(t)) {
+    const merged = repos[repo]!.merged!;
+    repos[repo] = { ...repos[repo]!, live: repo === "kohda" ? await kohdaLive(merged) : await github.readDeployment(repo, merged) };
+  }
   const states = changed(t).map(r => repos[r]!.live!.state);
   if (states.every(s => s === "passed")) return park(t, "live", "It's on the live site.", null, { repos });
   if (states.includes("failed")) return park(t, "attention", "Vercel couldn't put it live. The site still runs the previous version. Ask a developer to look at the deployment.", "deploy", { repos });
-  if (since(t.waitingSince) > 45 * MINUTE) return park(t, "attention", "It's merged, but Vercel hasn't confirmed it's live after 45 minutes. Check the deployment in Vercel.", "deploy", { repos });
+  if (since(t.waitingSince) > 45 * MINUTE) {
+    const late = changed(t).filter(r => repos[r]!.live!.state !== "passed");
+    const where = late.map(r => (r === "kohda" ? `Render (Kohda: ${repos.kohda!.live!.note ?? "not the new version yet"})` : `Vercel (${NAMES[r]})`)).join(" and ");
+    return park(t, "attention", `It's merged, but it isn't confirmed live after 45 minutes. Check the deployment in ${where}.`, "deploy", { repos });
+  }
   return save(t, { repos });
 }
 

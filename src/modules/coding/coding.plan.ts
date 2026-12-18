@@ -79,7 +79,7 @@ export async function startPlan(actor: AuthUser, input: z.infer<typeof planBody>
     const session = await ai.startSession({ model: input.model, title: input.title }, {
       budgetCents: Math.min(PLAN_CAP_CENTS, input.budgetCents),
       shots,
-      branch: null,
+      branches: {},
       plan: { metadata: { fp } },
       text: names => ai.planRequest([request(names), hints].filter(Boolean).join("\n\n"), file, false),
     });

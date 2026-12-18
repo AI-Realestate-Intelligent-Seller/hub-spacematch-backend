@@ -9,12 +9,15 @@ import { test } from "node:test";
 import { previewValues } from "../../src/config/env.js";
 import { eventLine, planFileName, planLine, planRequest, SUBMIT_SCRIPT, taskText } from "../../src/modules/coding/coding.agent.js";
 import { previewAddress } from "../../src/modules/coding/coding.github.js";
+import { config } from "../../src/config/index.js";
+import { deployKohda, kohdaLive } from "../../src/modules/coding/coding.kohda.js";
 import { isForbidden } from "../../src/modules/coding/coding.service.js";
 
-function machine() {
+/** The AI's machine: the repos cloned under workspace/ (all three by default; fewer = a session from before Kohda). */
+function machine(repos = ["frontend", "backend", "kohda"]) {
   const root = mkdtempSync(join(tmpdir(), "desk-"));
   const git = (dir: string, ...args: string[]) => execFileSync("git", ["-C", dir, "-c", "user.name=t", "-c", "user.email=t@t", ...args]).toString().trim();
-  for (const repo of ["frontend", "backend"]) {
+  for (const repo of repos) {
     const origin = join(root, `${repo}-origin`);
     mkdirSync(origin);
     git(origin, "init", "-q", "-b", "main");
@@ -49,6 +52,7 @@ test("submit.py hands over added, changed, deleted and binary files against main
     const out = m.result();
     assert.equal(out.summary, "Done.");
     assert.deepEqual(out.repos.backend.files, []);
+    assert.deepEqual(out.repos.kohda.files, []);
     assert.equal(out.repos.frontend.base, m.git(join(m.root, "frontend-origin"), "rev-parse", "main"));
     const files = Object.fromEntries(out.repos.frontend.files.map((f: { path: string }) => [f.path, f]));
     assert.equal(Buffer.from(files["a.txt"].content, "base64").toString(), "two ✓\n");
@@ -85,9 +89,61 @@ test("submit.py refuses workflow and settings files", () => {
   } finally { m.clean(); }
 });
 
+test("submit.py hands over Kohda's changes, and refuses how Kohda is built and deployed", () => {
+  const m = machine();
+  try {
+    mkdirSync(join(m.work("kohda"), "agents", "spacematch", "skills"), { recursive: true });
+    writeFileSync(join(m.work("kohda"), "agents", "spacematch", "skills", "open-houses.md"), "# Open houses\n");
+    assert.equal(m.submit().status, 0, m.submit().stderr);
+    assert.deepEqual(m.result().repos.kohda.files.map((f: { path: string }) => f.path), ["agents/spacematch/skills/open-houses.md"]);
+    for (const file of ["Dockerfile", "render.yaml"]) {
+      writeFileSync(join(m.work("kohda"), file), "x\n");
+      assert.match(m.submit().stderr, new RegExp(`kohda/${file} must not be changed`));
+      rmSync(join(m.work("kohda"), file));
+    }
+    writeFileSync(join(m.work("backend"), "Dockerfile"), "FROM node\n"); // only Kohda's Dockerfile is off limits
+    assert.equal(m.submit().status, 0);
+  } finally { m.clean(); }
+});
+
+test("submit.py in a session from before Kohda was added leaves Kohda out", () => {
+  const m = machine(["frontend", "backend"]);
+  try {
+    writeFileSync(join(m.work("backend"), "a.txt"), "two\n");
+    const r = m.submit();
+    assert.equal(r.status, 0, r.stderr);
+    assert.deepEqual(Object.keys(m.result().repos).sort(), ["backend", "frontend"]);
+  } finally { m.clean(); }
+});
+
 test("the Hub refuses the same files by itself", () => {
-  for (const p of [".github/workflows/ci.yml", "vercel.json", "vercel.ts", ".env", ".env.local", "../x", "/etc/passwd", "a/../../b", ".git/config", "a//b", ".GitHub/x"]) assert.equal(isForbidden(p), true, p);
-  for (const p of ["src/app.ts", ".env.example", "src/vercel.json.ts", ".gitignore", "docs/a b.md"]) assert.equal(isForbidden(p), false, p);
+  for (const p of [".github/workflows/ci.yml", "vercel.json", "vercel.ts", ".env", ".env.local", "../x", "/etc/passwd", "a/../../b", ".git/config", "a//b", ".GitHub/x", "render.yaml"]) assert.equal(isForbidden(p), true, p);
+  for (const p of ["src/app.ts", ".env.example", "src/vercel.json.ts", ".gitignore", "docs/a b.md", "Dockerfile"]) assert.equal(isForbidden(p), false, p);
+  assert.equal(isForbidden("Dockerfile", "kohda"), true);
+  assert.equal(isForbidden("agents/spacematch/skills/listings.md", "kohda"), false);
+});
+
+test("Kohda counts as live once the commit it runs includes the merge", async () => {
+  const kohda = config.kohda as { url?: string };
+  const saved = { url: kohda.url, fetch: globalThis.fetch };
+  let health: unknown = {};
+  kohda.url = "https://kohda.test";
+  globalThis.fetch = (async (url: string) => {
+    if (String(url) === "https://kohda.test/health") return new Response(JSON.stringify(health));
+    throw new Error(`unexpected ${url}`);
+  }) as typeof fetch;
+  try {
+    health = { ok: true, commit: null };
+    assert.deepEqual(await kohdaLive("abc"), { state: "waiting", note: "Kohda doesn't report its version (it isn't running on Render)." });
+    health = { ok: true, commit: "abc" };
+    assert.deepEqual(await kohdaLive("abc"), { state: "passed" });
+    kohda.url = undefined;
+    assert.equal((await kohdaLive("abc")).state, "waiting");
+    assert.equal(await deployKohda(), false); // no hook set, or (fetch is stubbed) Render is never reached from a test
+  } finally {
+    kohda.url = saved.url;
+    globalThis.fetch = saved.fetch;
+  }
 });
 
 test("a preview sees only PREVIEW_ settings", () => {

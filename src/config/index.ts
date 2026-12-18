@@ -298,7 +298,9 @@ export const config = {
     vercelTeam: env.CODING_VERCEL_TEAM,
     previewSecret: env.DESK_PREVIEW_SECRET,
     previewBypass: env.CODING_PREVIEW_BYPASS,
-    repos: { backend: env.CODING_BACKEND_REPO, frontend: env.CODING_FRONTEND_REPO },
+    repos: { backend: env.CODING_BACKEND_REPO, kohda: env.CODING_KOHDA_REPO, frontend: env.CODING_FRONTEND_REPO },
+    /** Render's deploy hook for Kohda: Approve calls it after merging a Kohda change (Kohda's autoDeploy is off). */
+    kohdaDeployHook: env.CODING_KOHDA_DEPLOY_HOOK,
     /** The previews' test database: Reject undoes a task's database change there. */
     testDatabaseUrl: env.PREVIEW_DATABASE_URL,
   },

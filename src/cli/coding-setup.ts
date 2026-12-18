@@ -7,7 +7,7 @@ import { checkGithub } from "./coding-check.js";
 
 const agent = {
   name: "SpaceMatch Hub developer",
-  description: "Coding desk: codes one task at a time in the Hub's website and API.",
+  description: "Coding desk: codes one task at a time in the Hub's website, API and Kohda (its AI assistant).",
   model: { id: Object.keys(MODELS)[0], effort: "medium" },
   system: SYSTEM_PROMPT,
   // Its machine is sealed (package registries only), holds no secrets and can't push, so tools run without asking.
