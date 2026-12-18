@@ -22,6 +22,9 @@
 //   GET    /assistant/uploads/:id/content  → an image the person attached or Kohda made (theirs only), for the chat and Kohda
 //   GET    /assistant/uploads/:id/file     → a document the person attached (PDF, Word, Excel, CSV, text; theirs only), for Kohda to read
 //   POST   /assistant/images { prompt, upload?, name? } → a new upload: the attached image edited, or a new image (Gemini)
+//   POST   /assistant/audio { mode: speak|sing, text, style?, seconds?, name? } → a new upload: an MP3 (ElevenLabs; assistant.audio.ts)
+//   POST   /assistant/files { name, mimeType, data (base64) } → a new upload: a file Kohda's sandbox made (Kohda's own call)
+//   GET    /assistant/uploads/:id/download → any upload of theirs as a download (the chat's player and Download link)
 //   GET    /assistant/memories · PATCH/DELETE /assistant/memories/:id · DELETE /assistant/memories   the person's own notes (Kohda RAG memory)
 //   POST   /assistant/feedback { threadId, messageId?, rating: 1 | -1, comment? }
 //   *      /assistant/admin/rag/…     (admins) the Knowledge page: status, sources + sync, documents (list, upload, remove)
@@ -36,6 +39,9 @@ import * as voice from "./assistant.voice.js";
 import { kohda, kohdaAnswer, kohdaEnabled } from "./kohda.client.js";
 import * as uploads from "./assistant.uploads.js";
 import * as images from "./assistant.images.js";
+import * as audio from "./assistant.audio.js";
+import { Readable } from "node:stream";
+import { pipeline } from "node:stream/promises";
 import { HttpError } from "../../utils/http-error.js";
 
 const id = z.string().uuid();
@@ -56,6 +62,7 @@ const settingsBody = z.object({
   limitsOn: z.boolean(), messagesPerDay: cap, chatsPerDay: cap, messagesPerChat: cap,
   webSearch: z.boolean(), searchesPerQuestion: z.number().int().min(1).max(10), searchesPerDay: cap,
   webFetch: z.boolean(), fetchesPerQuestion: z.number().int().min(1).max(10),
+  sandbox: z.boolean().default(true), // code execution in an Anthropic container (kohda/src/kohda/graph/sandbox.py)
   // Sites for search and fetch: "only" these, or "block" these (Anthropic takes one list or the other). A bare site name
   // like zillow.com, which covers its subdomains.
   sitesMode: z.enum(["any", "only", "block"]),
@@ -126,6 +133,17 @@ assistantRoutes.get("/uploads/:id/file", async (req, res) => {
     "Content-Disposition": "attachment", "Content-Security-Policy": "default-src 'none'; sandbox" }).send(body);
 });
 assistantRoutes.post("/images", async (req, res) => { res.status(201).json(await images.makeImage(req.user!, images.imageBody.parse(req.body))); });
+assistantRoutes.post("/audio", async (req, res) => { res.status(201).json(await audio.makeAudio(req.user!, audio.audioBody.parse(req.body))); });
+assistantRoutes.post("/files", async (req, res) => { res.status(201).json(await audio.saveSandboxFile(req.user!, audio.sandboxFileBody.parse(req.body))); });
+// Any upload of theirs, to save or play: always a download (never shown as a page), streamed part by part.
+assistantRoutes.get("/uploads/:id/download", async (req, res) => {
+  const up = await uploads.chatUpload(req.user!, `up:${z.string().regex(/^[\w-]{10,40}$/, "Unknown file.").parse(req.params.id)}`);
+  const ascii = up.name.replace(/[^\x20-\x7e]|["\\]/g, "_");
+  res.set({ "Content-Type": "application/octet-stream", "X-File-Type": up.mimeType, "Content-Length": String(up.size), "Cache-Control": "private, max-age=86400",
+    "X-Content-Type-Options": "nosniff", "Content-Security-Policy": "default-src 'none'; sandbox",
+    "Content-Disposition": `attachment; filename="${ascii}"; filename*=UTF-8''${encodeURIComponent(up.name)}` });
+  await pipeline(Readable.fromWeb(uploads.uploadStream(up) as import("node:stream/web").ReadableStream<Uint8Array>), res);
+});
 assistantRoutes.post("/listen", async (req, res) => { res.json(await voice.listenSession(req.user!, listenBody.parse(req.body ?? {}).language)); });
 assistantRoutes.post("/speak", async (req, res) => {
   const audio = await voice.speak(speakBody.parse(req.body).text);

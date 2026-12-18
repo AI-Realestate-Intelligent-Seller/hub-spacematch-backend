@@ -48,7 +48,8 @@
     "test:vendors": "tsx --test tests/vendors/*.test.ts",
     "test:documents": "tsx --test tests/documents/*.test.ts",
     "test:drive": "tsx --test tests/drive/*.test.ts",
-    "test:users": "tsx --test tests/users/*.test.ts"
+    "test:users": "tsx --test tests/users/*.test.ts",
+    "test:assistant-audio": "tsx --test tests/assistant/*.test.ts"
   },
   "license": "UNLICENSED",
   "type": "module",

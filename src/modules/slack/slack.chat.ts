@@ -24,7 +24,7 @@ import { currentTeam } from "./slack.team.js";
 
 export type HubUser = { id: string; email: string; name: string; role: string };
 type Button = { label: string; kind: "reply" | "open" | "copy" | "text" | "email"; value: string };
-type Reply = { role: "assistant"; text: string; steps: string[]; buttons?: Button[]; sources?: { title: string; url: string }[]; images?: { id?: string; name: string; mimeType?: string }[];
+type Reply = { role: "assistant"; text: string; steps: string[]; buttons?: Button[]; sources?: { title: string; url: string }[]; images?: { id?: string; name: string; mimeType?: string }[]; files?: { id?: string; name: string; mimeType?: string }[];
   references?: { n: number; title: string; url?: string }[];
   coding?: ({ kind: "plan"; title: string } | { kind: "task"; id: string; number?: number; title: string })[] };
 type Thread = { id: string; title: string; messages: (Reply | { role: "user" })[]; pending: { id: string; label: string; summary: string; fields: [string, string][] }[] };
@@ -326,18 +326,19 @@ async function mark(channel: string, ts: string | undefined, from: string | null
 }
 
 /** Pictures Kohda made, posted into the thread (the Hub link only if Slack won't take them). */
-async function postImages(row: SlackThread, user: HubUser, images: NonNullable<Reply["images"]>) {
+/** Images, audio and sandbox files Kohda made, uploaded into the thread (the Hub chat shows them too). */
+async function postImages(row: SlackThread, user: HubUser, images: NonNullable<Reply["images"]>, kind: "image" | "file" = "image") {
   let missed = 0;
   for (const img of images.slice(0, 5)) {
     try {
       if (!img.id || !config.storage.isConfigured) throw new Error("no file");
-      const { body } = await readUpload(user, img.id, { maxBytes: MAX_FILE, types: /^image\//, what: "image" });
-      if (!(await slack.uploadToThread(row.channel, row.threadTs, { name: img.name || "image.png", bytes: body, title: img.name }))) missed++;
+      const { body } = await readUpload(user, img.id, { maxBytes: MAX_FILE, ...(kind === "image" ? { types: /^image\// } : {}), what: kind });
+      if (!(await slack.uploadToThread(row.channel, row.threadTs, { name: img.name || (kind === "image" ? "image.png" : "file"), bytes: body, title: img.name }))) missed++;
     } catch {
       missed++;
     }
   }
-  if (missed) await slack.post(row.channel, row.threadTs, `Made ${missed === 1 ? "an image" : `${missed} images`}: <${config.appUrl}|open Kohda in the Hub> to see and download.`);
+  if (missed) await slack.post(row.channel, row.threadTs, `Made ${missed === 1 ? `a${kind === "image" ? "n image" : " file"}` : `${missed} ${kind}s`}: <${config.appUrl}|open Kohda in the Hub> to see and download.`);
 }
 
 /** One turn with Kohda: the loader message becomes the answer; changes to confirm get their own message.
@@ -358,6 +359,7 @@ async function turn(row: SlackThread, user: HubUser, run: (who: Parameters<typeo
       else await slack.post(row.channel, row.threadTs, text, answerBlocks(row, reply, false));
     }
     if (reply.images?.length) await postImages(row, user, reply.images);
+    if (reply.files?.length) await postImages(row, user, reply.files, "file");
     if (thread.pending.length) await slack.post(row.channel, row.threadTs, "Waiting for your OK", pendingBlocks(row, thread.pending));
     if (thread.id !== row.kohdaThreadId) await save(row, { kohdaThreadId: thread.id });
     await mark(row.channel, msgTs, "eyes", "white_check_mark");

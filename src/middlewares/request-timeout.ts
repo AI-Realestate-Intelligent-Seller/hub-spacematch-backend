@@ -11,6 +11,8 @@ export const REQUEST_TIMEOUT_MS = 20_000;
 const LONG_ROUTES = [
   /\/social\/fetch$/, /\/cron\//, /^\/api\/v1\/today\/refresh$/, /^\/api\/v1\/dotloop\/sync$/, // team Today refresh reads several agents
   /^\/api\/v1\/assistant\/(ask|threads\/[^/]+\/confirm|uploads\/from-drive)$/, // Kohda: several model calls and lookups (its proxy waits up to 170 s)
+  // Kohda's media: a song (ElevenLabs Music, up to 200 s), an image (OpenAI/Gemini), read-aloud (slower in Urdu), sandbox files, downloads
+  /^\/api\/v1\/assistant\/(audio|images|speak|files|uploads\/[^/]+\/download)$/,
   /^\/api\/v1\/coding\//, // Coding desk: talks to Anthropic and GitHub
 ];
 const LONG_TIMEOUT_MS = 300_000;

@@ -75,6 +75,10 @@ const EnvSchema = z.object({
   // Read-aloud voice (ElevenLabs, same key as Voice Fill). Default: "George", a stock ElevenLabs voice.
   ASSISTANT_VOICE_ID: z.string().trim().min(1).default("JBFqnCBsd6RMkjVDRZzb"),
   ASSISTANT_TTS_MODEL: z.string().trim().min(1).default("eleven_flash_v2_5"),
+  // Kohda singing (POST /assistant/audio mode "sing"): ElevenLabs Music needs a paid plan, so it has its own key.
+  // Unset = Kohda can only speak (text-to-speech with ELEVEN_LABS_API_KEY).
+  ELEVEN_LABS_MUSIC_KEY: optionalString,
+  ELEVEN_LABS_MUSIC_MODEL: z.string().trim().min(1).default("music_v1"),
   // Kohda: the assistant as its own FastAPI service (kohda/). When both are set, /assistant/* goes to Kohda.
   KOHDA_URL: optionalString,
   KOHDA_SERVICE_KEY: optionalString,

@@ -284,6 +284,8 @@ export const config = {
     dailyLimit: env.ASSISTANT_DAILY_LIMIT,
     voiceId: env.ASSISTANT_VOICE_ID,
     ttsModel: env.ASSISTANT_TTS_MODEL,
+    musicKey: env.ELEVEN_LABS_MUSIC_KEY,
+    musicModel: env.ELEVEN_LABS_MUSIC_MODEL,
   },
   kohda: { url: env.KOHDA_URL?.replace(/\/+$/, ""), serviceKey: env.KOHDA_SERVICE_KEY },
 
