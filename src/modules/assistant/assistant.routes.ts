@@ -50,7 +50,7 @@ const attachment = z.object({
 });
 const askBody = z.object({ threadId: id.optional(), text: z.string().trim().min(1, "Type a question.").max(4000), attachments: z.array(attachment).max(10).optional() });
 
-// Kohda's settings (kohda/src/kohda/rules.py checks the same fields). null = no limit; a day is a rolling 24 hours.
+// Kohda's settings (kohda/src/kohda/chat/rules.py checks the same fields). null = no limit; a day is a rolling 24 hours.
 const cap = z.number().int().min(1).max(10_000).nullable();
 const settingsBody = z.object({
   limitsOn: z.boolean(), messagesPerDay: cap, chatsPerDay: cap, messagesPerChat: cap,
