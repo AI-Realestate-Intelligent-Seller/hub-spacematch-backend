@@ -11,7 +11,10 @@ import { randomString } from "../../utils/id.js";
 import { cmaQuota, factsForStreet, overLimitNote } from "../cma/cma.service.js";
 import { mailApprovalNeeded } from "../cma/cma.mail.js";
 import { notify } from "../notifications/notification.service.js";
-import { listEmailsByRoles } from "../users/user.service.js";
+import { findReportAgentProfile, listEmailsByRoles } from "../users/user.service.js";
+import { listUsers } from "../users/user.repository.js";
+import { formatFreeAddress } from "../../shared/address.js";
+import { mailCmaShared } from "./cma-builder.mail.js";
 import { enqueue, enqueueUnique, latestExportJob, latestReportJob, saveReportJobResult } from "../jobs/job.service.js";
 import { listingIdForToken, listingInfoById, manageableListing, marketingActivity } from "../listings/listing.service.js";
 import { addressKey } from "../property-intelligence/research.js";
@@ -21,7 +24,7 @@ import { portalsEnabled } from "../property-intelligence/portals/portal.collect.
 import { PUBLIC_RECORDS, subjectForAnalysis } from "../property-intelligence/review.js";
 import type { CmaComparableRow, CmaReportRow } from "./cma-builder.model.js";
 import * as repo from "./cma-builder.repository.js";
-import { type Adjustment, type Analysis, OPEN_STATUSES, type PropertyType, type ReportStatus, type SearchParams, type SubjectProperty } from "./cma-builder.types.js";
+import { type Adjustment, type Analysis, OPEN_STATUSES, type PropertyType, type ReportStatus, type SearchParams, type SubjectProperty, reportTypeOf }  from "./cma-builder.types.js";
 import type { AddCompInput, PatchCompInput, PatchReportInput, RequestInput } from "./cma-builder.validation.js";
 import { compView, finalValue, hasFixtureAnalysis, type ListingInfo, listingStatus, realComparableReport, recommendedRange, reportSummary, sellerReport, sellerState, toEngineComp } from "./cma-builder.view.js";
 import { csvToRaw } from "./engine/csv.js";
@@ -85,7 +88,9 @@ export async function recalc(report: CmaReportRow, comps?: CmaComparableRow[]): 
 }
 
 async function compareToPublished(report: CmaReportRow, comps: CmaComparableRow[], analysis: Analysis, db?: Pick<ReturnType<typeof getOrm>, "select">): Promise<Analysis["comparedToPublished"]> {
-  const pub = (await repo.listReports(report.listingId, db)).find(r => r.id !== report.id && (r.status === "published" || r.status === "superseded") && r.version < report.version);
+  // Only the same kind of report: a buyer offer review isn't the seller's last price, and the other way round.
+  const kind = reportTypeOf(report.content);
+  const pub = (await repo.listReports(report.listingId, db)).find(r => r.id !== report.id && (r.status === "published" || r.status === "superseded") && r.version < report.version && reportTypeOf(r.content) === kind);
   if (!pub) return null;
   const previousComps = await repo.listComps(pub.id, db);
   const prevKeys = new Set(previousComps.filter(c => c.status === "sold").map(c => c.dedupeKey));
@@ -207,7 +212,7 @@ export async function request(actor: AuthUser, listingId: string, input: Request
   const open = await repo.findOpenReport(listingId);
   if (open) throw conflict(`A CMA for this listing is already ${open.status.replace(/_/g, " ")} (version ${open.version}). Open it instead of starting another.`);
 
-  const { subject: subjectIn, portalLinks: linksIn, ...rest } = input;
+  const { subject: subjectIn, portalLinks: linksIn, reportType, reportStyle, buyerName, ...rest } = input;
   const portalLinks = Object.fromEntries(Object.entries(linksIn ?? {}).filter(([, v]) => !!v)) as Record<string, string>;
   if (Object.keys(portalLinks).length) {
     // Saved on the listing too, so the next CMA (and the weekly refresh) reuse them.
@@ -228,7 +233,12 @@ export async function request(actor: AuthUser, listingId: string, input: Request
     subject,
     trigger: "request",
     progressNote: waitNote ?? "Waiting to resolve the listing address",
-    content: Object.keys(portalLinks).length ? { portalLinks } : undefined,
+    content: {
+      reportType: reportType ?? "seller",
+      reportStyle: reportStyle ?? "full",
+      ...(reportType === "buyer" && buyerName ? { buyerName } : {}),
+      ...(Object.keys(portalLinks).length ? { portalLinks } : {}),
+    },
   });
   if (waitNote) {
     await audit(report, actor, `Requested CMA version ${report.version} (${provider.label}); over the monthly limit, waiting for approval`);
@@ -644,8 +654,9 @@ export async function publish(actor: AuthUser, reportId: string) {
   if (report.status === "published") return { ...reportSummary(await withoutFixtureAnalysis(report)), alreadyPublished: true }; // idempotent
   requireEditable(report);
   // The seller reads these first; the report would otherwise say "Agent summary unavailable".
-  if (!report.content.executiveSummary?.trim()) throw conflict("Write the executive summary (the note the seller reads first) before publishing.");
-  if (!report.content.pricingRecommendation?.trim()) throw conflict("Write the pricing recommendation before publishing.");
+  const buyer = reportTypeOf(report.content) === "buyer";
+  if (!report.content.executiveSummary?.trim()) throw conflict(`Write the executive summary (the note the ${buyer ? "buyer" : "seller"} reads first) before publishing.`);
+  if (!report.content.pricingRecommendation?.trim()) throw conflict(buyer ? "Write the offer recommendation before publishing." : "Write the pricing recommendation before publishing.");
   if (report.content.research && report.content.research.addressKey !== addressKey(listing.address)) throw conflict("The listing address changed. Start a new CMA before publishing.");
   const fresh = await recalc(report);
   if (fresh.analysis?.status !== "ok" && !fresh.override) throw conflict(fresh.analysis?.insufficientReason ?? "There isn't enough comparable data for a value. Add comparables or record an override with a reason.");
@@ -663,10 +674,13 @@ export async function publish(actor: AuthUser, reportId: string) {
     if (again?.status === "published") return { ...reportSummary(await withoutFixtureAnalysis(again)), alreadyPublished: true };
     throw conflict("This CMA changed while publishing. Reload and try again.");
   }
-  await repo.supersedePublished(report.listingId, report.id);
-  await snapshot(published, comps);
+  await repo.supersedePublished(report.listingId, report.id, reportTypeOf(report.content));
+  // Value snapshots feed the seller's history; a buyer offer review isn't part of it.
+  if (!buyer) await snapshot(published, comps);
+  // The seller's private report link (/report/<token>) exists from the first published seller CMA on.
+  if (!buyer) await repo.ensureReportLink(report.listingId, randomString(REPORT_TOKEN_LENGTH), actor.email);
   if (config.storage.isConfigured) await queueReportExport(published, "pdf");
-  await audit(published, actor, `Published version ${published.version} to the seller (${finalValue(published) ? `$${finalValue(published)!.toLocaleString("en-US")}` : "no value"})`, { listing: listing.address });
+  await audit(published, actor, `Published version ${published.version} ${buyer ? "as a buyer offer review" : "to the seller"} (${finalValue(published) ? `$${finalValue(published)!.toLocaleString("en-US")}` : "no value"})`, { listing: listing.address });
   return { ...reportSummary(published), alreadyPublished: false };
 }
 
@@ -978,7 +992,8 @@ export async function context(actor: AuthUser, listingId: string) {
 export async function sellerCma(token: string) {
   const listingId = await listingIdForToken(token);
   if (!listingId) throw notFound("This link has expired. Ask your agent for a new one.");
-  const reports = await repo.listReports(listingId);
+  // The seller sees seller listing reports only; buyer offer reviews stay with the agent.
+  const reports = (await repo.listReports(listingId)).filter(r => reportTypeOf(r.content) === "seller");
   const state = sellerState(reports);
   const pub = reports.find(r => r.status === "published");
   const published = await Promise.all(reports
@@ -1015,4 +1030,230 @@ export async function sellerReportHtml(token: string): Promise<string> {
 export async function sellerPdf(token: string, format: ReportFormat = "pdf", download = false) {
   const { pub } = await publishedForToken(token);
   return exportLink(pub, format, download);
+}
+
+// ---------- Sharing: view-only access for other agents ----------
+// The listing's agent (or staff) picks agents from the team; each gets an email and sees the CMA under
+// My requests › Shared with me. Viewers see the report (seller version), the value and the comparable
+// sales. They can't change anything, and never see the seller's contact details, notes or the build log.
+
+const lower = (s: string) => s.trim().toLowerCase();
+
+/** Team members who can be given access: active, signed-in staff and agents (not guests). */
+async function shareCandidates() {
+  return (await listUsers({ status: "active" })).filter(u => u.role !== "guest").map(u => ({ email: lower(u.email), name: u.name }));
+}
+
+export async function shares(actor: AuthUser, listingId: string) {
+  const l = await listingFor(actor, listingId);
+  const [rows, people] = await Promise.all([repo.listShares(listingId), shareCandidates()]);
+  const taken = new Set([lower(l.agentEmail), ...rows.map(r => r.email)]);
+  return {
+    viewers: rows.map(r => ({ email: r.email, name: r.name, sharedByName: r.sharedByName, at: r.createdAt })),
+    options: people.filter(p => !taken.has(p.email)).sort((a, b) => a.name.localeCompare(b.name)),
+    max: repo.SHARE_MAX,
+  };
+}
+
+/** Shares with several agents at once. Unknown people, the listing's own agent and repeats are skipped. */
+export async function share(actor: AuthUser, listingId: string, emails: string[]) {
+  const l = await listingFor(actor, listingId);
+  const people = new Map((await shareCandidates()).map(p => [p.email, p]));
+  const existing = await repo.listShares(listingId);
+  let count = existing.length;
+  const added: string[] = [];
+  const skipped: string[] = [];
+  const reports = await repo.listReports(listingId);
+  const ready = reports.some(r => r.status === "published" || r.status === "superseded" || EDITABLE.includes(r.status as ReportStatus));
+  for (const raw of [...new Set(emails.map(lower))]) {
+    const person = people.get(raw);
+    if (!person || person.email === lower(l.agentEmail)) { skipped.push(raw); continue; }
+    if (count >= repo.SHARE_MAX) throw badRequest(`A CMA can be shared with up to ${repo.SHARE_MAX} agents.`);
+    const isNew = await repo.insertShare({ listingId, email: person.email, name: person.name, sharedByEmail: lower(actor.email), sharedByName: actor.name });
+    if (!isNew) continue;
+    count++;
+    added.push(person.name);
+    // The share stands even if the email can't be sent.
+    await mailCmaShared({ to: person.email, listingId, address: l.address, byName: actor.name, ready }).catch(e => logger.warn("CMA share email failed", { listingId, error: String(e) }));
+  }
+  if (added.length) await repo.insertLog({ reportId: reports[0]?.id ?? null, listingId, kind: "audit", level: "info", message: `Shared the CMA (view only) with ${added.join(", ")}`, actorEmail: actor.email });
+  return { added, skipped };
+}
+
+export async function unshare(actor: AuthUser, listingId: string, email: string) {
+  await listingFor(actor, listingId);
+  const removed = await repo.deleteShare(listingId, email);
+  if (removed) await repo.insertLog({ reportId: null, listingId, kind: "audit", level: "info", message: `Stopped sharing the CMA with ${lower(email)}`, actorEmail: actor.email });
+  return { removed };
+}
+
+/** What a viewer sees: the published version, else the newest one under review, else the one being built. */
+function viewerReport(reports: CmaReportRow[]) {
+  return reports.find(r => r.status === "published")
+    ?? reports.find(r => EDITABLE.includes(r.status as ReportStatus))
+    ?? reports.find(r => OPEN_STATUSES.includes(r.status as ReportStatus))
+    ?? reports.find(r => r.status === "superseded");
+}
+const viewable = (r?: CmaReportRow) => !!r && (r.status === "published" || r.status === "superseded" || EDITABLE.includes(r.status as ReportStatus));
+
+async function sharedListing(actor: AuthUser, listingId: string) {
+  const s = await repo.findShare(listingId, actor.email);
+  if (!s) throw notFound("This CMA isn't shared with you.");
+  const listing = await listingInfoById(listingId);
+  if (!listing) throw notFound("This CMA isn't shared with you.");
+  return { s, listing };
+}
+
+/** "Shared with me" on My requests. */
+export async function sharedWithMe(actor: AuthUser) {
+  const rows = await repo.sharesFor(actor.email);
+  return Promise.all(rows.map(async ({ share: s, address, agentName }) => {
+    const r = viewerReport(await repo.listReports(s.listingId));
+    return {
+      listingId: s.listingId,
+      address: formatFreeAddress(address),
+      agentName,
+      sharedByName: s.sharedByName,
+      sharedAt: s.createdAt,
+      status: r?.status ?? null,
+      version: r?.version ?? null,
+      ready: viewable(r),
+      estimatedValue: r && viewable(r) ? finalValue(r) : null,
+    };
+  }));
+}
+
+export async function sharedView(actor: AuthUser, listingId: string) {
+  const { s, listing } = await sharedListing(actor, listingId);
+  const found = viewerReport(await repo.listReports(listingId));
+  const base = { listingId, address: listing.address, agentName: listing.agentName, sharedByName: s.sharedByName, sharedAt: s.createdAt };
+  if (!found || !viewable(found)) return { ...base, report: null, status: found?.status ?? null };
+  const comps = await repo.listComps(found.id);
+  const r = await withoutFixtureAnalysis(consistent(found, comps));
+  return {
+    ...base,
+    status: r.status,
+    report: {
+      id: r.id,
+      version: r.version,
+      status: r.status,
+      draft: r.status !== "published" && r.status !== "superseded",
+      publishedAt: r.publishedAt,
+      reportType: reportTypeOf(r.content),
+      estimatedValue: finalValue(r),
+      range: recommendedRange(r),
+      recommendedListPrice: r.content.recommendedListPrice ?? null,
+      askingPrice: r.askingPriceCents == null ? null : Math.round(r.askingPriceCents / 100),
+      soldCount: r.analysis?.sold.count ?? 0,
+      subject: { address: r.subject.address, propertyType: r.subject.propertyType, beds: r.subject.beds, baths: r.subject.baths, sqft: r.subject.sqft, yearBuilt: r.subject.yearBuilt },
+      comparables: comps.filter(c => c.selected).map(c => ({
+        id: c.id, address: c.address, status: c.status, soldPrice: c.soldPrice, soldDate: c.soldDate, listPrice: c.listPrice,
+        beds: c.beds, baths: c.baths, sqft: c.sqft, distanceMi: c.distanceMi, daysOnMarket: c.daysOnMarket,
+      })),
+    },
+  };
+}
+
+async function sharedReport(actor: AuthUser, listingId: string) {
+  const { listing } = await sharedListing(actor, listingId);
+  const r = viewerReport(await repo.listReports(listingId));
+  if (!r || !viewable(r)) throw conflict("This CMA is still being built. Open it again once it's ready for review.");
+  return { report: r, listing };
+}
+
+/** The report as the seller would see it (no agent notes, overrides or contact details). */
+export async function sharedHtml(actor: AuthUser, listingId: string, embedded = false) {
+  const { report, listing } = await sharedReport(actor, listingId);
+  const comps = await repo.listComps(report.id);
+  const [images, agent] = await Promise.all([
+    report.content.showPortalPhotos !== false ? loadReportImages(report, canShareComparablePhotos(report) ? comps : [], embedded ? 3000 : undefined) : {},
+    loadReportAgent(listing.agentEmail),
+  ]);
+  return renderReportHtml({ report: consistent(report, comps), comps, listing, audience: "seller", preview: report.status !== "published" && report.status !== "superseded", images, agent });
+}
+
+export async function sharedPdf(actor: AuthUser, listingId: string, format: ReportFormat = "pdf", download = false) {
+  const { report } = await sharedReport(actor, listingId);
+  return exportLink(report, format, download);
+}
+
+// ---------- The seller's private report link (/report/<token>) ----------
+// One link per listing, made when a seller CMA is first published. It always shows the latest published
+// seller report (buyer offer reviews never), with the PDF and print. Opens are counted for the agent.
+
+const REPORT_TOKEN_LENGTH = 24;
+
+function reportLinkView(l: Awaited<ReturnType<typeof repo.findReportLink>>) {
+  return l ? { token: l.token, path: `/report/${l.token}`, opens: l.opens, firstOpenedAt: l.firstOpenedAt, lastOpenedAt: l.lastOpenedAt, createdAt: l.createdAt } : null;
+}
+
+/** The agent's view of the link (null until a seller CMA is published). */
+export async function reportLink(actor: AuthUser, listingId: string) {
+  await listingFor(actor, listingId);
+  const [link, pub] = await Promise.all([repo.findReportLink(listingId), repo.latestPublished(listingId)]);
+  return { link: reportLinkView(link), published: !!pub };
+}
+
+/** Makes the link for a listing that already has a published seller CMA (older ones, before links existed). */
+export async function createReportLink(actor: AuthUser, listingId: string) {
+  await listingFor(actor, listingId);
+  if (!(await repo.latestPublished(listingId))) throw conflict("Publish the seller CMA first. The link shows the published report.");
+  return { link: reportLinkView(await repo.ensureReportLink(listingId, randomString(REPORT_TOKEN_LENGTH), actor.email)), published: true };
+}
+
+async function reportForLink(token: string) {
+  const t = token.trim();
+  const link = t.length >= 20 && t.length <= 64 ? await repo.findReportLinkByToken(t) : undefined;
+  const pub = link ? await repo.latestPublished(link.listingId) : undefined;
+  if (!link || !pub) throw notFound("This report link isn't active. Ask your agent for a new one.");
+  const listing = (await listingInfoById(link.listingId))!;
+  return { link, pub, listing };
+}
+
+/** Public page data: what the seller sees above the report. */
+export async function publicReport(token: string) {
+  const { pub, listing } = await reportForLink(token);
+  const [row, agent] = await Promise.all([listingRepo.findListingById(listing.id), findReportAgentCard(listing.agentEmail)]);
+  const r = await withoutFixtureAnalysis(pub);
+  const [street = listing.address, ...rest] = listing.address.split(",");
+  return {
+    sellerFirst: row?.sellerName?.trim().split(/\s+/)[0] ?? "",
+    street: street.trim(),
+    cityLine: rest.join(",").trim(),
+    publishedAt: r.publishedAt,
+    version: r.version,
+    estimatedValue: finalValue(r),
+    range: recommendedRange(r),
+    recommendedListPrice: r.content.recommendedListPrice ?? null,
+    soldCount: r.analysis?.sold.count ?? 0,
+    agent: { name: agent?.name || listing.agentName, title: agent?.title ?? null, phone: agent?.phone ?? null, email: listing.agentEmail },
+  };
+}
+
+async function findReportAgentCard(email: string) {
+  // Name, title and phone only (no headshot download); the report itself carries the portrait.
+  const a = await findReportAgentProfile(email).catch(() => null);
+  return a ? { name: a.name, title: a.title, phone: a.phone } : null;
+}
+
+export async function publicReportHtml(token: string): Promise<string> {
+  const { pub, listing } = await reportForLink(token);
+  const comps = await repo.listComps(pub.id);
+  const [images, agent] = await Promise.all([
+    pub.content.showPortalPhotos !== false ? loadReportImages(pub, canShareComparablePhotos(pub) ? comps : []) : {},
+    loadReportAgent(listing.agentEmail),
+  ]);
+  return renderReportHtml({ report: consistent(pub, comps), comps, listing, audience: "seller", images, agent });
+}
+
+export async function publicReportPdf(token: string, format: ReportFormat = "pdf", download = false) {
+  const { pub } = await reportForLink(token);
+  return exportLink(pub, format, download);
+}
+
+/** The page was opened (the page calls this once per visit; agent previews don't). */
+export async function reportOpened(token: string) {
+  const { link } = await reportForLink(token);
+  await repo.countReportOpen(link.token);
+  return { ok: true };
 }

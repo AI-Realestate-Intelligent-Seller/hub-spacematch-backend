@@ -35,6 +35,20 @@ export async function mailPlanApproved(l: { id: string; address: string; agentEm
   await notify(l.agentEmail, "listings", { title: `Seller approved the plan: ${l.address}`, body: titles.join(" · ").slice(0, 170), url: `/listings/${l.id}` });
 }
 
+/** To an agent someone put on a listing team (co-listing agent, or the new listing agent). */
+export async function mailAddedToListing(l: { id: string; address: string }, email: string, byName: string) {
+  const title = "You're on a listing team";
+  const line = `${byName} added you to the listing team for ${l.address}. It now shows under your Listings in the Hub: launch steps, seller page, showings, feedback, ads and the CMA.`;
+  await sendMail({
+    to: email,
+    subject: `You're co-listing ${l.address}`,
+    html: shell(title, `<p style="font-size:15px;color:#333">${esc(line)}</p>`, { href: hubLink(`/listings/${l.id}`), label: "Open the listing" }),
+    text: `${title}\n\n${line}\n\nOpen the listing: ${hubLink(`/listings/${l.id}`)}`,
+    tag: "listing:added-to-team",
+  });
+  await notify(email, "listings", { title: `You're co-listing ${l.address}`, body: `${byName} added you to the listing team.`, url: `/listings/${l.id}` });
+}
+
 export type DigestRow = {
   id: string;
   address: string;

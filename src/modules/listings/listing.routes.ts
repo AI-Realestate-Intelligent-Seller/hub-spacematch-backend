@@ -11,6 +11,7 @@ listingRoutes.get("/", c.list); //                                         GET  
 listingRoutes.post("/", c.create); //                                      POST   /listings
 listingRoutes.get("/pick", c.pick); //                                     GET    /listings/pick
 listingRoutes.get("/agents", requireRole("admin", "ops"), c.agents); //    GET    /listings/agents
+listingRoutes.get("/team-choices", c.teamChoices); //                      GET    /listings/team-choices (who can co-list)
 listingRoutes.get("/showing-inbox", requireRole("admin", "ops"), c.inbox); //                     GET  /listings/showing-inbox
 listingRoutes.post("/showing-inbox/:inboxId/assign", requireRole("admin", "ops"), c.assignInbox); // POST /listings/showing-inbox/:inboxId/assign
 listingRoutes.post("/zillow/forwarding-code", c.zillowForwardingCode); //  POST   /listings/zillow/forwarding-code
@@ -21,6 +22,7 @@ listingRoutes.patch("/suggestions/:suggestionId", c.updateSuggestion); //  PATCH
 listingRoutes.get("/:id/deck", c.deck);
 listingRoutes.get("/:id", c.get); //                                       GET    /listings/:id
 listingRoutes.patch("/:id", c.update); //                                  PATCH  /listings/:id
+listingRoutes.put("/:id/team", c.setTeam); //                             PUT    /listings/:id/team
 listingRoutes.delete("/:id", c.remove); //                                 DELETE /listings/:id
 listingRoutes.post("/:id/rotate-link", c.rotateLink); //                   POST   /listings/:id/rotate-link
 listingRoutes.post("/:id/link-lofty", c.linkLofty); //                     POST   /listings/:id/link-lofty

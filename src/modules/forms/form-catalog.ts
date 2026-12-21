@@ -114,6 +114,35 @@ const afterClosing = (side: "Seller" | "Buyer"): FormDef => ({
 });
 
 export const FORMS: FormDef[] = [
+  {
+    id: "cash-buyer",
+    group: "Leads",
+    title: "Cash Buyer",
+    blurb: "Share your personal link with cash buyers. Responses go to your inbox and email.",
+    intro: "Buying with cash? Tell me what you’re looking for so I can follow up with properties that fit.",
+    audience: "client",
+    lead: true,
+    fields: [
+      ...contact(),
+      { id: "buyerType", label: "Buyer list", type: "radio", options: ["Residential", "Commercial"], required: true },
+      { id: "area", label: "Areas", type: "text" },
+      { id: "price", label: "Price range", type: "text" },
+      { id: "style", label: "Home style", type: "text" },
+      { id: "beds", label: "Bedrooms", type: "text" },
+      { id: "baths", label: "Bathrooms", type: "text" },
+      { id: "ptype", label: "Property type", type: "text" },
+      { id: "size", label: "Building size", type: "text" },
+      { id: "occupancy", label: "Occupancy", type: "text" },
+      { id: "strategy", label: "Strategy", type: "text" },
+      { id: "funds", label: "Funding", type: "text" },
+      // Keep previous submissions readable in the inbox.
+      { id: "areas", label: "Preferred cities or neighborhoods", type: "text" },
+      { id: "budget", label: "Maximum purchase price", type: "money" },
+      { id: "timeline", label: "Timeline", type: "text" },
+      { id: "propertyTypes", label: "Property types", type: "text" },
+      { id: "notes", label: "Anything else we should know?", type: "textarea" },
+    ],
+  },
   // ───────────── SELLER ─────────────
   {
     id: "seller-intake",

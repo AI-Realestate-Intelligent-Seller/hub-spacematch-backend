@@ -196,7 +196,23 @@ export type Analysis = {
   comparedToPublished?: { reportId: string; version: number; previousValue: number | null; changePct: number | null; newSales: number } | null;
 };
 
+/** Which report the agent asked for: a seller's listing report or a buyer's offer review. */
+export const REPORT_TYPES = ["seller", "buyer"] as const;
+export type ReportType = (typeof REPORT_TYPES)[number];
+/** Full presentation adds the agent, team and marketing chapters; Numbers only leaves them out. */
+export const REPORT_STYLES = ["full", "numbers"] as const;
+export type ReportStyle = (typeof REPORT_STYLES)[number];
+
+export const reportTypeOf = (c?: { reportType?: ReportType | null } | null): ReportType => (c?.reportType === "buyer" ? "buyer" : "seller");
+export const reportStyleOf = (c?: { reportStyle?: ReportStyle | null } | null): ReportStyle => (c?.reportStyle === "numbers" ? "numbers" : "full");
+
 export type ReportContent = {
+  /** Seller listing report (default) or buyer offer review. Buyer reports never reach the seller. */
+  reportType?: ReportType;
+  /** Full presentation (default) or Numbers only. */
+  reportStyle?: ReportStyle;
+  /** Buyer reports: who the offer review is for (shown on the cover). */
+  buyerName?: string | null;
   agentIntroduction?: string | null;
   agentServiceNote?: string | null;
   agentOfficeAddress?: string | null;

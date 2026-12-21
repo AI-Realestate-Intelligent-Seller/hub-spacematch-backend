@@ -141,6 +141,15 @@ export const createListingBody = z
     sellerEmail: email.optional(),
     sellerPhone: phone.optional(),
     agentUserId: z.preprocess(blankToNull, z.string().min(1).max(64).nullable()).optional(), // staff only: list for another agent
+    coAgentEmails: z.array(z.email().max(254)).max(6, "Up to 6 co-listing agents.").optional(),
+  })
+  .strict();
+
+/** The listing team: staff may change the listing agent; staff or the listing agent set co-agents. */
+export const setTeamBody = z
+  .object({
+    agentUserId: z.preprocess(blankToNull, z.string().min(1).max(64).nullable()).optional(),
+    coAgentEmails: z.array(z.email().max(254)).max(6, "Up to 6 co-listing agents."),
   })
   .strict();
 

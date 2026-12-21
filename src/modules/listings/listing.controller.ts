@@ -21,6 +21,15 @@ export async function agents(req: Request, res: Response) {
   res.json({ items: await service.listAgents() });
 }
 
+export async function teamChoices(_req: Request, res: Response) {
+  res.json({ items: await service.teamChoices() });
+}
+
+export async function setTeam(req: Request, res: Response) {
+  const { id } = v.idParams.parse(req.params);
+  res.json(await service.setTeam(actor(req), id, v.setTeamBody.parse(req.body)));
+}
+
 export async function pick(req: Request, res: Response) {
   res.json({ items: await service.pickList(actor(req)) });
 }

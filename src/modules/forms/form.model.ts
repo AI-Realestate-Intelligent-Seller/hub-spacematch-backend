@@ -1,5 +1,6 @@
 import { boolean, index, jsonb, pgTable, text, timestamp } from "drizzle-orm/pg-core";
 import { listings } from "../listings/listing.model.js";
+import { openHouses } from "../open-houses/open-house.model.js";
 import { users } from "../users/user.model.js";
 
 export const formSubmissions = pgTable("form_submissions", {
@@ -18,10 +19,15 @@ export const formSubmissions = pgTable("form_submissions", {
   status: text().$type<"new" | "contacted" | "done">().notNull().default("new"),
   notes: text(),
   escalatedAt: timestamp({ withTimezone: true }), // lead not marked contacted within 1 hour → Michael + Cris emailed
+  // Open house sign-in tied to one event: the host's live guest list; the 3-digit code shows on the guest's pass.
+  openHouseId: text().references(() => openHouses.id, { onDelete: "set null" }),
+  signinVia: text().$type<"qr" | "kiosk">(),
+  checkCode: text(),
   createdAt: timestamp({ withTimezone: true }).notNull().defaultNow(),
 }, t => [
   index("form_submissions_listing_form_idx").on(t.listingId, t.formId, t.createdAt),
   index("form_submissions_agent_created_idx").on(t.agentEmail, t.createdAt),
+  index("form_submissions_open_house_idx").on(t.openHouseId, t.createdAt),
 ]).enableRLS();
 
 export type FormSubmission = typeof formSubmissions.$inferSelect;

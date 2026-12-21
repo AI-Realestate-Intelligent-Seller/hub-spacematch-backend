@@ -62,6 +62,7 @@ const LIVE: RegExp[] = [
   /^\/drive\/(status|videos|me)$/,
   /^\/cma(\/|$)/,
   /^\/(desk|forms\/counts|new-leads\/home-count)(\/|$)/,
+  /^\/open-houses\/[^/]+\/signin$/, // the host's live guest list
 ];
 
 /** Signed-in GETs: seconds per resource (first path segment). Anything not listed: DEFAULT_TTL. */
@@ -81,7 +82,7 @@ const AFFECTS: Record<string, readonly string[]> = {
   listings: ["open-houses", "ad-orders", "cma", "cma-reports", "today", "market-me", "growth-score", "team"],
   "open-houses": ["listings"],
   "ad-orders": ["listings"],
-  forms: ["listings", "new-leads", "today", "team", "growth-score", "help-requests"],
+  forms: ["listings", "new-leads", "today", "team", "growth-score", "help-requests", "open-houses"],
   cma: ["listings", "cma-reports", "today"],
   "cma-worker": ["cma", "listings", "today", "new-leads"],
   "cma-reports": ["cma", "listings"],

@@ -58,3 +58,18 @@ export async function mailMarketChanged(a: { to: string; listingId: string; addr
     url: `/listings/${a.listingId}`,
   });
 }
+
+/** Another agent gave this agent view-only access to a listing's CMA. */
+export async function mailCmaShared(a: { to: string; listingId: string; address: string; byName: string; ready: boolean }) {
+  const link = hubLink(`/requests/shared/${a.listingId}`);
+  const title = `${a.byName} shared a CMA with you`;
+  const body = `${a.byName} gave you view access to the CMA for ${a.address}. ${a.ready ? "You can open the report, the value and the comparable sales now." : "It's still being built: you can open it once it's ready for review."} View only: you can't change it, and the seller's contact details stay with the listing agent.`;
+  await sendMail({
+    to: a.to,
+    subject: `CMA shared with you · ${a.address}`,
+    html: shell(title, `<p style="margin:0 0 12px">${esc(body)}</p>`, { href: link, label: "Open the CMA" }),
+    text: `${title}\n\n${body}\n\nOpen the CMA: ${link}`,
+    tag: "cma-builder:shared",
+  });
+  await notify(a.to, "cma", { title: `CMA shared with you: ${a.address}`, body: `From ${a.byName}, view only`, url: `/requests/shared/${a.listingId}` });
+}

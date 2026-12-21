@@ -47,6 +47,7 @@ export type ZillowFacts = {
 };
 export type ZillowConnect = { at: string; state: "queued" | "running" | ZillowCheck["result"]; message: string; attempt?: number; attempts?: number };
 export type ReelAuto = { mediaId: string; permalink: string; views: number; matchedBy: string; checkedAt: string };
+export type CoAgent = { email: string; name: string };
 export type YoutubeAuto = { videoId: string; url: string; title: string; views: number; matchedBy: string; checkedAt: string };
 
 export const listings = pgTable(
@@ -62,6 +63,8 @@ export const listings = pgTable(
     agentUserId: text().references(() => users.id, { onDelete: "set null" }),
     agentEmail: text().notNull(), // lower-case; the agent identity across the app
     agentName: text().notNull(),
+    // Co-listing agents: they see and work on the listing like the listing agent (up to 6).
+    coAgents: jsonb().$type<CoAgent[]>().notNull().default([]),
     sellerName: text().notNull(),
     sellerEmail: text(),
     sellerPhone: text(),

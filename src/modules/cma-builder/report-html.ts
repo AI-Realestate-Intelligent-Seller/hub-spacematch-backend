@@ -3,7 +3,7 @@ import { esc } from "../../integrations/email/layout.js";
 import { SITE_LABEL } from "../property-intelligence/portals/portal.types.js";
 import { approvedResearch, PUBLIC_RECORDS, researchCounty } from "../property-intelligence/review.js";
 import type { CmaComparableRow, CmaReportRow } from "./cma-builder.model.js";
-import { ADJUSTMENT_CATEGORIES } from "./cma-builder.types.js";
+import { ADJUSTMENT_CATEGORIES, reportStyleOf, reportTypeOf } from "./cma-builder.types.js";
 import { DISCLAIMER, finalValue, type ListingInfo, recommendedRange } from "./cma-builder.view.js";
 import { providerById } from "./providers/index.js";
 import { savedComparableDetails } from "./comparable-details.js";
@@ -97,6 +97,14 @@ export async function renderReportHtml(opts: { report: CmaReportRow; comps: CmaC
   const planned = /^(preparing|coming soon)$/i.test(listing.status ?? "") && marketState !== "on_market";
   const launchLabel = content.recommendedListPrice != null ? "Recommended list price" : planned ? "Planned list price" : "Current list price";
   const askingLabel = planned ? "Planned list price" : "Property list price";
+  // Buyer offer review: the same evidence, read from the buyer's side (opening, suggested and walk-away offers).
+  const buyer = reportTypeOf(content) === "buyer";
+  // Numbers only: no agent bio, team or marketing chapters.
+  const full = reportStyleOf(content) === "full";
+  const offerPrice = content.recommendedListPrice ?? finalValue(r) ?? null;
+  const offer = money(offerPrice);
+  const coverHigh = buyer ? offer : launch;
+  const coverLabel = buyer ? (content.recommendedListPrice != null ? "Suggested offer" : "Estimated value") : launchLabel;
   const selected = opts.comps.filter(c => c.selected);
   const sold = selected.filter(c => c.status === "sold" && c.soldPrice != null && c.soldPrice > 0);
   const competition = opts.comps.filter(c => c.status === "active" || c.status === "pending");
@@ -203,7 +211,7 @@ export async function renderReportHtml(opts: { report: CmaReportRow; comps: CmaC
   const sameStreetRange = new Set(sameStreetPrices).size > 1;
   const competitionText = `<p>${activePrices.length ? `Active asking prices run ${activePrices.length === 1 ? "at" : "from"} ${priceSpan(activePrices)}. These listings are alternatives buyers can see today.` : "The collected active listings provide no usable asking-price benchmark."}
     ${recentPrices.length ? `Additional collected closes sold for ${priceSpan(recentPrices)}. Closed prices show what buyers paid.` : "The selected closed sales provide the price evidence for the estimate."}
-    ${asking != null ? `The subject’s ${planned ? "planned " : ""}list price is ${money(asking)}.` : ""}</p>${sameStreetRange ? `<p>Collected sales on the subject’s street closed from ${priceSpan(sameStreetPrices)}. The spread is a reason to check condition, size and sale terms before comparing any one close to the subject.</p>` : ""}<p>Refresh active listings immediately before launch.</p>`;
+    ${asking != null ? (buyer ? `The asking price is ${money(asking)}.` : `The subject’s ${planned ? "planned " : ""}list price is ${money(asking)}.`) : ""}</p>${sameStreetRange ? `<p>Collected sales on the subject’s street closed from ${priceSpan(sameStreetPrices)}. The spread is a reason to check condition, size and sale terms before comparing any one close to the subject.</p>` : ""}<p>${buyer ? "Check new listings and price changes right before you write the offer." : "Refresh active listings immediately before launch."}</p>`;
   const lowerPrice = range?.low != null ? money(range.low) : "–";
   const upperPrice = range?.high != null ? money(range.high) : "–";
   const launchContext = content.recommendedListPrice != null ? "Use the agent’s recommended launch price." : asking != null
@@ -213,7 +221,7 @@ export async function renderReportHtml(opts: { report: CmaReportRow; comps: CmaC
     : launchPrice < range.low ? `<p>The ${esc(launchLabel.toLowerCase())} of ${money(launchPrice)} is below the value range (${money(range.low)}).</p>` : "" : "";
   const attached = isAttachedHome(subject, pages, countyFacts);
   const flood = countyFacts.find(f => /flood hazard/i.test(f.label))?.value ?? pages.find(p => p.floodZone)?.floodZone;
-  const houseNotes = `${flood != null ? `<p><strong>Flood zone.</strong> ${flood === "No" || flood === false ? "The county does not map the parcel in a FEMA special flood hazard area." : `Flood information on record: ${esc(String(flood))}. Confirm insurance requirements with the buyer's lender.`}</p>` : ""}<p><strong>Inspections.</strong> Buyers will price in the age of the roof, mechanicals and any unfinished areas. Gather receipts for recent work before launch.</p><p class="small">Verify school assignment directly with the district.</p>`;
+  const houseNotes = `${flood != null ? `<p><strong>Flood zone.</strong> ${flood === "No" || flood === false ? "The county does not map the parcel in a FEMA special flood hazard area." : `Flood information on record: ${esc(String(flood))}. Confirm insurance requirements with the buyer's lender.`}</p>` : ""}<p><strong>Inspections.</strong> Buyers will price in the age of the roof, mechanicals and any unfinished areas. ${buyer ? "Ask the seller for the dates of recent work, and book an inspection." : "Gather receipts for recent work before launch."}</p><p class="small">Verify school assignment directly with the district.</p>`;
   const setting = settingSentences(pages.find(p => p.description)?.description);
   const buyerNotes = attached ? `<p><strong>Financing eligibility.</strong> Confirm whether the property or association qualifies for buyers using FHA financing. Eligibility can affect which buyers can make an offer.</p><p><strong>Rental restrictions.</strong> Confirm any rental cap, waiting list or other restriction with the association. These rules can affect investors and buyers who expect to rent the home later.</p><p class="small">Verify school assignment directly with the district.</p>` : "";
   const profiles = batches(sold, 2).map((batch, index) => chapter(`Comparable sales ${position(batch, index * 2)}`, "The homes behind the grid.", batch.map((c, i) => {
@@ -307,6 +315,13 @@ export async function renderReportHtml(opts: { report: CmaReportRow; comps: CmaC
     marketState === "off_market" ? "The home isn't listed on any website yet: agree the launch date and photography first." : "",
     "Check the MLS for active and pending competition right before launch.",
   ].filter(Boolean);
+  const buyerSteps = [
+    ...Object.entries(differences).map(([label, d]) => `Ask about the ${esc(label.toLowerCase())}: the CMA uses ${esc(propertyFacts.find(f => f[0] === label)?.[1] ?? "–")}, while ${esc(d)}.`),
+    "Confirm your pre-approval covers the suggested offer, plus room up to the walk-away price.",
+    attached ? "Ask for the association documents: FHA approval status, rental rules, monthly and special assessments." : "Ask the seller for the dates of recent work (roof, mechanicals, windows, kitchen, baths).",
+    "Book the inspection so it fits inside the contingency period.",
+    "Check the MLS for new listings and price changes nearby right before writing.",
+  ].filter(Boolean);
   // Upgrades (with the year the request form sends as "Item (2021)") and known issues with buyer-reaction allowances.
   const improvements = (subject.features ?? []).filter(f => !/^(basement|garage|hoa):/i.test(f)).map(splitFeature);
   const knownIssues = instructionLine(r.params.instructions, "Known issues");
@@ -338,39 +353,56 @@ ${REPORT_STYLE}
 }
 </style></head><body><main>
 <section class="sheet cover"><img class="brand" src="${fonts.dark}" alt="SpaceMatch and Real Broker">
-<div class="eyebrow">Comparative market analysis</div><h1>${esc(street)}</h1><div class="accent"></div>
+<div class="eyebrow">${buyer ? "Buyer offer review" : "Comparative market analysis"}</div><h1>${esc(street)}</h1><div class="accent"></div>
 <p class="address">${display(location)}</p>${coverMedia}
 <p class="caption">${mediaCaption}</p>
-${pairs(rangeText, launch, launchLabel)}
-<div class="byline">Prepared for the owners of ${esc(street)}<br>By ${esc(preparer)} · SpaceMatch Inc.</div>
-<p class="caption">${new Date(r.publishedAt ?? r.updatedAt).toLocaleDateString("en-US", { timeZone: "UTC", dateStyle: "long" })} · ${r.publishedAt ? "Pricing review" : opts.preview ? "Draft preview" : "Draft"}<br>Comparative market analysis. Not an appraisal.</p>
+${pairs(rangeText, coverHigh, coverLabel)}
+<div class="byline">${buyer ? `Prepared for ${esc(content.buyerName?.trim() || "the buyer")} · Offer review for ${esc(street)}` : `Prepared for the owners of ${esc(street)}`}<br>By ${esc(preparer)} · SpaceMatch Inc.</div>
+<p class="caption">${new Date(r.publishedAt ?? r.updatedAt).toLocaleDateString("en-US", { timeZone: "UTC", dateStyle: "long" })} · ${r.publishedAt ? (buyer ? "Offer review" : "Pricing review") : opts.preview ? "Draft preview" : "Draft"}<br>Comparative market analysis. Not an appraisal.</p>
 ${selected.some(c => c.isFixture) ? "<p>Automated test report. Contains fixture properties.</p>" : ""}
 ${r.override && audience === "agent" ? `<p>Agent override ${money(r.override.value)} · ${esc(r.override.reason)}</p>` : ""}
 <div class="cover-footer">${esc(BRAND)}<span>${footerPhone ? `${footerPhone} · ` : ""}1</span></div></section>
-${chapter("A note from your agent", "Where your home fits.", (para(content.executiveSummary) || "<p>Agent summary unavailable.</p>") + block(agentName, `<p>${contact}</p>`))}
-${chapter("Your agent and team", agentName, `<div class="two-columns agent"><div>${agent?.portrait ? `<img class="portrait" src="${esc(agent.portrait)}" alt="Listing agent">` : '<div class="portrait media-empty">Agent photograph unavailable</div>'}<p>${contact}</p></div><div>${para(content.agentIntroduction?.trim() || agent?.bio)}</div></div>` + block("Pricing, preparation and negotiation", para(content.agentServiceNote?.trim()) || "<p>Your agent reviews comparable sales and current competition, helps prioritize preparation before launch, and evaluates offers and terms as they come in.</p>"))}
+${full ? chapter("A note from your agent", buyer ? "What this home is worth to you." : "Where your home fits.", (para(content.executiveSummary) || "<p>Agent summary unavailable.</p>") + block(agentName, `<p>${contact}</p>`))
+  : chapter("Summary", buyer ? "The offer in brief." : "The value in brief.", (para(content.executiveSummary) || "<p>Agent summary unavailable.</p>") + `<p class="small">${esc(agentName)} · ${contact}</p>`)}
+${!full ? "" : chapter("Your agent and team", agentName, `<div class="two-columns agent"><div>${agent?.portrait ? `<img class="portrait" src="${esc(agent.portrait)}" alt="Listing agent">` : '<div class="portrait media-empty">Agent photograph unavailable</div>'}<p>${contact}</p></div><div>${para(content.agentIntroduction?.trim() || agent?.bio)}</div></div>` + block(buyer ? "Pricing, offers and negotiation" : "Pricing, preparation and negotiation", para(content.agentServiceNote?.trim()) || (buyer
+  ? "<p>Your agent reviews comparable sales and current competition, prepares your offer, and negotiates price, inspection and appraisal terms on your behalf.</p>"
+  : "<p>Your agent reviews comparable sales and current competition, helps prioritize preparation before launch, and evaluates offers and terms as they come in.</p>")))}
 ${sections.overview ? chapter(showSources ? "Subject facts and sources" : "Subject facts", "Working subject facts.", table(["Item", "Working fact", ...(showSources ? ["Source"] : [])], propertyFacts.map(([label, field, source]) => [esc(label), display(field) + (differences[label] ? `<br><span class="small">${esc(differences[label])}</span>` : ""), ...(showSources ? [field === "–" ? "Unavailable" : esc(source)] : [])]), showSources ? "facts-table" : "") + block("The agent’s facts take precedence.", `<p>The working facts reflect the information saved for this CMA. County or portal figures may use different definitions or dates. Confirm any material differences before setting the price.</p>${Object.keys(differences).length ? `<p>The sources differ on ${esc(Object.keys(differences).map(k => k.toLowerCase()).join(", ").replace(/, ([^,]*)$/, " and $1"))}. The figures under each working fact show what the websites and the county record say.</p>` : ""}${marketState === "off_market" ? "<p>The home is not listed for sale on Zillow, Redfin or Realtor.com today. Their prices are estimates, not asking prices.</p>" : ""}${saleHistory}`)) : ""}
 ${sections.overview ? chapter("Agent-reported condition", "Updates and known issues.", conditionBody) : ""}
 ${sections.overview ? chapter("Location and assigned schools", "Setting and assigned schools.", `<p>${display(location)}</p>${setting ? `<p>From the listing: ${esc(setting)}</p>` : ""}${district.length ? block("Recorded school district boundaries", `<p>${district.map(f => `${esc(f.label)} · ${display(f.value)}`).join("<br>")}</p>`) : ""}${schools.length ? table(["Nearby school", "Grades", ...(showSources ? ["Source"] : [])], schools.map(s => [esc(s.name), display(s.grades), ...(showSources ? [esc(SITE_LABEL[s.site])] : [])])) + "<p class=\"small\">Confirm assigned schools with the district.</p>" : "<p>Assigned school names are unavailable.</p>"}` + block(attached ? "Two buyer-pool notes" : "Buyer notes", attached ? buyerNotes : houseNotes)) : ""}
 ${sections.comparables ? chapter("Closed-sale evidence", sold.length ? `${num(sold.length)} selected closed sales.` : "Closed sales.", sold.length ? table(["Address / MLS", "Closed", "Sold", "DOM", ...(audience === "agent" ? ["Match"] : [])], soldRows, "sales-table") + trendText + para(content.comparableNotes) : "<p>No closed sales were selected.</p>") + profiles.join("") : ""}
 ${sections.adjustments ? grids.join("") : ""}
-${sections.adjustments || sections.overview ? chapter("Value conclusion", "Reconciling the evidence.", pairs(rangeText, launch, launchLabel) +
+${sections.adjustments || sections.overview ? chapter("Value conclusion", "Reconciling the evidence.", pairs(rangeText, coverHigh, coverLabel) +
   (sections.adjustments && sold.length ? table(["Comparison", "Adjusted", "Weight"], sold.map((c, i) => [addr(c, i), money(scores.get(c.id)?.adjustedValue), weight(c)]).concat([["<strong>Weighted indication</strong>", `<strong>${money(a?.estimatedValue)}</strong>`, ""]])) : "") +
-  block("What the evidence indicates", valueNarrative + (asking != null ? `<p>${askingLabel}: <strong>${money(asking)}</strong>.${launchPrice != null && launchPrice !== asking ? ` Recommended launch: <strong>${launch}</strong>.` : ""}</p>` : ""))) : ""}
-${sections.comparables ? chapter("Current competition and recent closes", "Competition and market checks.", (competition.length ? table(["Property / MLS", "Position", "Interpretation"], competition.map((c, i) => [addr(c, sold.length + i) + reference(c), `${display(STATUS[c.status])} ${money(c.listPrice ?? c.originalListPrice)}<br>${c.daysOnMarket == null ? "–" : `${num(c.daysOnMarket)} days`}`, audience === "agent" && c.notes ? esc(c.notes) : showAddress(c) ? display(c.condition) : "–"])) : "<p>No active or pending listings were collected for this CMA. The data sources used here report closed sales; check the MLS for homes buyers can see today before launch.</p>") +
+  block("What the evidence indicates", valueNarrative + (buyer
+    ? (asking != null ? `<p>Asking price: <strong>${money(asking)}</strong>.${offerPrice != null && offerPrice !== asking ? ` Suggested offer: <strong>${offer}</strong>.` : ""}</p>` : "")
+    : (asking != null ? `<p>${askingLabel}: <strong>${money(asking)}</strong>.${launchPrice != null && launchPrice !== asking ? ` Recommended launch: <strong>${launch}</strong>.` : ""}</p>` : "")))) : ""}
+${sections.comparables ? chapter("Current competition and recent closes", "Competition and market checks.", (competition.length ? table(["Property / MLS", "Position", "Interpretation"], competition.map((c, i) => [addr(c, sold.length + i) + reference(c), `${display(STATUS[c.status])} ${money(c.listPrice ?? c.originalListPrice)}<br>${c.daysOnMarket == null ? "–" : `${num(c.daysOnMarket)} days`}`, audience === "agent" && c.notes ? esc(c.notes) : showAddress(c) ? display(c.condition) : "–"])) : `<p>No active or pending listings were collected for this CMA. The data sources used here report closed sales; ${buyer ? "check the MLS for homes competing for your buyer today." : "check the MLS for homes buyers can see today before launch."}</p>`) +
   (recent.length ? block("Additional recent closes", table(["Property", "Closed", "Sold"], recent.map((c, i) => [addr(c, sold.length + competition.length + i), date(c.soldDate), money(c.soldPrice)]))) : "") +
-  (a?.sold.count ? `<p class="small">Selected sale median ${money(a.sold.medianPrice)} · Average days on market ${num(a.sold.avgDom)} · Median days on market ${num(a.sold.medianDom)} · Sold-to-list ${a.soldToListRatio ? `${(a.soldToListRatio * 100).toFixed(1)}%` : "–"}</p>` : "") + block(sameStreetRange ? "Same street, both ends of the market" : "What the competition means for this listing", competitionText) + marketContext) : ""}
-${sections.recommendations ? chapter("Pricing strategy", "Three launch positions.", table(["Position", "List price", "Use when"], [
+  (a?.sold.count ? `<p class="small">Selected sale median ${money(a.sold.medianPrice)} · Average days on market ${num(a.sold.avgDom)} · Median days on market ${num(a.sold.medianDom)} · Sold-to-list ${a.soldToListRatio ? `${(a.soldToListRatio * 100).toFixed(1)}%` : "–"}</p>` : "") + block(sameStreetRange ? "Same street, both ends of the market" : buyer ? "What the competition means for your offer" : "What the competition means for this listing", competitionText) + marketContext) : ""}
+${sections.recommendations && buyer ? chapter("Offer prices", "Three offer positions.", table(["Position", "Offer", "Use when"], [
+  ["Opening", lowerPrice, `Low end of the value range${adjusted.length ? ` (lowest adjusted sale ${money(Math.min(...adjusted))})` : ""}. Start here when the home has sat on the market, needs work, or there is no competing offer.`],
+  ["Suggested", offer, `${content.recommendedListPrice != null ? "Your agent's suggested offer." : "The weighted value from the comparable sales."}${indication != null && offerPrice !== indication ? ` The weighted indication is ${money(indication)}.` : ""}`],
+  ["Walk-away", upperPrice, `Top of the value range${adjusted.length ? ` (highest adjusted sale ${money(Math.max(...adjusted))})` : ""}. Above this you pay more than the evidence supports; an appraisal may come in short.`],
+]) + (asking != null ? `<p>Asking price: <strong>${money(asking)}</strong>.${range ? asking > range.high ? " It is above the value range: expect to negotiate down, and plan for an appraisal gap if you pay close to asking." : asking < range.low ? " It is below the value range: expect competition and be ready to offer near or above asking." : " It is inside the value range." : ""}</p>` : "") + block("Offer recommendation", para(content.pricingRecommendation) + "<p>The offer positions are planning figures from the selected comparable sales, not an appraisal. Your agent confirms them against the newest listings before you write.</p>")) : ""}
+${sections.recommendations && !buyer ? chapter("Pricing strategy", "Three launch positions.", table(["Position", "List price", "Use when"], [
   ["Momentum", lowerPrice, `Low end of the adjusted sales${adjusted.length ? ` (lowest ${money(Math.min(...adjusted))})` : ""}. Use when a quick sale matters more than top dollar.`],
   ["Market", launch, `${launchContext}${indication != null ? ` The weighted indication is ${money(indication)}.` : ""}`],
   ["Prepared", upperPrice, `Top of the value range${adjusted.length ? ` (highest adjusted sale ${money(Math.max(...adjusted))})` : ""}. Use only after the agreed preparation is done and competition supports it.`],
 ]) + outsideRange + (asking != null && launchPrice !== asking ? `<p>${askingLabel}: <strong>${money(asking)}</strong>. The Market row shows the recommended launch price.</p>` : "") + block("What preparation can change", para(content.pricingRecommendation) + "<p>Preparation can improve how buyers compare the home with competing listings. Confirm the work and its cost before assuming it supports a higher price. The range endpoints are planning scenarios, subject to a fresh review before launch.</p><p>Review showings and feedback during the first two weeks.</p>")) : ""}
-${sections.recommendations ? chapter("The SpaceMatch listing plan", "Present the home well.", para(content.marketingRecommendations) +
+${sections.recommendations && buyer && full ? chapter("Making the offer", "Write a strong, safe offer.", para(content.marketingRecommendations) +
+  block("Before you write", "<p>Have your pre-approval letter or proof of funds ready, and agree your walk-away price before you see the counteroffer.</p>") +
+  block("Terms that matter", `<p>Earnest money, closing date, inspection and appraisal contingencies can matter as much as price.${attached ? " Review the association documents, FHA status and rental rules before the attorney review ends." : ""}</p>`) +
+  block("Inspection and appraisal", "<p>Use the inspection to confirm condition, not to renegotiate small items. If the appraisal comes in low, the value range here helps decide how much of the gap to cover.</p>") +
+  block("Negotiate", "<p>Your agent presents the offer, handles counteroffers and keeps you inside the walk-away price.</p>")) : ""}
+${sections.recommendations && !buyer && full ? chapter("The SpaceMatch listing plan", "Present the home well.", para(content.marketingRecommendations) +
   block("Prepare", `<p>Confirm property facts and agree on the work to complete before launch.${attached ? " Gather the association documents, FHA status and rental rules." : ""}${Object.keys(differences).length ? ` Resolve the ${esc(Object.keys(differences).map(k => k.toLowerCase()).join(", "))} differences first.` : ""}</p>`) +
   block("Photograph and explain", "<p>Plan photography and describe the property's confirmed features.</p>") +
   block("Launch and distribute", "<p>Confirm the listing price, marketing channels and showing instructions.</p>") +
   block("Measure the response", "<p>Review showings, feedback and comparable listings after launch.</p>")) : ""}
-${sections.recommendations ? chapter("Next steps", "Before we set the final price.", `<ol>${steps.map(x => `<li>${x}</li>`).join("")}</ol>` + block("Then choose the launch date.", "<p>Confirm the facts, agree on preparation and photography, then review competition before launch.</p>") + block(agentName, `<p>${contact}</p>`)) : ""}
+${sections.recommendations ? buyer
+  ? chapter("Next steps", "Before you write the offer.", `<ol>${buyerSteps.map(x => `<li>${x}</li>`).join("")}</ol>` + block("Then write the offer.", "<p>Pick the offer position, agree the terms and send it with your pre-approval.</p>") + block(agentName, `<p>${contact}</p>`))
+  : chapter("Next steps", "Before we set the final price.", `<ol>${steps.map(x => `<li>${x}</li>`).join("")}</ol>` + block("Then choose the launch date.", "<p>Confirm the facts, agree on preparation and photography, then review competition before launch.</p>") + block(agentName, `<p>${contact}</p>`)) : ""}
 ${appendix.join("")}
 ${chapter(showSources ? "Sources" : "CMA", showSources ? "Sources and reproduction notes." : "CMA methodology and notes.", `<ul>${sourceNotes}<li>CMA search · ${num(r.params.radiusMi)} mi radius · ${num(r.params.soldWithinDays)}-day lookback · Collected ${date(r.dataCollectedAt)}</li>${(a?.method ?? []).map(note => `<li>${esc(note)}</li>`).join("")}</ul>` + block("Prepared by " + preparer, `<p>${esc(BRAND)}. ${esc(DISCLAIMER)} Information should be verified before reliance.</p>`))}
 </main></body></html>`;

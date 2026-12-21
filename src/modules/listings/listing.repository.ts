@@ -1,8 +1,7 @@
 // All database queries for listings and their events, metrics, suggestions and the
 // ShowingTime inbox. Only the listings services call this file.
-import { and, asc, count, desc, eq, gte, inArray } from "drizzle-orm";
+import { and, asc, count, desc, eq, gte, inArray, or, sql, type SQL } from "drizzle-orm";
 import { getOrm } from "../../db/client.js";
-import { users } from "../users/user.model.js";
 import { newId } from "../../utils/id.js";
 import {
   type ListingEventRow,
@@ -21,6 +20,12 @@ import {
 } from "./listing.model.js";
 
 const LIST_LIMIT = 300;
+
+/** Listings this agent is on: as the listing agent or a co-listing agent. */
+export function onTeamCondition(email: string): SQL {
+  const e = email.toLowerCase();
+  return or(eq(listings.agentEmail, e), sql`${listings.coAgents} @> ${JSON.stringify([{ email: e }])}::jsonb`)!;
+}
 
 // ---------- Listings ----------
 
@@ -42,25 +47,12 @@ export async function findListingByToken(token: string): Promise<ListingRow | un
   return row;
 }
 
-/** Newest first. Omit the filter for staff-wide access. */
-export async function listListings(filter?: { agentEmail: string } | { brokerId: string }): Promise<ListingRow[]> {
-  const db = getOrm();
-  let condition;
-  if (filter && "brokerId" in filter) {
-    const agents = db.select({ email: users.email }).from(users).where(and(
-      eq(users.brokerId, filter.brokerId),
-      eq(users.role, "agent"),
-      eq(users.brokerStatus, "active"),
-      eq(users.status, "active"),
-    ));
-    condition = inArray(listings.agentEmail, agents);
-  } else if (filter) {
-    condition = eq(listings.agentEmail, filter.agentEmail);
-  }
-  return db
+/** Private listing records are always scoped to a team member. */
+export async function listListings(filter: { agentEmail: string }): Promise<ListingRow[]> {
+  return getOrm()
     .select()
     .from(listings)
-    .where(condition)
+    .where(onTeamCondition(filter.agentEmail))
     .orderBy(desc(listings.createdAt))
     .limit(LIST_LIMIT);
 }

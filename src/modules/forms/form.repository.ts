@@ -15,6 +15,20 @@ export function listSignins(listingId: string) {
   }).from(formSubmissions).where(signins(listingId)).orderBy(desc(formSubmissions.createdAt));
 }
 
+/** One open house's guests, newest first (the host's live board). */
+export function listOpenHouseGuests(openHouseId: string) {
+  return getOrm().select({
+    id: formSubmissions.id,
+    name: formSubmissions.contactName,
+    phone: formSubmissions.contactPhone,
+    email: formSubmissions.contactEmail,
+    code: formSubmissions.checkCode,
+    via: formSubmissions.signinVia,
+    answers: formSubmissions.answers,
+    at: formSubmissions.createdAt,
+  }).from(formSubmissions).where(eq(formSubmissions.openHouseId, openHouseId)).orderBy(desc(formSubmissions.createdAt));
+}
+
 export async function countSignins(listingId: string) {
   const [row] = await getOrm().select({ total: count() }).from(formSubmissions).where(signins(listingId));
   return row?.total ?? 0;

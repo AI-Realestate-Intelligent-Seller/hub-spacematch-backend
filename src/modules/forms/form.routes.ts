@@ -11,9 +11,12 @@ import { enqueue } from "../jobs/job.service.js";
 import { listingInfoById, manageableListing } from "../listings/listing.service.js";
 import { findActiveUser, listAssignableAgents } from "../users/user.service.js";
 import { FORMS, type FormDef, formById, formTitleOf } from "./form-catalog.js";
+import { buyBoxes, validateBuyBox } from "./cash-buyer.js";
 import { pushFormReceived } from "./form.mail.js";
 import { formPrefills, formSubmissions as submissions, type FormSubmission } from "./form.model.js";
 import { sendMail } from "../../integrations/email/mailer.js";
+import { openHouses } from "../open-houses/open-house.model.js";
+import { newCheckCode, openHouseBySigninKey } from "../open-houses/open-house.service.js";
 import { inboxRow as loftyInboxRow, inboxRows as loftyInboxRows, LOFTY_INBOX_PREFIX } from "../new-leads/new-leads.service.js";
 
 const id = z.string().min(1).max(120);
@@ -32,6 +35,8 @@ const submission = z.object({
   agent: id.optional(),
   answers: z.record(z.string().max(80), z.string().max(4000)),
   website: z.string().max(500).optional(),
+  oh: z.string().max(64).optional(), // open house sign-in key (the host's QR or kiosk link)
+  via: z.enum(["qr", "kiosk"]).optional(),
 });
 const update = z.object({ status: z.enum(["new", "contacted", "done"]), notes: z.string().trim().max(2000).optional() });
 const isStaff = (actor: AuthUser) => actor.role === "admin" || actor.role === "ops";
@@ -69,7 +74,26 @@ function prefillOf(def: FormDef, raw: Record<string, string>, hasListing: boolea
   return out;
 }
 
+type Agent = Awaited<ReturnType<typeof listAssignableAgents>>[number];
+
+function cashSlug(agent: Agent, agents: Agent[]) {
+  const base = slug(agent.name);
+  return base && agents.filter(a => slug(a.name) === base).length === 1 ? base : `${base || "agent"}~${agent.id}`;
+}
+
+async function cashAgent(value: string) {
+  const agents = await listAssignableAgents();
+  const [base, suffix, extra] = value.split("~");
+  const candidates = agents.filter(a => (slug(a.name) || "agent") === base);
+  const match = extra !== undefined ? undefined : suffix
+    ? candidates.find(a => a.id === suffix)
+    : candidates.length === 1 && slug(candidates[0]!.name) ? candidates[0] : undefined;
+  if (!match) throw notFound("This cash buyer link is unavailable. Please ask your agent for a new link.");
+  return match;
+}
+
 async function destination(formId: string, link?: string, agentSlug?: string) {
+  if (formId === "cash-buyer" && !link) return { listing: undefined, agent: await cashAgent(agentSlug ?? "") };
   const data = link ? claim(formId, link) : undefined;
   const listing = data?.listingId ? await listingInfoById(data.listingId) : undefined;
   if (data?.listingId && !listing) throw notFound("This listing is no longer available.");
@@ -95,9 +119,33 @@ function visible(actor: AuthUser, mine = false) {
 
 export const formRoutes = Router();
 
+/** The open house behind a sign-in key, with its listing and who the guests go to (the host, else whoever added it). */
+async function signinEvent(key: string | undefined) {
+  const event = key ? await openHouseBySigninKey(key) : undefined;
+  if (!event) return undefined;
+  const listing = event.listingId ? await listingInfoById(event.listingId) : undefined;
+  const email = event.hostEmail ?? event.createdByEmail;
+  const agent = (await listAssignableAgents()).find(a => a.email.toLowerCase() === email);
+  return { event, listing, agent: agent ? { name: agent.name, email: agent.email } : undefined };
+}
+
 formRoutes.get("/:formId/context", async (req, res) => {
   const formId = id.parse(req.params.formId);
   if (!formById(formId)) throw notFound("This form no longer exists.");
+  if (formId === "cash-buyer" && !req.query.link) {
+    const agent = await cashAgent(id.parse(req.query.agent));
+    res.setHeader("Cache-Control", "no-store");
+    res.json({ agentName: agent.name, rosterEmail: agent.role === "ops" ? undefined : agent.email, buyBoxes });
+    return;
+  }
+  if (formId === "open-house-signin" && typeof req.query.oh === "string") {
+    const found = await signinEvent(req.query.oh);
+    if (!found) throw notFound("This sign-in link has ended. Please ask your host for the current one.");
+    res.setHeader("Cache-Control", "no-store");
+    const { event, agent } = found;
+    res.json({ address: event.address, agentName: agent?.name ?? event.hostName ?? null, answers: {}, openHouse: { date: event.date, start: event.start, end: event.end } });
+    return;
+  }
   const { listing, agent } = await destination(formId, token.parse(req.query.link));
   const prefillId = req.query.link ? claim(formId, token.parse(req.query.link)).prefillId : undefined;
   const [prefill] = prefillId
@@ -113,7 +161,13 @@ formRoutes.post("/:formId/submissions", async (req, res) => {
   if (!def) throw notFound("This form no longer exists.");
   const input = submission.parse(req.body);
   if (input.website?.trim()) { res.json({ ok: true }); return; }
-  const { listing, agent } = await destination(formId, input.link, def.audience === "client" ? input.agent : undefined);
+  const routed = await destination(formId, input.link, def.audience === "client" ? input.agent : undefined);
+  // Open house sign-in tied to one event: its address and listing, the host gets the lead, the guest gets a check code.
+  const signin = def.id === "open-house-signin" ? await signinEvent(input.oh) : undefined;
+  if (input.oh !== undefined && !signin) throw notFound("This sign-in link has ended.");
+  const { listing, agent } = signin ?? routed;
+  if ((signin || formId === "cash-buyer") && !agent) throw badRequest("An active recipient is required.");
+  if (signin) input.answers.propertyAddress = signin.event.address;
   const answers: Record<string, string> = {};
   for (const field of def.fields) {
     const value = (field.id === "propertyAddress" && listing ? listing.address : input.answers[field.id] ?? "").trim();
@@ -126,11 +180,24 @@ formRoutes.post("/:formId/submissions", async (req, res) => {
     answers[field.id] = value;
   }
   if (def.audience === "client" && !answers.email && !answers.phone) throw badRequest("Please add an email or a phone number.");
+  if (formId === "cash-buyer") validateBuyBox(answers);
   const handoff = def.id === "lead-handoff" && answers.toAgent
     ? (await listAssignableAgents()).find(a => a.name === answers.toAgent)
     : undefined;
   const recipient = handoff ?? agent;
-  const savedId = await getOrm().transaction(async db => {
+  const { savedId, code } = await getOrm().transaction(async db => {
+    let checkCode: string | undefined;
+    if (signin) {
+      // Serialize allocation per event. A retry returns its original pass even at capacity.
+      const [event] = await db.select().from(openHouses).where(eq(openHouses.id, signin.event.id)).for("update");
+      if (!event || event.signinKey !== input.oh) throw notFound("This sign-in link has ended.");
+      if ((event.hostEmail ?? event.createdByEmail) !== agent?.email.toLowerCase()) throw badRequest("The host changed. Please reload.");
+      const guests = await db.select({ id: submissions.id, code: submissions.checkCode }).from(submissions)
+        .where(eq(submissions.openHouseId, event.id));
+      const prior = guests.find(g => g.id === input.submissionId);
+      if (prior) return { savedId: undefined, code: prior.code };
+      checkCode = newCheckCode(new Set(guests.map(g => g.code)));
+    }
     const [saved] = await db.insert(submissions).values({
       id: input.submissionId,
       formId,
@@ -144,17 +211,28 @@ formRoutes.post("/:formId/submissions", async (req, res) => {
       propertyAddress: listing?.address ?? answers.propertyAddress,
       answers,
       isLead: def.lead ?? false,
+      ...(signin ? { openHouseId: signin.event.id, signinVia: input.via ?? "qr", checkCode } : {}),
     }).onConflictDoNothing().returning({ id: submissions.id });
     if (saved) await enqueue("forms.received", { submissionId: saved.id }, new Date(), db);
     // New-lead forms: nobody marked it contacted within an hour → escalate (forms.escalate).
     if (saved && def.lead) await enqueue("forms.escalate", { submissionId: saved.id }, new Date(Date.now() + 60 * 60000), db);
-    return saved?.id;
+    if (!saved && signin) throw badRequest("Please reload the form and try again.");
+    return { savedId: saved?.id, code: checkCode };
   });
   if (savedId) await pushFormReceived(savedId);
-  res.json({ ok: true });
+  const contactName = answers.fullName ?? answers.leadName ?? answers.agentName ?? "";
+  res.json({ ok: true, ...(signin ? { code, firstName: contactName.split(" ")[0] || null, address: listing?.address ?? answers.propertyAddress ?? signin.event.address } : {}) });
 });
 
 formRoutes.use(requireAuth);
+formRoutes.get("/cash-pages", async (req, res) => {
+  const actor = req.user!;
+  const agents = await listAssignableAgents();
+  const items = agents.filter(a => a.id === actor.id || isStaff(actor)).map(a => ({
+    name: a.name, mine: a.id === actor.id, path: "/cash/" + encodeURIComponent(cashSlug(a, agents)),
+  }));
+  res.json({ items, staff: isStaff(actor) });
+});
 formRoutes.get("/agents", async (_req, res) => {
   res.json({ items: (await listAssignableAgents()).map(({ id, name }) => ({ id, name })) });
 });
@@ -174,7 +252,17 @@ async function makeLink(actor: AuthUser, formId: string, input: z.infer<typeof s
   const def = formById(formId);
   if (!def) throw notFound("This form no longer exists.");
   const { listingId, answers } = input;
-  const agentId = input.agentId === "me" ? actor.id : input.agentId;
+  const agentId = input.agentId === "me" ? actor.id : input.agentId ?? (formId === "cash-buyer" ? actor.id : undefined);
+  if (formId === "cash-buyer") {
+    if (listingId) throw badRequest("Choose an agent for this form.");
+    const agents = await listAssignableAgents();
+    const recipient = agents.find(a => a.id === (agentId ?? actor.id));
+    if (!recipient) throw badRequest("Choose an active agent.");
+    if (!answers || !Object.keys(answers).length) {
+      const path = "/cash/" + encodeURIComponent(cashSlug(recipient, agents));
+      return { def, link: path, url: config.appUrl + path, prefilled: [] };
+    }
+  }
   if (formId === "open-house-signin" && !listingId) throw badRequest("Choose the listing for this open house.");
   if (listingId) await manageableListing(actor, listingId);
   if (agentId) {

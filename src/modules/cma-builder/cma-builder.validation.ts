@@ -1,6 +1,6 @@
 import { z } from "zod";
 import { blankToNull, optionalText } from "../../utils/fields.js";
-import { ADJUSTMENT_CATEGORIES, COMP_STATUSES, CONDITIONS, PROPERTY_TYPES } from "./cma-builder.types.js";
+import { ADJUSTMENT_CATEGORIES, COMP_STATUSES, CONDITIONS, PROPERTY_TYPES, REPORT_STYLES, REPORT_TYPES } from "./cma-builder.types.js";
 
 const thisYear = new Date().getFullYear();
 const optNum = (label: string, min: number, max: number, int = false) =>
@@ -55,6 +55,9 @@ export const requestBody = z
     statuses: z.array(z.enum(["sold", "active", "pending"])).min(1, "Pick at least one listing status.").max(3),
     instructions: optionalText(2000, "Instructions").optional(),
     provider: z.string().trim().min(1, "Pick a data source.").max(60),
+    reportType: z.enum(REPORT_TYPES).optional(),
+    reportStyle: z.enum(REPORT_STYLES).optional(),
+    buyerName: optionalText(120, "Buyer name").optional(),
     // The subject's pages on the portals (optional; Zillow is also found from the address).
     portalLinks: z
       .object({
@@ -77,6 +80,9 @@ export const patchReportBody = z
     subject: subjectSchema.partial().strict().optional(),
     content: z
       .object({
+        reportType: z.enum(REPORT_TYPES).optional(),
+        reportStyle: z.enum(REPORT_STYLES).optional(),
+        buyerName: optionalText(120, "Buyer name").optional(),
         executiveSummary: longText("Executive summary"),
         agentIntroduction: optionalText(2000, "Agent introduction").optional(),
         agentServiceNote: optionalText(1200, "Pricing, preparation and negotiation").optional(),
@@ -175,3 +181,8 @@ export type PatchCompInput = z.infer<typeof patchCompBody>;
 export const refreshBody = z.object({ provider: z.string().trim().min(1).max(60).optional(), refreshPortals: z.boolean().optional() }).strict();
 
 export const enrichComparablesBody = z.object({ after: z.string().min(1).max(100).optional() }).strict();
+
+export const shareBody = z.object({ emails: z.array(z.string().trim().toLowerCase().email("Pick agents from the team list.")).min(1, "Pick at least one agent.").max(10) }).strict();
+export const shareParams = z.object({ id: z.string().min(1).max(100), email: z.string().trim().toLowerCase().email() });
+export const sharedParams = z.object({ listingId: z.string().min(1).max(100) });
+export const reportLinkParams = z.object({ token: z.string().trim().min(20).max(64).regex(/^[A-Za-z0-9]+$/) });

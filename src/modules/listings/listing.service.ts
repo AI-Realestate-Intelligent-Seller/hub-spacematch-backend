@@ -1,9 +1,9 @@
 // Seller Launch Portal business rules (was convex/listings.ts + convex/suggestions.ts).
-// Agents manage their own listings; admins and ops see and manage every listing.
+// Only members of the listing team can access private listing records.
 // Sellers read a private /s/:token page with no login (see the portal functions at the bottom).
+import { openReportStatuses } from "../cma-builder/cma-builder.repository.js";
 import { formatFreeAddress, isUsState } from "../../shared/address.js";
 import { diffListing, recordListingChanges } from "../morning-report/morning-report.changes.js";
-import { isBrokerOf } from "../broker/broker.service.js";
 import { addressKey, LAUNCH_STEPS, weekOf } from "../../shared/launch-steps.js";
 import type { AuthUser } from "../../types/auth.js";
 import { badRequest, forbidden, notFound } from "../../utils/http-error.js";
@@ -15,7 +15,7 @@ import { enqueue, enqueueMany, enqueueUnique } from "../jobs/job.service.js";
 import * as users from "../users/user.service.js";
 import { publicAds, runningCounts } from "../listing-ads/listing-ad.service.js";
 import { onListingDeleted, onListingStatus } from "../listing-social/listing-social.service.js";
-import { type DigestRow, mailFeedbackToReview, mailMondayReminders, mailPlanApproved, mailSellerWeekly, mailTuesdayNudge } from "./listing.mail.js";
+import { type DigestRow, mailAddedToListing, mailFeedbackToReview, mailMondayReminders, mailPlanApproved, mailSellerWeekly, mailTuesdayNudge } from "./listing.mail.js";
 import type { LaunchStepState, ListingEventRow, ListingLinks, ListingMetricRow, ListingRow, ListingSuggestionRow } from "./listing.model.js";
 import { syncListingSeller } from "./listing.lofty.js";
 import { JOB_ZILLOW_CHECK, JOB_ZILLOW_CONNECT, pasteZillow, setZillowConnect } from "./listing.zillow.js";
@@ -37,28 +37,31 @@ const isStaff = (u: AuthUser) => u.role === "admin" || u.role === "ops";
 const me = (u: AuthUser) => ({ email: u.email, staff: isStaff(u) });
 const newToken = () => randomString(24);
 
+export const CO_AGENT_MAX = 6;
+/** The listing agent or a co-listing agent. */
+export const onListingTeam = (l: Pick<ListingRow, "agentEmail" | "coAgents">, email: string) => {
+  const e = email.toLowerCase();
+  return l.agentEmail === e || (l.coAgents ?? []).some(c => c.email === e);
+};
+
 /** "$549,000" from cents (display only; the number is stored in cents). */
 export const formatCents = (cents: number | null | undefined) =>
   cents == null ? undefined : `$${Math.round(cents / 100).toLocaleString("en-US")}`;
 
-/** Loads a listing the user may manage: their own, or any listing for admins/ops. */
-/** The listing, if this user may see it (their own, or any for staff); otherwise "not found". */
+/** Loads a listing the user may manage: their listing team. */
+/** The listing, if this user may see it (their listing team); otherwise "not found". */
 export async function ownedListing(actor: AuthUser, id: string): Promise<ListingRow> {
   return mine(actor, id);
 }
 
 async function mine(actor: AuthUser, id: string): Promise<ListingRow> {
   const l = await repo.findListingById(id);
-  if (!l || !(isStaff(actor) || l.agentEmail === actor.email.toLowerCase())) throw notFound("Listing not found.");
+  if (!l || !onListingTeam(l, actor.email)) throw notFound("Listing not found.");
   return l;
 }
 
-/** Reading only: the agent, staff, or the agent's broker (brokers see their agents' listings, never change them). */
-async function visible(actor: AuthUser, id: string): Promise<{ l: ListingRow; viewOnly: boolean }> {
-  const l = await repo.findListingById(id);
-  if (l && (isStaff(actor) || l.agentEmail === actor.email.toLowerCase())) return { l, viewOnly: false };
-  if (l && (await isBrokerOf(actor, l.agentEmail))) return { l, viewOnly: true };
-  throw notFound("Listing not found.");
+async function visible(actor: AuthUser, id: string) {
+  return { l: await mine(actor, id), viewOnly: false };
 }
 
 /** Everything an agent sees about a listing. */
@@ -74,6 +77,7 @@ function toListing(l: ListingRow) {
     agentUserId: l.agentUserId,
     agentEmail: l.agentEmail,
     agentName: l.agentName,
+    coAgents: l.coAgents ?? [],
     sellerName: l.sellerName,
     sellerEmail: l.sellerEmail,
     sellerPhone: l.sellerPhone,
@@ -127,13 +131,8 @@ const followUps = {
 
 // ---------- Agent side: listings ----------
 
-export async function listListings(actor: AuthUser, scope: "mine" | "all" | "team") {
-  if (scope === "team" && actor.role !== "broker") throw forbidden("Only brokers can view team listings.");
-  const rows = scope === "team"
-    ? await repo.listListings({ brokerId: actor.id })
-    : isStaff(actor) && scope === "all"
-      ? await repo.listListings()
-      : await repo.listListings({ agentEmail: actor.email.toLowerCase() });
+export async function listListings(actor: AuthUser, _scope: "mine" | "all" | "team") {
+  const rows = await repo.listListings({ agentEmail: actor.email.toLowerCase() });
   const ids = rows.map(r => r.id);
   const [events, week, running] = await Promise.all([repo.eventSummaries(ids), repo.metricsForWeek(ids, weekOf(Date.now())), runningCounts(ids)]);
   const items = rows.map(l => {
@@ -144,6 +143,7 @@ export async function listListings(actor: AuthUser, scope: "mine" | "all" | "tea
       address: formatFreeAddress(l.address),
       status: l.status,
       agentName: l.agentName,
+      coAgentNames: (l.coAgents ?? []).map(c => c.name),
       sellerName: l.sellerName,
       photoUrl: l.photoUrl,
       price: formatCents(l.priceCents) ?? null,
@@ -180,7 +180,7 @@ export async function getListing(actor: AuthUser, id: string, section?: "summary
     openHouse: oh.map(row => ({ _id: row.id, name: row.name, at: row.at.getTime(), status: row.status })),
     thisWeek: weekOf(Date.now()),
     me: me(actor),
-    viewOnly, // the agent's broker: can see everything, change nothing
+    viewOnly,
   };
 }
 
@@ -212,6 +212,7 @@ export async function createListing(actor: AuthUser, input: CreateListingInput) 
     if (!u) throw badRequest("Pick the listing agent.");
     agent = { id: u.id, email: u.email.toLowerCase(), name: u.name };
   }
+  const coAgents = await resolveCoAgents(input.coAgentEmails, agent.email);
   const l = await repo.insertListing({
     address: formatFreeAddress(input.address),
     addressKey: addressKey(input.address),
@@ -221,6 +222,7 @@ export async function createListing(actor: AuthUser, input: CreateListingInput) 
     agentUserId: agent.id,
     agentEmail: agent.email,
     agentName: agent.name,
+    coAgents,
     sellerName: input.sellerName,
     sellerEmail: input.sellerEmail ?? null,
     sellerPhone: input.sellerPhone ?? null,
@@ -230,7 +232,63 @@ export async function createListing(actor: AuthUser, input: CreateListingInput) 
     weeklyEmail: false,
   });
   await enqueueMany(followUps.created(l, actor.email));
+  await mailNewCoAgents(l, coAgents, actor);
   return toListing(l);
+}
+
+// ---------- Listing team (co-listing agents) ----------
+
+/** Active Hub people → [{email,name}] co-agents, minus the listing agent and duplicates (max 6). */
+async function resolveCoAgents(emails: string[] | undefined, primaryEmail: string) {
+  const out: { email: string; name: string }[] = [];
+  const wanted = [...new Set((emails ?? []).map(e => e.trim().toLowerCase()).filter(e => e && e !== primaryEmail))];
+  if (wanted.length > CO_AGENT_MAX) throw badRequest(`Up to ${CO_AGENT_MAX} co-listing agents.`);
+  if (!wanted.length) return out;
+  const people = await users.listAssignableAgents();
+  for (const e of wanted) {
+    const u = people.find(p => p.email.toLowerCase() === e);
+    if (!u) throw badRequest(`${e} isn't an active Hub agent.`);
+    out.push({ email: e, name: u.name });
+  }
+  return out;
+}
+
+async function mailNewCoAgents(l: ListingRow, added: { email: string; name: string }[], actor: AuthUser) {
+  for (const c of added) {
+    if (c.email === actor.email.toLowerCase()) continue;
+    await mailAddedToListing({ id: l.id, address: formatFreeAddress(l.address) }, c.email, actor.name || actor.email).catch(err =>
+      console.error("[listings] co-agent mail failed:", err instanceof Error ? err.message : err));
+  }
+}
+
+/** Who can be put on a listing team (any signed-in agent picks from this). */
+export async function teamChoices() {
+  return (await users.listAssignableAgents()).map(a => ({ id: a.id, name: a.name, email: a.email.toLowerCase() }));
+}
+
+/**
+ * Change the listing team: staff can change the listing agent; staff or the listing agent set co-agents.
+ * Newly added co-agents get an email.
+ */
+export async function setTeam(actor: AuthUser, id: string, a: { agentUserId?: string | null; coAgentEmails: string[] }) {
+  const l = await mine(actor, id);
+  const staff = isStaff(actor);
+  if (!staff && l.agentEmail !== actor.email.toLowerCase()) throw forbidden("Only the listing agent or the office can change the listing team.");
+  let primary = { id: l.agentUserId, email: l.agentEmail, name: l.agentName };
+  if (a.agentUserId && a.agentUserId !== l.agentUserId) {
+    if (!staff) throw forbidden("Only admins or ops can change the listing agent.");
+    const u = await users.findActiveUser(a.agentUserId);
+    if (!u) throw badRequest("Pick the listing agent.");
+    primary = { id: u.id, email: u.email.toLowerCase(), name: u.name };
+  }
+  const before = new Set((l.coAgents ?? []).map(c => c.email));
+  const coAgents = await resolveCoAgents(a.coAgentEmails, primary.email);
+  const row = await repo.updateListing(id, { agentUserId: primary.id, agentEmail: primary.email, agentName: primary.name, coAgents });
+  // A listing agent who was replaced (staff only) drops off unless kept as a co-agent; a new listing agent gets the same email.
+  const added = coAgents.filter(c => !before.has(c.email));
+  if (primary.email !== l.agentEmail && primary.email !== actor.email.toLowerCase()) added.push({ email: primary.email, name: primary.name });
+  await mailNewCoAgents(row!, added, actor);
+  return toListing(row!);
 }
 
 export async function updateListing(actor: AuthUser, id: string, a: UpdateListingInput) {
@@ -540,7 +598,11 @@ function splitListingAddress(address: string) {
 }
 
 export async function pickList(actor: AuthUser) {
-  const rows = isStaff(actor) ? await repo.listListings() : await repo.listListings({ agentEmail: actor.email.toLowerCase() });
+  const [rows, openCma] = await Promise.all([
+    repo.listListings({ agentEmail: actor.email.toLowerCase() }),
+    // A listing can have one CMA under way at a time; the CMA request form hides those listings.
+    openReportStatuses(),
+  ]);
   const rank: Record<string, number> = { Active: 0, "Coming soon": 1, Preparing: 2, "Under contract": 3, Closed: 4, Withdrawn: 5 };
   return rows
     .map(l => {
@@ -554,12 +616,14 @@ export async function pickList(actor: AuthUser) {
         status: l.status,
         agentName: l.agentName,
         agentEmail: l.agentEmail,
+        coAgentNames: (l.coAgents ?? []).map(c => c.name),
         sellerName: l.sellerName,
         sellerEmail: l.sellerEmail ?? "",
         sellerPhone: l.sellerPhone ?? "",
         photoUrl: l.photoUrl ?? "",
         zillow: l.links.zillow ?? "",
         website: l.links.website ?? "",
+        cmaOpen: openCma.get(l.id) ?? null,
       };
     })
     .sort((a, b) => (rank[a.status] ?? 9) - (rank[b.status] ?? 9));
@@ -715,19 +779,19 @@ export async function approvePlan(token: string) {
 // ---------- For other modules ----------
 
 /** Listings open houses can be held on (Coming soon / Active), newest first. */
-export async function openHouseListings() {
-  return (await repo.listListings())
+export async function openHouseListings(actor: AuthUser) {
+  return (await repo.listListings({ agentEmail: actor.email }))
     .filter(l => l.status === "Coming soon" || l.status === "Active")
     .map(l => ({ id: l.id, address: formatFreeAddress(l.address), agentName: l.agentName }));
 }
 
 /** One listing's address and agent (any agent may host an open house on a team listing). */
-export async function listingForOpenHouse(id: string) {
-  const l = await repo.findListingById(id);
+export async function listingForOpenHouse(actor: AuthUser, id: string) {
+  const l = await mine(actor, id);
   return l ? { id: l.id, address: formatFreeAddress(l.address), agentName: l.agentName } : undefined;
 }
 
-/** A listing the user may manage (their own, or any for admins/ops); 404 otherwise. For other modules. */
+/** A listing the user may manage (their listing team); 404 otherwise. For other modules. */
 export async function manageableListing(actor: AuthUser, id: string) {
   const l = await mine(actor, id);
   return { listing: l, staff: isStaff(actor), address: formatFreeAddress(l.address), price: formatCents(l.priceCents) };
@@ -808,7 +872,8 @@ export async function notifyFeedbackToReview(listingId: string) {
   const l = await repo.findListingById(listingId);
   if (!l) return;
   const pending = (await repo.listEvents(listingId)).filter(e => e.status === "pending").length;
-  if (pending) await mailFeedbackToReview({ id: l.id, address: formatFreeAddress(l.address), agentEmail: l.agentEmail }, pending);
+  // Everyone on the listing team gets the alert.
+  if (pending) for (const email of [l.agentEmail, ...(l.coAgents ?? []).map(c => c.email)]) await mailFeedbackToReview({ id: l.id, address: formatFreeAddress(l.address), agentEmail: email }, pending);
 }
 
 /** Planned-mail job (queued by older code): send the "seller approved the plan" email. */

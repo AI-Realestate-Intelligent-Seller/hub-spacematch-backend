@@ -365,6 +365,41 @@
       "when": 1797836198809,
       "tag": "0051_github_connections",
       "breakpoints": true
+    },
+    {
+      "idx": 52,
+      "version": "7",
+      "when": 1797858719917,
+      "tag": "0052_cma_shares",
+      "breakpoints": true
+    },
+    {
+      "idx": 53,
+      "version": "7",
+      "when": 1797859309610,
+      "tag": "0053_cma_report_links",
+      "breakpoints": true
+    },
+    {
+      "idx": 54,
+      "version": "7",
+      "when": 1797860016196,
+      "tag": "0054_doc_shares",
+      "breakpoints": true
+    },
+    {
+      "idx": 55,
+      "version": "7",
+      "when": 1797860813843,
+      "tag": "0055_listing_co_agents",
+      "breakpoints": true
+    },
+    {
+      "idx": 56,
+      "version": "7",
+      "when": 1797860988734,
+      "tag": "0056_open_house_signin",
+      "breakpoints": true
     }
   ]
 }

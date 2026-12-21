@@ -5,19 +5,24 @@ import { getOrm } from "../../db/client.js";
 import { newId } from "../../utils/id.js";
 import { jobs } from "../jobs/job.model.js";
 import { listings } from "../listings/listing.model.js";
+import { onTeamCondition } from "../listings/listing.repository.js";
 import {
   type CmaComparableRow,
   type CmaLogRow,
   type CmaMarketSnapshotRow,
   type CmaReportRow,
+  type CmaReportLinkRow,
+  type CmaShareRow,
   cmaComparables,
   cmaLogs,
   cmaMarketSnapshots,
   cmaReports,
+  cmaReportLinks,
+  cmaShares,
   type NewCmaComparableRow,
   type NewCmaReportRow,
 } from "./cma-builder.model.js";
-import { OPEN_STATUSES, type ReportStatus } from "./cma-builder.types.js";
+import { OPEN_STATUSES, type ReportStatus, type ReportType } from "./cma-builder.types.js";
 
 type ReportPatch = Partial<Omit<NewCmaReportRow, "id" | "listingId" | "createdAt">>;
 const visibleComparables = (reportId: string) => and(
@@ -108,7 +113,7 @@ export function listRequestSummaries(agentEmail?: string) {
     createdAt: cmaReports.createdAt,
   }).from(cmaReports)
     .innerJoin(listings, eq(listings.id, cmaReports.listingId))
-    .where(agentEmail === undefined ? undefined : eq(listings.agentEmail, agentEmail))
+    .where(agentEmail === undefined ? undefined : onTeamCondition(agentEmail))
     .orderBy(desc(cmaReports.createdAt), desc(cmaReports.id));
 }
 
@@ -125,11 +130,21 @@ export async function findOpenReport(listingId: string): Promise<CmaReportRow | 
   return row;
 }
 
-export async function latestPublished(listingId: string): Promise<CmaReportRow | undefined> {
+/** Listings that already have a CMA under way (queued, waiting for approval, collecting or in review), with its status. */
+export async function openReportStatuses(): Promise<Map<string, string>> {
+  const rows = await getOrm().select({ listingId: cmaReports.listingId, status: cmaReports.status }).from(cmaReports).where(inArray(cmaReports.status, OPEN_STATUSES));
+  return new Map(rows.map(r => [r.listingId, r.status]));
+}
+
+/** Reports of one kind: seller listing reports (also the old ones with no type) or buyer offer reviews. */
+const ofType = (type: ReportType) => sql`coalesce(${cmaReports.content}->>'reportType', 'seller') = ${type}`;
+
+/** The latest published report of a kind; seller by default (buyer offer reviews never reach the seller). */
+export async function latestPublished(listingId: string, type: ReportType = "seller"): Promise<CmaReportRow | undefined> {
   const [row] = await getOrm()
     .select()
     .from(cmaReports)
-    .where(and(eq(cmaReports.listingId, listingId), eq(cmaReports.status, "published")))
+    .where(and(eq(cmaReports.listingId, listingId), eq(cmaReports.status, "published"), ofType(type)))
     .orderBy(desc(cmaReports.publishedAt))
     .limit(1);
   return row;
@@ -144,11 +159,11 @@ export async function nextVersion(listingId: string): Promise<number> {
 }
 
 /** The previous published version becomes "superseded" (kept for history). */
-export async function supersedePublished(listingId: string, exceptId: string): Promise<void> {
+export async function supersedePublished(listingId: string, exceptId: string, type: ReportType = "seller"): Promise<void> {
   await getOrm()
     .update(cmaReports)
     .set({ status: "superseded", updatedAt: new Date() })
-    .where(and(eq(cmaReports.listingId, listingId), eq(cmaReports.status, "published"), ne(cmaReports.id, exceptId)));
+    .where(and(eq(cmaReports.listingId, listingId), eq(cmaReports.status, "published"), ne(cmaReports.id, exceptId), ofType(type)));
 }
 
 /** Published reports on live listings (weekly refresh), skipping listings that already have an open report. */
@@ -158,7 +173,7 @@ export async function publishedOnLiveListings(): Promise<CmaReportRow[]> {
     .select({ r: cmaReports })
     .from(cmaReports)
     .innerJoin(listings, eq(listings.id, cmaReports.listingId))
-    .where(and(eq(cmaReports.status, "published"), inArray(listings.status, ["Coming soon", "Active"]), notInArray(cmaReports.listingId, open)))
+    .where(and(eq(cmaReports.status, "published"), ofType("seller"), inArray(listings.status, ["Coming soon", "Active"]), notInArray(cmaReports.listingId, open)))
     .then(rows => rows.map(x => x.r));
 }
 
@@ -284,4 +299,65 @@ export async function listSnapshots(listingId: string, limit = 52): Promise<CmaM
 export async function snapshotForReport(reportId: string): Promise<CmaMarketSnapshotRow | undefined> {
   const [row] = await getOrm().select().from(cmaMarketSnapshots).where(eq(cmaMarketSnapshots.reportId, reportId)).orderBy(desc(cmaMarketSnapshots.createdAt)).limit(1);
   return row;
+}
+
+// ---------- Sharing (view-only access for other agents) ----------
+
+/** Most agents one listing's CMA can be shared with. */
+export const SHARE_MAX = 10;
+
+export function listShares(listingId: string): Promise<CmaShareRow[]> {
+  return getOrm().select().from(cmaShares).where(eq(cmaShares.listingId, listingId)).orderBy(cmaShares.createdAt);
+}
+
+export async function findShare(listingId: string, email: string): Promise<CmaShareRow | undefined> {
+  const [row] = await getOrm().select().from(cmaShares).where(and(eq(cmaShares.listingId, listingId), eq(cmaShares.email, email.toLowerCase()))).limit(1);
+  return row;
+}
+
+/** Adds a viewer; false when they already had access. */
+export async function insertShare(values: Omit<CmaShareRow, "id" | "createdAt">): Promise<boolean> {
+  const rows = await getOrm().insert(cmaShares).values({ id: newId(), ...values }).onConflictDoNothing().returning({ id: cmaShares.id });
+  return rows.length > 0;
+}
+
+export async function deleteShare(listingId: string, email: string): Promise<boolean> {
+  const rows = await getOrm().delete(cmaShares).where(and(eq(cmaShares.listingId, listingId), eq(cmaShares.email, email.toLowerCase()))).returning({ id: cmaShares.id });
+  return rows.length > 0;
+}
+
+/** Listings whose CMA was shared with this email, newest share first, with the listing's address and agent. */
+export function sharesFor(email: string) {
+  return getOrm()
+    .select({ share: cmaShares, address: listings.address, agentName: listings.agentName, agentEmail: listings.agentEmail })
+    .from(cmaShares)
+    .innerJoin(listings, eq(listings.id, cmaShares.listingId))
+    .where(eq(cmaShares.email, email.toLowerCase()))
+    .orderBy(desc(cmaShares.createdAt));
+}
+
+// ---------- Seller's private report link (/report/<token>) ----------
+
+export async function findReportLink(listingId: string): Promise<CmaReportLinkRow | undefined> {
+  const [row] = await getOrm().select().from(cmaReportLinks).where(eq(cmaReportLinks.listingId, listingId)).limit(1);
+  return row;
+}
+
+export async function findReportLinkByToken(token: string): Promise<CmaReportLinkRow | undefined> {
+  const [row] = await getOrm().select().from(cmaReportLinks).where(eq(cmaReportLinks.token, token)).limit(1);
+  return row;
+}
+
+/** Makes the listing's link once; a second call (or a race) returns the existing one. */
+export async function ensureReportLink(listingId: string, token: string, createdByEmail: string): Promise<CmaReportLinkRow> {
+  await getOrm().insert(cmaReportLinks).values({ id: newId(), listingId, token, createdByEmail }).onConflictDoNothing();
+  return (await findReportLink(listingId))!;
+}
+
+/** Counts an open, at most once per 10 minutes per link (a refresh loop can't inflate it). */
+export async function countReportOpen(token: string): Promise<void> {
+  await getOrm()
+    .update(cmaReportLinks)
+    .set({ opens: sql`${cmaReportLinks.opens} + 1`, lastOpenedAt: new Date(), firstOpenedAt: sql`coalesce(${cmaReportLinks.firstOpenedAt}, now())` })
+    .where(and(eq(cmaReportLinks.token, token), sql`(${cmaReportLinks.lastOpenedAt} is null or ${cmaReportLinks.lastOpenedAt} < now() - interval '10 minutes')`));
 }

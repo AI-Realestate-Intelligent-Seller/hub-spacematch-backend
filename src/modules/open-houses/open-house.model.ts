@@ -1,6 +1,6 @@
 // Team open house calendar (was convex/schema.ts openHouses): a slot on a team listing (or any
 // address); anyone can host an open slot.
-import { date, index, pgTable, text, timestamp } from "drizzle-orm/pg-core";
+import { date, index, pgTable, text, timestamp, uniqueIndex } from "drizzle-orm/pg-core";
 import { listings } from "../listings/listing.model.js";
 
 export const openHouses = pgTable(
@@ -16,6 +16,8 @@ export const openHouses = pgTable(
     hostEmail: text(),
     hostName: text(),
     notes: text(),
+    // Guest sign-in: the QR / kiosk link carries this key (made when the host first opens sign-in).
+    signinKey: text(),
     createdByEmail: text().notNull(),
     createdAt: timestamp({ withTimezone: true }).notNull().defaultNow(),
     updatedAt: timestamp({ withTimezone: true })
@@ -23,7 +25,7 @@ export const openHouses = pgTable(
       .defaultNow()
       .$onUpdate(() => new Date()),
   },
-  t => [index("open_houses_date_idx").on(t.date)],
+  t => [index("open_houses_date_idx").on(t.date), uniqueIndex("open_houses_signin_key_idx").on(t.signinKey)],
 ).enableRLS();
 
 export type OpenHouseRow = typeof openHouses.$inferSelect;

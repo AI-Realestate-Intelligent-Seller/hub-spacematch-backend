@@ -7,7 +7,8 @@ import { Router } from "express";
 import { adOrderRoutes } from "./ad-orders/ad-order.routes.js";
 import { announcementRoutes } from "./announcements/announcement.routes.js";
 import { cmaRoutes, cmaWorkerRoutes } from "./cma/cma.routes.js";
-import { cmaListingRoutes, cmaReportRoutes, cmaSellerRoutes } from "./cma-builder/cma-builder.routes.js";
+import { docShareRoutes, publicDocShareRoutes } from "./doc-shares/doc-share.routes.js";
+import { cmaListingRoutes, cmaReportLinkRoutes, cmaReportRoutes, cmaSellerRoutes } from "./cma-builder/cma-builder.routes.js";
 import { cronRoutes } from "./cron/cron.routes.js";
 import { commissionBuildingRoutes } from "./commission-buildings/commission-building.routes.js";
 import { emailTemplateRoutes } from "./email-templates/email-template.routes.js";
@@ -78,6 +79,8 @@ export function moduleRoutes(): Router {
   router.use("/vendors", vendorRoutes);
   router.use("/mailers", mailersRoutes);
   router.use("/public/mailers", mailerPublicRoutes); // QR landing /v/<code>: scan + reply (no sign-in)
+  router.use("/public/docs", publicDocShareRoutes); // Send to client: /d/<token> decks and guides (no sign-in)
+  router.use("/public/report", cmaReportLinkRoutes); // the seller's private CMA link /report/<token> (no sign-in)
   router.use("/public", publicVendorRoutes);
   router.use("/help-requests", helpRoutes);
   router.use("/email-templates", emailTemplateRoutes);
@@ -96,6 +99,7 @@ export function moduleRoutes(): Router {
   router.use("/cma", cmaRoutes);
   router.use("/cma-worker", cmaWorkerRoutes);
   router.use("/cma-reports", cmaReportRoutes);
+  router.use("/doc-shares", docShareRoutes);
   router.use("/tool-setup", toolSetupRoutes);
   router.use("/voice-fill", voiceFillRoutes);
   router.use("/why", whyRoutes); // Why SpaceMatch link (agents)

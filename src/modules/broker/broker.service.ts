@@ -1,6 +1,6 @@
 // Brokerage: a broker (role "broker") and the agents working under them (users.brokerId, brokerStatus).
 // An agent who picks a broker is "pending" until the broker approves; an agent a broker (or an admin) invites
-// joins "active". Brokers see their team's numbers and their agents' listings (view only). Admins/ops can open any
+// joins "active". Brokers see their team's numbers and listings they work on. Admins/ops can open any
 // broker's dashboard by passing brokerId.
 import { and, desc, eq, gte, inArray } from "drizzle-orm";
 import { getOrm } from "../../db/client.js";
@@ -10,6 +10,7 @@ import { cmaReports } from "../cma-builder/cma-builder.model.js";
 import { deskLeads } from "../desk/desk.model.js";
 import { formTitleOf } from "../forms/form-catalog.js";
 import { formSubmissions as forms } from "../forms/form.model.js";
+import { onTeamCondition } from "../listings/listing.repository.js";
 import { listingEvents, listingMetrics, listings } from "../listings/listing.model.js";
 import { trackedLeads } from "../new-leads/new-leads.model.js";
 import { nextStep } from "../new-leads/new-leads.rules.js";
@@ -126,7 +127,7 @@ export async function dashboard(actor: AuthUser, q: { brokerId?: string; agentId
   const since = new Date(now - Math.max(q.days, 35) * DAY - 14 * DAY);
   const db = getOrm();
 
-  const ls = await db.select().from(listings).where(inArray(listings.agentEmail, emails));
+  const ls = await db.select().from(listings).where(and(onTeamCondition(actor.email), inArray(listings.agentEmail, emails)));
   const ids = ls.map(l => l.id);
   const [ev, cm, mt, leads] = await Promise.all([
     ids.length ? db.select().from(listingEvents).where(and(inArray(listingEvents.listingId, ids), gte(listingEvents.createdAt, since))) : [],
@@ -161,7 +162,7 @@ export async function agentDetail(actor: AuthUser, agentId: string, brokerId?: s
   const since = new Date(Date.now() - 30 * DAY);
   const db = getOrm();
   const [ls, leads] = await Promise.all([
-    db.select().from(listings).where(eq(listings.agentEmail, a.email)).orderBy(desc(listings.createdAt)),
+    db.select().from(listings).where(and(onTeamCondition(actor.email), eq(listings.agentEmail, a.email))).orderBy(desc(listings.createdAt)),
     loadLeads([a], since, Date.now()),
   ]);
   return {
@@ -177,7 +178,7 @@ export async function teamListings(actor: AuthUser, q: { brokerId?: string; agen
   const { active } = await teamOf(broker);
   const team = q.agentId ? [await teamMember(broker, q.agentId)] : [broker, ...active];
   const byEmail = new Map(team.map(a => [a.email, a]));
-  const rows = await getOrm().select().from(listings).where(inArray(listings.agentEmail, [...byEmail.keys()])).orderBy(desc(listings.updatedAt));
+  const rows = await getOrm().select().from(listings).where(and(onTeamCondition(actor.email), inArray(listings.agentEmail, [...byEmail.keys()]))).orderBy(desc(listings.updatedAt));
   return {
     rows: rows
       .filter(l => !q.status || l.status === q.status)

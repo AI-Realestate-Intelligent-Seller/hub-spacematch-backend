@@ -150,6 +150,46 @@ export const cmaMarketSnapshots = pgTable(
   t => [index("cma_market_snapshots_listing_idx").on(t.listingId, t.createdAt)],
 ).enableRLS();
 
+/** View-only access to a listing's CMA for other agents, chosen by the listing's agent (or staff).
+ *  Covers every version of that listing's CMA; viewers never see the seller's contact details. */
+export const cmaShares = pgTable(
+  "cma_shares",
+  {
+    id: text().primaryKey(),
+    listingId: text()
+      .notNull()
+      .references(() => listings.id, { onDelete: "cascade" }),
+    email: text().notNull(), // the viewer, lower-case
+    name: text().notNull(),
+    sharedByEmail: text().notNull(),
+    sharedByName: text().notNull(),
+    createdAt: timestamp({ withTimezone: true }).notNull().defaultNow(),
+  },
+  t => [uniqueIndex("cma_shares_listing_email_idx").on(t.listingId, t.email), index("cma_shares_email_idx").on(t.email)],
+).enableRLS();
+
+export type CmaShareRow = typeof cmaShares.$inferSelect;
+
+/** The seller's private report link (/report/<token>): always the listing's latest published seller CMA.
+ *  Made when a seller CMA is first published; opens are counted so the agent knows it was read. */
+export const cmaReportLinks = pgTable(
+  "cma_report_links",
+  {
+    id: text().primaryKey(),
+    listingId: text()
+      .notNull()
+      .unique()
+      .references(() => listings.id, { onDelete: "cascade" }),
+    token: text().notNull().unique(),
+    opens: integer().notNull().default(0),
+    firstOpenedAt: timestamp({ withTimezone: true }),
+    lastOpenedAt: timestamp({ withTimezone: true }),
+    createdByEmail: text().notNull(),
+    createdAt: timestamp({ withTimezone: true }).notNull().defaultNow(),
+  },
+).enableRLS();
+
+export type CmaReportLinkRow = typeof cmaReportLinks.$inferSelect;
 export type CmaReportRow = typeof cmaReports.$inferSelect;
 export type NewCmaReportRow = typeof cmaReports.$inferInsert;
 export type CmaComparableRow = typeof cmaComparables.$inferSelect;

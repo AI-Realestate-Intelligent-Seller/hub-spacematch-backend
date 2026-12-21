@@ -20,6 +20,13 @@ export async function create(req: Request, res: Response) {
 export async function claim(req: Request, res: Response) {
   res.json(await service.claimOpenHouse(actor(req), idOf(req), claimBody.parse(req.body).claim));
 }
+export async function board(req: Request, res: Response) {
+  res.setHeader("Cache-Control", "private, no-store");
+  res.json(await service.signinBoard(actor(req), idOf(req)));
+}
+export async function startSignin(req: Request, res: Response) {
+  res.json(await service.startSignin(actor(req), idOf(req)));
+}
 export async function remove(req: Request, res: Response) {
   res.json(await service.removeOpenHouse(actor(req), idOf(req)));
 }

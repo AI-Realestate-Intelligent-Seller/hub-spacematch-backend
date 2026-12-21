@@ -192,3 +192,66 @@ export async function sellerPdf(req: Request, res: Response) {
   const download = req.query.download === "1";
   sendReportFile(res, await service.sellerPdf(token(req), format, download), format, download);
 }
+
+// ---------- Sharing (view only) ----------
+export async function shares(req: Request, res: Response) {
+  res.json(await service.shares(actor(req), listingId(req)));
+}
+export async function share(req: Request, res: Response) {
+  res.json(await service.share(actor(req), listingId(req), v.shareBody.parse(req.body).emails));
+}
+export async function unshare(req: Request, res: Response) {
+  const p = v.shareParams.parse(req.params);
+  res.json(await service.unshare(actor(req), p.id, p.email));
+}
+const sharedId = (req: Request) => v.sharedParams.parse(req.params).listingId;
+export async function sharedWithMe(req: Request, res: Response) {
+  res.json({ items: await service.sharedWithMe(actor(req)) });
+}
+export async function sharedView(req: Request, res: Response) {
+  res.json(await service.sharedView(actor(req), sharedId(req)));
+}
+export async function sharedPreview(req: Request, res: Response) {
+  const embedded = req.query.format === "json";
+  const html = await service.sharedHtml(actor(req), sharedId(req), embedded);
+  res.setHeader("Cache-Control", "no-store");
+  if (embedded) {
+    res.json({ html });
+    return;
+  }
+  sendReportHtml(res, html);
+}
+export async function sharedPdf(req: Request, res: Response) {
+  const format = req.query.format === "pptx" ? "pptx" : "pdf";
+  const download = req.query.download === "1";
+  sendReportFile(res, await service.sharedPdf(actor(req), sharedId(req), format, download), format, download);
+}
+
+// ---------- Seller's private report link ----------
+export async function reportLink(req: Request, res: Response) {
+  res.json(await service.reportLink(actor(req), listingId(req)));
+}
+export async function createReportLink(req: Request, res: Response) {
+  res.json(await service.createReportLink(actor(req), listingId(req)));
+}
+const linkToken = (req: Request) => v.reportLinkParams.parse(req.params).token;
+export async function publicReport(req: Request, res: Response) {
+  res.json(await service.publicReport(linkToken(req)));
+}
+export async function publicReportHtml(req: Request, res: Response) {
+  const html = await service.publicReportHtml(linkToken(req));
+  res.setHeader("Cache-Control", "no-store");
+  if (req.query.format === "json") {
+    res.json({ html });
+    return;
+  }
+  sendReportHtml(res, html);
+}
+export async function publicReportPdf(req: Request, res: Response) {
+  const format = req.query.format === "pptx" ? "pptx" : "pdf";
+  const download = req.query.download === "1";
+  sendReportFile(res, await service.publicReportPdf(linkToken(req), format, download), format, download);
+}
+export async function reportOpened(req: Request, res: Response) {
+  res.json(await service.reportOpened(linkToken(req)));
+}
