@@ -1,5 +1,5 @@
 // All database queries for the CMA Builder. Only cma-builder services call this file.
-import { and, desc, eq, inArray, lt, ne, notInArray, sql } from "drizzle-orm";
+import { and, desc, eq, gte, inArray, lt, ne, notInArray, sql } from "drizzle-orm";
 import { config } from "../../config/index.js";
 import { getOrm } from "../../db/client.js";
 import { newId } from "../../utils/id.js";
@@ -77,15 +77,34 @@ export async function updateReport(id: string, patch: ReportPatch, onlyIf?: Repo
   return row;
 }
 
+/** Agent-requested CMAs (not refreshes or revisions) since a date, with the listing's agent: for the monthly limits. */
+export function listRequestedSince(since: Date) {
+  return getOrm().select({
+    status: cmaReports.status,
+    progressNote: cmaReports.progressNote,
+    agentName: listings.agentName,
+    agentEmail: listings.agentEmail,
+  }).from(cmaReports)
+    .innerJoin(listings, eq(listings.id, cmaReports.listingId))
+    .where(and(eq(cmaReports.trigger, "request"), gte(cmaReports.createdAt, since)));
+}
+
+/** Every report waiting for an admin's OK (limits on), oldest first. */
+export function listAwaitingApproval() {
+  return getOrm().select().from(cmaReports).where(eq(cmaReports.status, "approval")).orderBy(cmaReports.createdAt);
+}
+
 export function listRequestSummaries(agentEmail?: string) {
   return getOrm().select({
     id: cmaReports.id,
     listingId: cmaReports.listingId,
     address: sql<string>`${cmaReports.subject}->>'address'`,
     status: cmaReports.status,
+    progressNote: cmaReports.progressNote,
     provider: cmaReports.provider,
     version: cmaReports.version,
     requestedByName: cmaReports.requestedByName,
+    agentName: listings.agentName,
     createdAt: cmaReports.createdAt,
   }).from(cmaReports)
     .innerJoin(listings, eq(listings.id, cmaReports.listingId))

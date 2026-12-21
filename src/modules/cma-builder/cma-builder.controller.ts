@@ -7,6 +7,7 @@ import { fromUpload, readUpload } from "../assistant/assistant.uploads.js";
 import * as service from "./cma-builder.service.js";
 import type { ReportFormat } from "./report-export.js";
 import * as v from "./cma-builder.validation.js";
+import { approvalBody } from "../cma/cma.validation.js";
 
 function actor(req: Request): AuthUser {
   if (!req.user) throw unauthorized();
@@ -107,6 +108,9 @@ export async function refresh(req: Request, res: Response) {
 }
 export async function retry(req: Request, res: Response) {
   res.status(202).json(await service.retry(actor(req), reportId(req)));
+}
+export async function approval(req: Request, res: Response) {
+  res.json(await service.decideApproval(actor(req), reportId(req), approvalBody.parse(req.body).approve));
 }
 export async function cancel(req: Request, res: Response) {
   res.json(await service.cancel(actor(req), reportId(req)));

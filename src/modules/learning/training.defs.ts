@@ -286,7 +286,7 @@ export const TRAINING_TRACKS: TrainingTrack[] = [
         q: "How many CMAs can each agent request per month before approval is needed?",
         options: ["1", "2", "5", "Unlimited"],
         answer: 1,
-        why: "2 per agent per month; more goes to Michael for a one-tap approval.",
+        why: "4 per agent per month while limits are on; more goes to an admin for a one-tap approval.",
       },
       {
         q: "You put up a Coming Soon sign and post on Instagram. When must it be on MLS?",

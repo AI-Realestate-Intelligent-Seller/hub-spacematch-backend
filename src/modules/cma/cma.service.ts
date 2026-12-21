@@ -1,6 +1,7 @@
-// CMA request rules (was convex/cma.ts + cmaWorker.ts). Agents submit (2 per agent / 40 per team
-// each month; over the limit goes to an admin), edit afterwards (a finished CMA goes back for a
-// rebuild) and can set their own list price. The CMA builder works through /cma-worker/*.
+// CMA request rules (was convex/cma.ts + cmaWorker.ts). Agents submit (monthly limits per agent and
+// per team when an admin has them on, see cma-limits.ts; over the limit goes to an admin), edit
+// afterwards (a finished CMA goes back for a rebuild) and can set their own list price. The CMA
+// builder works through /cma-worker/*.
 import { copyObject, objectSize, putObject, signedDownloadUrl, signedUploadUrl } from "../../integrations/storage/storage.client.js";
 import { chatUpload, readUpload } from "../assistant/assistant.uploads.js";
 import { normalizeAddressFields } from "../../shared/address.js";
@@ -8,13 +9,13 @@ import type { AuthUser } from "../../types/auth.js";
 import { badRequest, conflict, forbidden, notFound } from "../../utils/http-error.js";
 import { newId } from "../../utils/id.js";
 import { listEmailsByRoles } from "../users/user.service.js";
+import * as builderRepo from "../cma-builder/cma-builder.repository.js";
+import { getCmaLimits } from "./cma-limits.js";
 import { mailApprovalNeeded, notifyAgentStatus } from "./cma.mail.js";
 import type { CmaAttachment, CmaRequestRow } from "./cma.model.js";
 import * as repo from "./cma.repository.js";
 import { MAX_UPLOAD_BYTES, type RequestInput } from "./cma.validation.js";
 
-export const AGENT_CAP = 2;
-export const TEAM_CAP = 40;
 const isAdmin = (u: AuthUser) => u.role === "admin";
 const emailOf = (u: AuthUser) => u.email.toLowerCase();
 const uploadPrefix = (u: AuthUser) => `cma-uploads/${u.id}/`;
@@ -25,17 +26,38 @@ export function monthStart(now = Date.now()) {
   return new Date(Date.UTC(d.getUTCFullYear(), d.getUTCMonth(), 1) + 5 * 3600_000);
 }
 
-/** New builds this month (approvals waiting and declined ones don't count). */
-async function cmaQuota(agentName?: string) {
-  const rows = await repo.listSince(monthStart());
-  const counted = rows.filter(r => r.status !== "approval" && !(r.status === "failed" && r.statusNote?.startsWith("Declined")));
+/** Which agent a CMA counts against: matched by name or (when known) email. */
+export type QuotaAgent = { name?: string | null; email?: string | null };
+
+/** New CMAs this month: requests here plus listing CMAs from the CMA Builder (its refreshes and
+ *  revisions don't count). Approvals waiting and declined ones don't count either. */
+export async function cmaQuota(agent: QuotaAgent) {
+  const since = monthStart();
+  const [limits, requests, builder] = await Promise.all([getCmaLimits(), repo.listSince(since), builderRepo.listRequestedSince(since)]);
+  const all = [
+    ...requests.map(r => ({ name: r.agentName, email: r.agentEmail, waiting: r.status === "approval", declined: r.status === "failed" && !!r.statusNote?.startsWith("Declined") })),
+    ...builder.map(r => ({ name: r.agentName, email: r.agentEmail, waiting: r.status === "approval", declined: r.status === "cancelled" && !!r.progressNote?.startsWith("Declined") })),
+  ];
+  const email = agent.email?.toLowerCase();
+  const isAgent = (r: { name: string; email: string }) => (!!agent.name && r.name === agent.name) || (!!email && r.email.toLowerCase() === email);
+  const counted = all.filter(r => !r.waiting && !r.declined);
   return {
-    agentUsed: agentName ? counted.filter(r => r.agentName === agentName).length : 0,
-    agentCap: AGENT_CAP,
+    limitsOn: limits.enabled,
+    agentUsed: agent.name || email ? counted.filter(isAgent).length : 0,
+    agentCap: limits.agentCap,
     teamUsed: counted.length,
-    teamCap: TEAM_CAP,
-    pendingApproval: rows.filter(r => r.status === "approval").length,
+    teamCap: limits.teamCap,
+    pendingApproval: all.filter(r => r.waiting).length,
   };
+}
+export type CmaQuota = Awaited<ReturnType<typeof cmaQuota>>;
+
+/** Why this new CMA has to wait for an admin, or null when it can go ahead. Admins are never limited. */
+export function overLimitNote(actor: AuthUser, q: CmaQuota, agentName: string): string | null {
+  if (!q.limitsOn || isAdmin(actor)) return null;
+  if (q.teamUsed >= q.teamCap) return `Team limit reached (${q.teamCap} CMAs this month). Sent to an admin for approval.`;
+  if (q.agentUsed >= q.agentCap) return `${agentName} has used ${q.agentUsed} of ${q.agentCap} CMAs this month. Sent to an admin for approval.`;
+  return null;
 }
 
 /** The request with temporary download links for its files. */
@@ -49,9 +71,11 @@ async function withUrls(r: CmaRequestRow) {
   return { ...r, attachments, pdfUrl, workbookUrl };
 }
 
+/** Admins, the person who submitted it, and the agent it was made for (the office often submits for an agent). */
 async function editable(actor: AuthUser, id: string) {
   const r = await repo.findRequest(id);
-  if (!r || !(isAdmin(actor) || r.userId === actor.id || r.submittedByEmail === emailOf(actor))) throw notFound("Request not found.");
+  const me = emailOf(actor);
+  if (!r || !(isAdmin(actor) || r.userId === actor.id || r.submittedByEmail === me || r.agentEmail.toLowerCase() === me)) throw notFound("Request not found.");
   return r;
 }
 
@@ -131,7 +155,9 @@ export function me(actor: AuthUser) {
 
 export async function quota(actor: AuthUser, agentName?: string) {
   const name = agentName || actor.name || undefined;
-  return { ...(await cmaQuota(name)), agentName: name ?? null, isAdmin: isAdmin(actor) };
+  // Someone else's numbers (an admin checking an agent) match by name; your own also by email.
+  const agent = agentName ? { name: agentName } : { name, email: emailOf(actor) };
+  return { ...(await cmaQuota(agent)), agentName: name ?? null, isAdmin: isAdmin(actor) };
 }
 
 export async function list(actor: AuthUser) {
@@ -161,23 +187,29 @@ export async function uploadFromChat(actor: AuthUser, ref: string) {
   return { storageId: key, name: up.name, size: up.size, contentType: up.mimeType };
 }
 
+/** Only admins file a CMA for another agent: everyone else's requests are always their own. */
+function ownAgent(actor: AuthUser, values: RowValues): RowValues {
+  if (isAdmin(actor)) return values;
+  return { ...values, agentName: actor.name || values.agentName, agentEmail: emailOf(actor) };
+}
+
 export async function submit(actor: AuthUser, input: RequestInput) {
   await checkAttachments(actor, input.attachments);
-  const values = toRow(input);
-  const q = await cmaQuota(values.agentName);
-  const overCap = !isAdmin(actor) && (q.agentUsed >= q.agentCap || q.teamUsed >= q.teamCap);
+  const values = ownAgent(actor, toRow(input));
+  const waitNote = overLimitNote(actor, await cmaQuota({ name: values.agentName, email: values.agentEmail }), values.agentName);
   const r = await repo.insertRequest({
     ...values,
     userId: actor.id,
     submittedByEmail: emailOf(actor),
-    status: overCap ? "approval" : "submitted",
-    statusNote: overCap
-      ? q.teamUsed >= q.teamCap
-        ? `Team limit reached (${q.teamCap} CMAs this month). Sent to an admin for approval.`
-        : `${values.agentName} has used ${q.agentUsed} of ${q.agentCap} CMAs this month. Sent to an admin for approval.`
-      : null,
+    status: waitNote ? "approval" : "submitted",
+    statusNote: waitNote,
   });
-  if (overCap) await mailApprovalNeeded(r, await listEmailsByRoles(["admin"]));
+  if (waitNote) {
+    await mailApprovalNeeded({
+      agentName: r.agentName, note: waitNote, client: r.clientName, purpose: r.purpose,
+      address: `${r.street}${r.unit ? ` #${r.unit}` : ""}, ${r.city}`,
+    }, await listEmailsByRoles(["admin"]));
+  }
   return { id: r.id, status: r.status, statusNote: r.statusNote };
 }
 
@@ -193,6 +225,11 @@ export async function update(actor: AuthUser, id: string, input: RequestInput) {
   const r = await editable(actor, id);
   await checkAttachments(actor, input.attachments, r.attachments);
   const values = toRow(input);
+  // Only admins can move a request to another agent.
+  if (!isAdmin(actor)) {
+    values.agentName = r.agentName;
+    values.agentEmail = r.agentEmail;
+  }
   const keys = (Object.keys(values) as (keyof RowValues)[]).filter(k => k !== "agentEmail" && k !== "agentPhone" && k !== "state");
   const changedKeys = keys.filter(k => norm(values[k]) !== norm(r[k as keyof CmaRequestRow]));
   if (!changedKeys.length) return { changed: [] as string[], status: r.status };
@@ -248,6 +285,11 @@ export async function decideApproval(actor: AuthUser, id: string, approve: boole
     approve ? `Approved by ${name}. In the queue.` : `Declined by ${name}`);
   if (!updated) throw conflict("Nothing to approve.");
   return { ok: true };
+}
+
+/** Limits were turned off: every request still waiting goes into the queue. Returns how many. */
+export async function releaseWaiting(actor: AuthUser) {
+  return repo.releaseWaitingRequests(`Limits turned off by ${actor.name || "an admin"}. In the queue.`);
 }
 
 // ---------- For the listing-based CMA Builder ----------

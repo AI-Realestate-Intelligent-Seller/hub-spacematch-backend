@@ -2,6 +2,9 @@ import { Router } from "express";
 import { requireAuth, requireRole } from "../../middlewares/auth.js";
 import { getApiKeys } from "../api-keys/api-keys.service.js";
 import { getLoginDomains, loginDomainsInput, saveLoginDomains } from "./login-domains.service.js";
+import { cmaLimitsInput, getCmaLimits, saveCmaLimits } from "../cma/cma-limits.js";
+import * as cmaService from "../cma/cma.service.js";
+import * as cmaBuilderService from "../cma-builder/cma-builder.service.js";
 
 // Public (no login): the allowed email domains, so the sign-up and invite forms can check an email
 // before sending it. Mounted at /api/v1/public/login-domains.
@@ -21,6 +24,23 @@ settingRoutes.get("/login-domains", async (_req, res) => {
 settingRoutes.put("/login-domains", async (req, res) => {
   const { domains } = loginDomainsInput.parse(req.body);
   res.set("Cache-Control", "no-store").json({ domains: await saveLoginDomains(domains, req.user!.email) });
+});
+
+// Admin › Listings › CMA limits: monthly limits on or off (unlimited) and the numbers.
+settingRoutes.get("/cma-limits", async (_req, res) => {
+  res.set("Cache-Control", "no-store").json(await getCmaLimits());
+});
+
+settingRoutes.put("/cma-limits", async (req, res) => {
+  const next = cmaLimitsInput.parse(req.body);
+  const before = await getCmaLimits();
+  const saved = await saveCmaLimits(next, req.user!.email);
+  // Turned off: nothing waits for approval any more, so everything waiting goes ahead.
+  let released = 0;
+  if (before.enabled && !next.enabled) {
+    released = (await cmaService.releaseWaiting(req.user!)) + (await cmaBuilderService.releaseWaiting(req.user!));
+  }
+  res.set("Cache-Control", "no-store").json({ ...saved, released });
 });
 
 // Admin › Settings › API keys: the AI keys in use (last 4 characters only), usage, plans and billing links.

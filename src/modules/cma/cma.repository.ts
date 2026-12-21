@@ -1,5 +1,5 @@
 // All database queries for CMA requests. Only cma.service.ts calls this file.
-import { and, desc, eq, gte, inArray, sql } from "drizzle-orm";
+import { and, desc, eq, gte, inArray, or, sql } from "drizzle-orm";
 import { getOrm } from "../../db/client.js";
 import { newId } from "../../utils/id.js";
 import { type CmaRequestRow, cmaRequests, type NewCmaRequestRow } from "./cma.model.js";
@@ -9,16 +9,15 @@ export async function listAll(limit = 200): Promise<CmaRequestRow[]> {
 }
 
 export async function listForUser(userId: string, email: string, limit = 200): Promise<CmaRequestRow[]> {
-  // Their own submissions (by account), plus ones filed for them by email before accounts existed.
-  const byUser = await getOrm().select().from(cmaRequests).where(eq(cmaRequests.userId, userId)).orderBy(desc(cmaRequests.createdAt)).limit(limit);
-  const byEmail = await getOrm().select().from(cmaRequests).where(eq(cmaRequests.submittedByEmail, email)).orderBy(desc(cmaRequests.createdAt)).limit(limit);
-  const seen = new Set(byUser.map(r => r.id));
-  return [...byUser, ...byEmail.filter(r => !seen.has(r.id))].sort((a, b) => b.createdAt.getTime() - a.createdAt.getTime()).slice(0, limit);
+  // Their own submissions (by account or by email), plus CMAs the office submitted for them as the
+  // agent (matched on the agent's email, never on a display name).
+  const mine = or(eq(cmaRequests.userId, userId), eq(cmaRequests.submittedByEmail, email), sql`lower(${cmaRequests.agentEmail}) = ${email}`);
+  return getOrm().select().from(cmaRequests).where(mine).orderBy(desc(cmaRequests.createdAt)).limit(limit);
 }
 
-export async function listSince(since: Date): Promise<Pick<CmaRequestRow, "agentName" | "status" | "statusNote">[]> {
+export async function listSince(since: Date): Promise<Pick<CmaRequestRow, "agentName" | "agentEmail" | "status" | "statusNote">[]> {
   return getOrm()
-    .select({ agentName: cmaRequests.agentName, status: cmaRequests.status, statusNote: cmaRequests.statusNote })
+    .select({ agentName: cmaRequests.agentName, agentEmail: cmaRequests.agentEmail, status: cmaRequests.status, statusNote: cmaRequests.statusNote })
     .from(cmaRequests)
     .where(gte(cmaRequests.createdAt, since));
 }
@@ -58,6 +57,16 @@ export async function decidePendingRequest(
     .where(and(eq(cmaRequests.id, id), eq(cmaRequests.status, "approval")))
     .returning({ id: cmaRequests.id });
   return Boolean(updated);
+}
+
+/** Every request still waiting for approval goes into the queue (limits turned off). */
+export async function releaseWaitingRequests(statusNote: string): Promise<number> {
+  const rows = await getOrm()
+    .update(cmaRequests)
+    .set({ status: "submitted", statusNote, updatedAt: new Date() })
+    .where(eq(cmaRequests.status, "approval"))
+    .returning({ id: cmaRequests.id });
+  return rows.length;
 }
 
 /** Latest request for this street (case-insensitive), optionally only ones this agent submitted. */

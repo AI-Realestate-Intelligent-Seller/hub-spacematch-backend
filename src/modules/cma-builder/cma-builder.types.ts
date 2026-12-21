@@ -7,6 +7,7 @@ import type { ComparableDetails } from "./comparable-details.js";
 
 /** Stored report lifecycle. "not_requested" and "refreshing" are derived per listing (see listingCmaStatus). */
 export const REPORT_STATUSES = [
+  "approval", // over the monthly CMA limit: waits for an admin before anything is collected
   "queued",
   "collecting",
   "normalizing",
@@ -23,10 +24,11 @@ export type ReportStatus = (typeof REPORT_STATUSES)[number];
 /** Reports still being collected (one per listing at a time). */
 export const ACTIVE_STATUSES: ReportStatus[] = ["queued", "collecting", "normalizing", "analyzing"];
 /** Reports that are not finished yet: at most one per listing (duplicate-request guard). */
-export const OPEN_STATUSES: ReportStatus[] = [...ACTIVE_STATUSES, "ready_for_review", "draft"];
+export const OPEN_STATUSES: ReportStatus[] = ["approval", ...ACTIVE_STATUSES, "ready_for_review", "draft"];
 
 export type ListingCmaStatus =
   | "not_requested"
+  | "approval"
   | "queued"
   | "collecting"
   | "normalizing"

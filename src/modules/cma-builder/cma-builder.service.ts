@@ -6,9 +6,12 @@ import { getOrm } from "../../db/client.js";
 import { logger } from "../../utils/logger.js";
 import { reportObjectExists, signedDownloadUrl } from "../../integrations/storage/storage.client.js";
 import type { AuthUser } from "../../types/auth.js";
-import { badRequest, conflict, notFound, serviceUnavailable } from "../../utils/http-error.js";
+import { badRequest, conflict, forbidden, notFound, serviceUnavailable } from "../../utils/http-error.js";
 import { randomString } from "../../utils/id.js";
-import { factsForStreet } from "../cma/cma.service.js";
+import { cmaQuota, factsForStreet, overLimitNote } from "../cma/cma.service.js";
+import { mailApprovalNeeded } from "../cma/cma.mail.js";
+import { notify } from "../notifications/notification.service.js";
+import { listEmailsByRoles } from "../users/user.service.js";
 import { enqueue, enqueueUnique, latestExportJob, latestReportJob, saveReportJobResult } from "../jobs/job.service.js";
 import { listingIdForToken, listingInfoById, manageableListing, marketingActivity } from "../listings/listing.service.js";
 import { addressKey } from "../property-intelligence/research.js";
@@ -214,17 +217,24 @@ export async function request(actor: AuthUser, listingId: string, input: Request
   const parts = splitAddress(subjectIn.address);
   const subject: SubjectProperty = { ...subjectIn, street: parts.street, city: subjectIn.city ?? parts.city, state: subjectIn.state ?? parts.state, zip: subjectIn.zip ?? parts.zip, features: subjectIn.features ?? [] };
   const params: SearchParams = { ...rest, propertyTypes: rest.propertyTypes.length ? rest.propertyTypes : [subject.propertyType] };
+  // Monthly limits (when an admin has them on): over the limit, the CMA waits for an admin and nothing is collected yet.
+  const waitNote = overLimitNote(actor, await cmaQuota({ name: l.agentName, email: l.agentEmail }), l.agentName);
   const report = await createVersion({
     listing: l,
     actor,
-    status: "queued",
+    status: waitNote ? "approval" : "queued",
     provider: provider.id,
     params,
     subject,
     trigger: "request",
-    progressNote: "Waiting to resolve the listing address",
+    progressNote: waitNote ?? "Waiting to resolve the listing address",
     content: Object.keys(portalLinks).length ? { portalLinks } : undefined,
   });
+  if (waitNote) {
+    await audit(report, actor, `Requested CMA version ${report.version} (${provider.label}); over the monthly limit, waiting for approval`);
+    await mailApprovalNeeded({ agentName: l.agentName, address: l.address, note: waitNote }, await listEmailsByRoles(["admin"]));
+    return { id: report.id, version: report.version, status: report.status, statusNote: waitNote };
+  }
   await enqueueCollect(report.id, provider.needsBrowser);
   await audit(report, actor, `Requested CMA version ${report.version} (${provider.label})`);
   return { id: report.id, version: report.version, status: report.status };
@@ -777,10 +787,57 @@ export async function retry(actor: AuthUser, reportId: string) {
   return { id: report.id, version: report.version, status: "queued" as const };
 }
 
+/** Admin approves (collection starts) or declines (cancelled, doesn't count) a CMA over the monthly limit. */
+export async function decideApproval(actor: AuthUser, reportId: string, approve: boolean) {
+  if (actor.role !== "admin") throw forbidden("Only admins can approve extra CMAs.");
+  const report = await repo.findReport(reportId);
+  if (!report) throw notFound("CMA not found.");
+  if (report.status !== "approval") throw conflict("Nothing to approve.");
+  const name = actor.name || "an admin";
+  const address = report.subject.address;
+  if (approve) {
+    const updated = await requeueCollect(report.id, providerById(report.provider)?.needsBrowser ?? false, ["approval"], {
+      progressNote: `Approved by ${name}. Waiting to resolve the listing address`,
+      stages: [...report.stages, { stage: "queued", at: nowIso() }],
+    });
+    if (!updated) throw conflict("Nothing to approve.");
+    await audit(report, actor, `Approved CMA version ${report.version} over the monthly limit`);
+  } else {
+    const updated = await repo.updateReport(report.id, {
+      status: "cancelled", cancelledAt: new Date(), progressNote: `Declined by ${name}`,
+      stages: [...report.stages, { stage: "cancelled", at: nowIso() }],
+    }, ["approval"]);
+    if (!updated) throw conflict("Nothing to approve.");
+    await audit(report, actor, `Declined CMA version ${report.version} over the monthly limit`);
+  }
+  await notify(report.requestedByEmail, "cma", {
+    title: approve ? `CMA approved: ${address}` : `CMA declined: ${address}`,
+    body: approve ? "Collection has started." : `Declined by ${name}.`,
+    url: `/listings/${report.listingId}/cma`,
+  });
+  return { ok: true };
+}
+
+/** Limits were turned off: every listing CMA still waiting starts collecting. Returns how many. */
+export async function releaseWaiting(actor: AuthUser) {
+  let released = 0;
+  for (const r of await repo.listAwaitingApproval()) {
+    const updated = await requeueCollect(r.id, providerById(r.provider)?.needsBrowser ?? false, ["approval"], {
+      progressNote: `Limits turned off by ${actor.name || "an admin"}. Waiting to resolve the listing address`,
+      stages: [...r.stages, { stage: "queued", at: nowIso() }],
+    });
+    if (updated) {
+      released++;
+      await audit(r, actor, `Monthly limits turned off: CMA version ${r.version} started`);
+    }
+  }
+  return released;
+}
+
 export async function cancel(actor: AuthUser, reportId: string) {
   const { report } = await reportFor(actor, reportId);
   if (report.status === "cancelled") return { id: report.id, status: report.status }; // idempotent
-  const cancellable: ReportStatus[] = ["queued", "collecting", "normalizing", "analyzing", "ready_for_review", "draft"];
+  const cancellable: ReportStatus[] = ["approval", "queued", "collecting", "normalizing", "analyzing", "ready_for_review", "draft"];
   if (!cancellable.includes(report.status as ReportStatus)) throw conflict("Published or finished versions can't be cancelled.");
   const updated = await repo.updateReport(report.id, { status: "cancelled", cancelledAt: new Date(), progressNote: "Cancelled", stages: [...report.stages, { stage: "cancelled", at: nowIso() }] }, cancellable);
   if (!updated) throw conflict("This CMA changed. Reload and try again.");

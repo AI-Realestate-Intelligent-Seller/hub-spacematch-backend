@@ -34,6 +34,7 @@ cmaReportRoutes.post("/:id/revise", c.revise);
 cmaReportRoutes.post("/:id/refresh", c.refresh);
 cmaReportRoutes.post("/:id/retry", c.retry);
 cmaReportRoutes.post("/:id/cancel", c.cancel);
+cmaReportRoutes.post("/:id/approval", c.approval); // admins: { approve } a CMA over the monthly limit
 cmaReportRoutes.get("/:id/preview", c.preview); //   HTML report (sandboxed)
 cmaReportRoutes.get("/:id/pdf", c.pdf); //           { status: ready|rendering, url }; ?view=1 = open it in a tab (waits, then shows the file)
 

@@ -139,7 +139,7 @@ export function reportSummary(r: CmaReportRow) {
 
 /** Status of the CMA for a listing (drives the listing page button). */
 export function listingStatus(reports: CmaReportRow[]): ListingCmaStatus {
-  const open = reports.find(r => ["queued", "collecting", "normalizing", "analyzing", "ready_for_review", "draft"].includes(r.status));
+  const open = reports.find(r => ["approval", "queued", "collecting", "normalizing", "analyzing", "ready_for_review", "draft"].includes(r.status));
   const published = reports.find(r => r.status === "published");
   if (open && ACTIVE_STATUSES.includes(open.status as never)) return published ? "refreshing" : (open.status as ListingCmaStatus);
   if (open) return open.status as ListingCmaStatus;
