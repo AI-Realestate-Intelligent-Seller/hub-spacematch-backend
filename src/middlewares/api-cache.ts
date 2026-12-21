@@ -30,6 +30,7 @@ const NEVER: RegExp[] = [
   /^\/public\/login-domains$/, // admins change it in Settings: always current
   /^\/(drive\/(connect|callback|picker)|google-mail\/callback|dotloop\/(connect|callback))$/, // OAuth hand-offs and tokens
   /^\/slack-connect(\/|$)/, // Slack workspaces: connect, callback, always current
+  /^\/github(\/|$)/, // admins' GitHub connections: OAuth hand-off, always current
   /^\/(calendar|connect-links)(\/|$)/, // Google Calendar (live events, OAuth hand-off) and one-time connect links
   /^\/card-payments(\/|$)/, // payment state must always be current
   /^\/coding(\/|$)/, // Coding desk: live progress

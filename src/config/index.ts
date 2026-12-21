@@ -165,6 +165,15 @@ export const config = {
       return Boolean(env.DOTLOOP_CLIENT_ID && env.DOTLOOP_CLIENT_SECRET);
     },
   },
+  github: {
+    clientId: env.GITHUB_OAUTH_CLIENT_ID,
+    clientSecret: env.GITHUB_OAUTH_CLIENT_SECRET,
+    redirectUri: env.GITHUB_OAUTH_REDIRECT_URI,
+    apiUrl: env.GITHUB_API_URL.replace(/\/+$/, ""),
+    get isConfigured() {
+      return Boolean(this.clientId && this.clientSecret);
+    },
+  },
   lofty: {
     key: env.LOFTY_API_KEY,
     url: env.LOFTY_API_URL.replace(/\/+$/, ""),

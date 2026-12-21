@@ -358,6 +358,13 @@
       "when": 1797514732494,
       "tag": "0050_connect_link_listing",
       "breakpoints": true
+    },
+    {
+      "idx": 51,
+      "version": "7",
+      "when": 1797836198809,
+      "tag": "0051_github_connections",
+      "breakpoints": true
     }
   ]
 }

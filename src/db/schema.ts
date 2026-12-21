@@ -34,6 +34,7 @@ export * from "../modules/new-leads/new-leads.model.js";
 export * from "../modules/growth-score/growth-score.model.js";
 export * from "../modules/fub/fub.model.js";
 export * from "../modules/dotloop/dotloop.model.js";
+export * from "../modules/github/github.model.js";
 export * from "../modules/card-payments/card-payment.model.js";
 export * from "../modules/notifications/notification.model.js";
 export * from "../modules/assistant/assistant.model.js";

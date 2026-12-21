@@ -266,6 +266,12 @@ const EnvSchema = z.object({
   DOTLOOP_CLIENT_SECRET: optionalString,
   // Must match the redirect URL registered with dotloop. Default: APP_URL + /api/v1/dotloop/callback.
   DOTLOOP_REDIRECT_URI: optionalUrl,
+  // GitHub (Settings › Connectors): each admin connects their own GitHub account through one GitHub OAuth App
+  // (GitHub › Settings › Developer settings › OAuth Apps, or the organization's). Its callback URL must be
+  // GITHUB_OAUTH_REDIRECT_URI, by default APP_URL + /api/v1/github/callback.
+  GITHUB_OAUTH_CLIENT_ID: optionalString,
+  GITHUB_OAUTH_CLIENT_SECRET: optionalString,
+  GITHUB_OAUTH_REDIRECT_URI: optionalUrl,
   // Stripe "Pay by card" (Checkout). The key Michael pastes in Settings wins; these are the fallback.
   // Use a restricted key (rk_…) with only Checkout Sessions: Write. The webhook secret (whsec_…) comes from
   // the Stripe dashboard endpoint or `stripe listen`; without it payments still confirm on return + re-checks.
