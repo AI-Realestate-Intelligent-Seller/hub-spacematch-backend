@@ -47,7 +47,7 @@ test("github: the state only works for the same admin, untouched, within 10 minu
 
 test("github: the callback refuses a bad state or a cancelled approval before touching GitHub", async () => {
   globalThis.fetch = (async () => { throw new Error("no network in this test"); }) as typeof fetch;
-  const back = (r: string) => `${config.appUrl}/settings?github=${r}#connectors`;
+  const back = (r: string) => `${config.appUrl}/settings?app=github&github=${r}`;
   assert.equal(await handleCallback(admin, { code: "c", state: "nope" }), back("expired"));
   assert.equal(await handleCallback(admin, { error: "access_denied", state: signState("admin-1") }), back("cancelled"));
   assert.equal(await handleCallback(admin, { code: "c", state: signState("admin-1") }), back("failed")); // GitHub unreachable

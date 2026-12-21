@@ -1,8 +1,8 @@
-// /api/v1/github (admins only): the signed-in admin's own GitHub connection (Settings › Connectors). Each admin has
+// /api/v1/github (admins only): the signed-in admin's own GitHub connection (Settings › App connections). Each admin has
 // their own; nobody sees or changes another's. Never returns the token.
 //   GET    /github           → { configured, connection | null }
 //   GET    /github/connect   → { url }   GitHub's approval page (the browser goes there)
-//   GET    /github/callback  GitHub sends the admin back here → redirect to /settings?github=<result>#connectors
+//   GET    /github/callback  GitHub sends the admin back here → redirect to /settings?app=github&github=<result>
 //   GET    /github/reach     → { organizations, repositories, truncated }   what the connection can reach
 //   DELETE /github           disconnect (ends their access at GitHub, forgets their token; others' stay)
 import { Router } from "express";

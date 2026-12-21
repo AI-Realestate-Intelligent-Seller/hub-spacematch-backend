@@ -1,4 +1,4 @@
-// GitHub, one connection per admin. Each admin presses Connect in Settings › Connectors, approves the Hub on GitHub
+// GitHub, one connection per admin. Each admin presses Connect in Settings › App connections, approves the Hub on GitHub
 // with their own account, and comes back connected. Their token (encrypted) reaches every repository their GitHub
 // account can: their own, ones shared with them, and their organizations' (an organization that restricts
 // third-party apps must approve the Hub once). Admins only ever see and change their own connection.
@@ -88,9 +88,9 @@ export function connectUrl(actor: AuthUser) {
   return { url: authorizeUrl(signState(actor.id)) };
 }
 
-/** GitHub sends the admin back here. Returns where to send the browser next (Settings › Connectors, with a result). */
+/** GitHub sends the admin back here. Returns where to send the browser next (Settings › App connections, with a result). */
 export async function handleCallback(actor: AuthUser, query: Record<string, unknown>): Promise<string> {
-  const back = (result: string) => `${config.appUrl}/settings?github=${result}#connectors`;
+  const back = (result: string) => `${config.appUrl}/settings?app=github&github=${result}`;
   if (!ready()) return back("not-configured");
   if (!checkState(query.state, actor.id)) return back("expired");
   if (query.error || typeof query.code !== "string") return back("cancelled");

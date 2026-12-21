@@ -1,4 +1,4 @@
-// GitHub: each admin's own connection, made in Settings › Connectors (OAuth App, `repo` scope: every repository
+// GitHub: each admin's own connection, made in Settings › App connections (OAuth App, `repo` scope: every repository
 // that admin's GitHub account can reach). Meant for Kohda and the Coding desk to work in that admin's repositories;
 // nothing uses it yet.
 import { bigint, boolean, pgTable, text, timestamp, uniqueIndex } from "drizzle-orm/pg-core";
