@@ -147,6 +147,7 @@ export async function listListings(actor: AuthUser, scope: "mine" | "all" | "tea
       sellerName: l.sellerName,
       photoUrl: l.photoUrl,
       price: formatCents(l.priceCents) ?? null,
+      mlsNumber: l.mlsNumber ?? null, // the Listings search finds a listing by MLS #
       stepsDone: l.steps.filter(s => s.done).length,
       stepsTotal: l.steps.length,
       pending: ev.filter(e => e.status === "pending").length,
