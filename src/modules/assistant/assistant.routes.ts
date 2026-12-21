@@ -3,6 +3,7 @@
 // The mic and read-aloud (listen/speak) always run here. ask and confirm stream with Accept: text/event-stream
 // (events text, steps, then done with the thread).
 //   GET    /assistant/status          → { enabled, name, dailyLimit, usedToday }
+//   GET    /assistant/theme           → the chat panel's colors (Kohda's THEME.md) or null
 //   GET    /assistant/threads         → [{ id, title, updatedAt }]   (this person's last 30 chats)
 //   GET    /assistant/threads/:id     → { id, title, messages }
 //   POST   /assistant/ask { threadId?, text } → { id, title, messages, pending }   (answer included)
@@ -95,6 +96,12 @@ assistantRoutes.get("/status", async (req, res) => {
   if (!kohdaEnabled()) return void res.json(await service.status(req.user!));
   // files: the chat's paperclip (Kohda only; needs file storage).
   res.json({ ...(await kohda<Record<string, unknown>>(req, "GET", "/status")), voice: voice.voiceReady(), files: config.storage.isConfigured });
+});
+// The chat panel's colors from Kohda's THEME.md (kohda/docs/theme-installation.md); null = the panel's own look.
+// Jarvis has no theme, and a Kohda that can't be reached shouldn't break the panel, so problems also give null.
+assistantRoutes.get("/theme", async (req, res) => {
+  if (!kohdaEnabled()) return void res.json(null);
+  res.json(await kohda(req, "GET", "/theme").catch(() => null));
 });
 assistantRoutes.get("/threads", async (req, res) => {
   res.json(kohdaEnabled() ? await kohda(req, "GET", "/threads") : await service.listThreads(req.user!));
