@@ -27,6 +27,7 @@ learningRoutes.put("/academy/certify", async (req, res) => {
   res.json({ ok: true });
 });
 learningRoutes.get("/academy/files", async (req, res) => { res.json(await s.academyFiles(req.user!)); });
+learningRoutes.get("/academy/videos/:video", async (req, res) => { res.json(await s.academyVideo(req.user!, id.parse(req.params.video))); });
 
 learningRoutes.get("/growth", async (req, res) => { res.json(await s.growthMine(req.user!)); });
 // 90-day plan (2026-11-26 upgrade). ?agent=<email>: staff open an agent's plan (Help mode).

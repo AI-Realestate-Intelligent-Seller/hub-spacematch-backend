@@ -1,7 +1,7 @@
 // SpaceMatch Academy and the 90-day Growth Playbook checklist (was convex/training.ts, trainingFiles.ts, growth.ts).
 import { and, eq } from "drizzle-orm";
 import { getOrm } from "../../db/client.js";
-import { objectSize, signedDownloadUrl } from "../../integrations/storage/storage.client.js";
+import { objectSize, signedDownloadUrl, signedViewUrl } from "../../integrations/storage/storage.client.js";
 import type { AuthUser } from "../../types/auth.js";
 import { badRequest, forbidden, notFound } from "../../utils/http-error.js";
 import { users } from "../users/user.model.js";
@@ -129,6 +129,24 @@ export async function academyFiles(actor: AuthUser) {
     out[f] = (await objectSize(trainingFileKey(f)).catch(() => null)) ? await signedDownloadUrl(trainingFileKey(f), 3600) : null;
   }));
   return out;
+}
+
+// Short training videos (about 1 minute each), one per playbook that has `video` in frontend/src/lib/playbooks.ts and
+// academyPlaybooks.ts (tests/learning/academy.test.ts checks the lists match). Private like the PDFs: training/<key>.mp4.
+export const TRAINING_VIDEOS = [
+  "vid-speed-to-lead", "vid-open-house", "vid-buyer-consultation", "vid-objections", "vid-offers-illinois", "vid-leasing",
+  "vid-cma-first", "vid-first-paycheck", "vid-home-value-calls",
+  "vid-dev-story", "vid-dev-prep", "vid-dev-walkthrough", "vid-dev-goal", "vid-dev-price", "vid-dev-show", "vid-dev-close",
+];
+export const trainingVideoKey = (video: string) => `training/${video}.mp4`;
+
+/** One playbook video: a link that plays in the page, or null until the file has been imported. Not for guests. */
+export async function academyVideo(actor: AuthUser, video: string) {
+  if (actor.role === "guest") throw forbidden("Training videos are for SpaceMatch agents.");
+  if (!TRAINING_VIDEOS.includes(video)) throw notFound("Unknown video.");
+  const key = trainingVideoKey(video);
+  const url = (await objectSize(key).catch(() => null)) ? await signedViewUrl(key, 3600, `${video}.mp4`, "video/mp4") : null;
+  return { url };
 }
 
 // ---------- 90-day plan ----------

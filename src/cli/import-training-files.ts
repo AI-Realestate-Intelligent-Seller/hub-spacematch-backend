@@ -1,15 +1,16 @@
-// Copy the Academy's private training PDFs into storage (training/<file>.pdf). Dry run by default; add --apply.
+// Copy the Academy's private training PDFs and playbook videos into storage (training/<file>.pdf, training/<vid-…>.mp4).
+// Dry run by default; add --apply.
 //
 //   CONVEX_AUTH_TOKEN=<jwt> npx tsx src/cli/import-training-files.ts --convex [--apply]
 //       From the old Hub's Convex storage (trainingFiles:urls, the call the live /training page makes). The token is a
 //       signed-in Hub user's Convex JWT (live Hub → DevTools → Local Storage → __convexAuthJWT_…), valid about an hour.
 //   npx tsx src/cli/import-training-files.ts <directory> [--apply]
-//       From a folder of PDFs named <file>.pdf (the ids in training.defs.ts).
+//       From a folder of PDFs named <file>.pdf (the ids in training.defs.ts) and videos named <vid-…>.mp4 (TRAINING_VIDEOS).
 import { readFile } from "node:fs/promises";
 import { join } from "node:path";
 import { z } from "zod";
 import { putObject } from "../integrations/storage/storage.client.js";
-import { TRAINING_FILES, trainingFileKey } from "../modules/learning/learning.service.js";
+import { TRAINING_FILES, TRAINING_VIDEOS, trainingFileKey, trainingVideoKey } from "../modules/learning/learning.service.js";
 
 const args = process.argv.slice(2);
 const apply = args.includes("--apply");
@@ -38,20 +39,25 @@ async function fromConvex(): Promise<Record<string, () => Promise<Buffer>>> {
   return out;
 }
 
+// Each file: where it goes, its type, and a check of its first bytes (PDF header, or an MP4 "ftyp" box).
+const wanted = [
+  ...TRAINING_FILES.map(f => ({ name: f, ext: "pdf", key: trainingFileKey(f), type: "application/pdf", ok: (b: Buffer) => b.subarray(0, 4).toString("ascii") === "%PDF" })),
+  ...TRAINING_VIDEOS.map(f => ({ name: f, ext: "mp4", key: trainingVideoKey(f), type: "video/mp4", ok: (b: Buffer) => b.subarray(4, 8).toString("ascii") === "ftyp" })),
+];
 const found = source === "--convex"
   ? await fromConvex()
-  : Object.fromEntries(TRAINING_FILES.map(f => [f, () => readFile(join(source, `${f}.pdf`))]));
+  : Object.fromEntries(wanted.map(w => [w.name, () => readFile(join(source, `${w.name}.${w.ext}`))]));
 let n = 0;
-for (const file of TRAINING_FILES) {
-  const read = found[file];
-  if (!read) { console.log(`Missing: ${file}`); continue; }
-  if (!apply) { console.log(`Found: ${file}`); n++; continue; }
-  const data = await read().catch(e => { console.log(`Missing: ${file} (${(e as Error).message})`); return null; });
+for (const w of wanted) {
+  const read = found[w.name];
+  if (!read) { console.log(`Missing: ${w.name}`); continue; }
+  if (!apply) { console.log(`Found: ${w.name}`); n++; continue; }
+  const data = await read().catch(e => { console.log(`Missing: ${w.name} (${(e as Error).message})`); return null; });
   if (!data) continue;
-  if (data.subarray(0, 4).toString("ascii") !== "%PDF") { console.log(`Not a PDF, skipped: ${file}`); continue; }
-  await putObject(trainingFileKey(file), data, "application/pdf");
-  console.log(`Uploaded ${file} (${(data.length / 1e6).toFixed(1)} MB)`);
+  if (!w.ok(data)) { console.log(`Not a ${w.ext.toUpperCase()}, skipped: ${w.name}`); continue; }
+  await putObject(w.key, data, w.type);
+  console.log(`Uploaded ${w.name} (${(data.length / 1e6).toFixed(1)} MB)`);
   n++;
 }
-console.log(apply ? `Uploaded ${n} of ${TRAINING_FILES.length} training files.` : `Found ${n} of ${TRAINING_FILES.length}. Add --apply to upload.`);
+console.log(apply ? `Uploaded ${n} of ${wanted.length} training files.` : `Found ${n} of ${wanted.length}. Add --apply to upload.`);
 process.exit(n ? 0 : 1);

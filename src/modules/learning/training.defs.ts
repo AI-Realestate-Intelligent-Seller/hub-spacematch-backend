@@ -1,5 +1,5 @@
 // Copy of frontend/convex/trainingDefs.ts (module ids, quiz answers). Keep the two in step.
-// SpaceMatch Academy (2026-10-19): 7 tracks. Each track = modules + a role-play drill + a 5-question certification check.
+// SpaceMatch Academy (2026-10-19): 7 tracks; 2026-12-05 added track 1 "First Paycheck: 30 days" (Michael, for low producers like Rada). 2026-12-06 added track 5 "Case Study: 25 Devonshire" (Michael, from his Fieldy recording). Each track = modules + a role-play drill + a 5-question certification check.
 // Certified = all modules done + check passed (4/5) + a staff sign-off. Stored per user in hubSettings `training:<userId>`.
 // Module ids are stored in progress; don't rename ids once agents have progress (track ids are display-only except quiz/certs).
 export type TrainingModule = {
@@ -9,7 +9,7 @@ export type TrainingModule = {
   playbook?: string;
   to?: string;
   href?: string;
-  /** Private PDF in Convex storage (convex/trainingFiles.ts), opened only by signed-in agents/staff. */
+  /** Private PDF in storage (training/<file>.pdf), opened only by signed-in agents/staff. */
   file?: string;
   note?: string;
 };
@@ -43,8 +43,140 @@ const pb = (id: string, title: string, minutes: number): TrainingModule => ({
 
 export const TRAINING_TRACKS: TrainingTrack[] = [
   {
-    id: "start",
+    id: "paycheck",
     n: 1,
+    title: "First Paycheck: 30 Days",
+    icon: "Wallet",
+    blurb:
+      "Start here if you need a deal this month. One hour a day of conversations, aimed at a signed agreement.",
+    outcome:
+      "2 appointments held and 1 signed agreement (listing, buyer or lease) by day 30.",
+    modules: [
+      pb("first-paycheck", "Read first: your 30-day plan and daily hour", 5),
+      { ...pb("speed-to-lead", "Speed-to-lead", 4), note: "Week 1" },
+      { ...pb("objections", "Handling common objections", 5), note: "Week 1" },
+      {
+        id: "x:pc-muse",
+        to: "/muse",
+        title: "Practice the appointment call with your Muse coach",
+        minutes: 15,
+        note: "Week 1 · every day",
+      },
+      {
+        id: "x:pc-inbox",
+        to: "/inbox",
+        title: "Work every lead in your inbox and log it in Lofty",
+        minutes: 30,
+        note: "Week 1 · every day",
+      },
+      { ...pb("home-value-calls", "Home-value calls to people you know (script)", 5), note: "Week 2 · 1-min video" },
+      { ...pb("cma-first", "The CMA-first seller appointment", 4), note: "Week 2" },
+      {
+        id: "x:pc-cma",
+        to: "/new",
+        title: "Request a CMA for a homeowner who said yes",
+        minutes: 5,
+        note: "Week 2 · 4 a month included",
+      },
+      { ...pb("leasing", "Leasing: landlords & tenants", 6), note: "Week 3" },
+      {
+        id: "x:pc-rentals",
+        to: "/commission-rentals",
+        title: "Pick 5 buildings that pay commission and send them to a renter",
+        minutes: 15,
+        note: "Week 3",
+      },
+      {
+        id: "x:pc-open-house",
+        to: "/open-houses",
+        title: "Host an open house on a team listing",
+        minutes: 15,
+        note: "Week 3 · book it, then read the Open house playbook",
+      },
+      { ...pb("buyer-consultation", "Buyer consultation + buyer rep agreement", 5), note: "Week 4" },
+      { ...pb("offers-illinois", "Writing & negotiating offers in Illinois", 6), note: "Week 4" },
+      {
+        id: "f:pay-at-closing-leads",
+        file: "pay-at-closing-leads",
+        title: "Pick one pay-at-closing lead source",
+        minutes: 10,
+        note: "Week 4 · team only · talk to Michael before you sign up",
+      },
+    ],
+    drill: {
+      scenario:
+        "Call a friend who owns a condo in Logan Square and offer a free home-value update. You haven't talked in 6 months.",
+      partner:
+        'Play the friend: friendly but not selling. Push back twice: "We\'re not moving" and "I already looked on Zillow."',
+      good: [
+        "Opens warm and gets to the reason in under 30 seconds",
+        "Answers both push-backs calmly, without arguing",
+        "Asks about updates to the home",
+        "Books the 15-minute walk-through with two time options",
+        "Asks for a referral before hanging up",
+      ],
+    },
+    quiz: [
+      {
+        q: "You have one hour today. What's the split?",
+        options: [
+          "60 minutes on social media",
+          "15 practice, 30 talking to people, 15 logging and booking",
+          "30 reading playbooks, 30 emails",
+          "Whatever comes up",
+        ],
+        answer: 1,
+        why: "Practice, then conversations, then log and book the next step.",
+      },
+      {
+        q: "Who do you call first for home-value calls?",
+        options: [
+          "Random numbers from a list",
+          "Homeowners you know, starting with your A and B sphere",
+          "Renters",
+          "Other agents",
+        ],
+        answer: 1,
+        why: "People who know you say yes more often, and cold numbers need a Do Not Call check first.",
+      },
+      {
+        q: "A homeowner says yes to a value report. Next step?",
+        options: [
+          "Email a Zillow link",
+          "Ask about updates, request the CMA, and book a 15-minute walk-through",
+          "Wait for them to call back",
+          "Send a listing agreement",
+        ],
+        answer: 1,
+        why: "The in-person walk-through is where the listing conversation happens.",
+      },
+      {
+        q: "Why work rentals in week 3?",
+        options: [
+          "They pay the most",
+          "They close in weeks, and renters become buyers later",
+          "Michael requires it",
+          "No reason",
+        ],
+        answer: 1,
+        why: "A lease can pay this month, and today's renter is next year's buyer.",
+      },
+      {
+        q: "Before signing up for a pay-at-closing lead program, you…",
+        options: [
+          "Sign up for all of them",
+          "Talk to Michael first",
+          "Only read the fee",
+          "Ask the lead company",
+        ],
+        answer: 1,
+        why: "Referral fees come out of team GCI and some programs conflict with team routing.",
+      },
+    ],
+  },
+  {
+    id: "start",
+    n: 2,
     title: "SpaceMatch OS",
     icon: "Rocket",
     blurb:
@@ -154,7 +286,7 @@ export const TRAINING_TRACKS: TrainingTrack[] = [
   },
   {
     id: "leads",
-    n: 2,
+    n: 3,
     title: "Lead Engine",
     icon: "PhoneCall",
     blurb:
@@ -168,6 +300,13 @@ export const TRAINING_TRACKS: TrainingTrack[] = [
       pb("seller-prospecting", "Expireds, FSBOs & quiet leads", 5),
       pb("objections", "Handling common objections", 5),
       pb("reviews-referrals", "Reviews: the engine behind every search", 3),
+      {
+        id: "f:pay-at-closing-leads",
+        file: "pay-at-closing-leads",
+        title: "Leads you pay for at closing (no upfront cost, Dec 2026)",
+        minutes: 10,
+        note: "Team only · talk to Michael before you sign up",
+      },
       {
         id: "x:scripts",
         to: "/templates?tab=scripts",
@@ -247,7 +386,7 @@ export const TRAINING_TRACKS: TrainingTrack[] = [
   },
   {
     id: "listings",
-    n: 3,
+    n: 4,
     title: "Listing System",
     icon: "Home",
     blurb:
@@ -284,7 +423,7 @@ export const TRAINING_TRACKS: TrainingTrack[] = [
     quiz: [
       {
         q: "How many CMAs can each agent request per month before approval is needed?",
-        options: ["1", "2", "5", "Unlimited"],
+        options: ["2", "4", "6", "Unlimited"],
         answer: 1,
         why: "4 per agent per month while limits are on; more goes to an admin for a one-tap approval.",
       },
@@ -334,9 +473,106 @@ export const TRAINING_TRACKS: TrainingTrack[] = [
       },
     ],
   },
+  // >>> devonshire-case-study (generated by data/agent_training/devonshire_case_study/gen_ts.py)
+  {
+    id: "devonshire",
+    n: 5,
+    title: "Case Study: How We Won 25 Devonshire",
+    icon: "Trophy",
+    blurb:
+      "A real $1.7M listing win, step by step: the CMA seller page we printed, the questions we asked and the Hub tools we showed.",
+    outcome:
+      "You can run the Devonshire appointment yourself: printed seller page, goal-first questions, the new-construction price test, the system page by page, and a next step.",
+    modules: [
+      pb("dev-story", "Read first: the 25 Devonshire story", 6),
+      { id: "x:dev-page", href: "https://hub.spacematchinc.com/plan/25-devonshire-dr-oak-brook", title: "Open the real Devonshire seller page we printed", minutes: 5 },
+      pb("dev-prep", "1. Before you go: CMA, seller page, printout", 5),
+      pb("dev-walkthrough", "2. Walk the house first", 4),
+      pb("dev-goal", "3. Ask about their life first", 4),
+      pb("dev-price", "4. From $2M hoped to $1.7M real: the new-construction test", 6),
+      pb("dev-show", "5. Show the system, page by page", 6),
+      { id: "x:dev-demo", to: "/demo/seller", title: "Open the seller dashboard demo on your phone", minutes: 3 },
+      pb("dev-close", "6. The video walk, the ask and the follow-up", 4),
+      { id: "f:devonshire-case-study", file: "devonshire-case-study", title: "Print the whole case study (big-type PDF)", minutes: 2, note: "Team only" },
+      { id: "x:dev-muse", to: "/muse", title: "Role-play the table talk with your Muse coach", minutes: 15 },
+      { id: "x:dev-cma", to: "/new", title: "Request a CMA with Build my seller page on for your next appointment", minutes: 5 },
+    ],
+    drill: {
+      scenario:
+        "Kitchen table, minute 10. You've walked the house. The owner hopes for $2M and shows you a bank appraisal at $1.95M. Brand-new homes nearby cost $2.0M to $2.3M, and your CMA says $1,729,000. They want to downsize and are worried about where they'll live.",
+      partner:
+        "Play the owner: proud of the additions, nervous about moving twice. Ask 'Why shouldn't I list at $2 million?' and 'What do you do that other agents don't?'",
+      good: [
+        "Asks about the owner's goal and next home before talking price",
+        "Explains bank appraisal vs. buyer-agent adjusted comps without arguing",
+        "Builds the new-construction ceiling on paper ($2.0M to $2.3M new, so about $1.7M for an older house)",
+        "Quotes the three market numbers and points at them on the page",
+        "Shows at least 4 parts of the system with the page or Hub open",
+        "Leaves with a written next step and a date",
+      ],
+    },
+    quiz: [
+      {
+        q: "What did we ask first at the table?",
+        options: [
+          "The list price they want",
+          "Our commission",
+          "Their goal: if they had it their way, what comes next in life",
+          "When they can move out",
+        ],
+        answer: 2,
+        why: "The goal (downsize to a ranch) shaped the plan, the next-home search and the timeline.",
+      },
+      {
+        q: "The owner hopes for $2M and has a $1.95M bank appraisal. What moved him at Devonshire?",
+        options: [
+          "We agreed to list at $2M and see",
+          "We showed what a brand-new house there would cost ($2.0M to $2.3M at most), so a 1990s house tops out near $1.7M",
+          "We said appraisals never matter",
+          "We offered to cut our commission",
+        ],
+        answer: 1,
+        why: "A buyer with $2M can buy new. An older house has to be the clear deal next to new construction, and the adjusted comps confirm it.",
+      },
+      {
+        q: "Within a mile of Devonshire, what happened to the homes that sat 60+ days?",
+        options: [
+          "Sold at full price",
+          "Sold a median 5.6% under first ask, about $95K on a $1.7M home",
+          "Never sold",
+          "Sold above ask",
+        ],
+        answer: 1,
+        why: "That's the cost of the wrong price, and it's printed on the page.",
+      },
+      {
+        q: "How do you describe our ShowingTime agent targeting?",
+        options: [
+          "Every broker who ever showed a home here",
+          "Every agent who brought a buyer to a sale near you in the past year",
+          "Every Zillow shopper",
+          "Every buyer in Illinois",
+        ],
+        answer: 1,
+        why: "Say only what we can prove: MarketView ranks agents who closed buyer sales nearby.",
+      },
+      {
+        q: "Where does the printed seller page come from?",
+        options: [
+          "Cris designs it by hand",
+          "Request any seller CMA; the seller page comes with it on My requests",
+          "Canva",
+          "The MLS",
+        ],
+        answer: 1,
+        why: "One CMA request builds the price and the seller page. Tap Download PDF on the page to print it.",
+      },
+    ],
+  },
+  // <<< devonshire-case-study
   {
     id: "buyers",
-    n: 4,
+    n: 6,
     title: "Buyer System",
     icon: "FileSignature",
     blurb:
@@ -426,7 +662,7 @@ export const TRAINING_TRACKS: TrainingTrack[] = [
   },
   {
     id: "edge",
-    n: 5,
+    n: 7,
     title: "Our Edge: Business, Commercial & Leasing",
     icon: "Store",
     blurb:
@@ -542,7 +778,7 @@ export const TRAINING_TRACKS: TrainingTrack[] = [
   },
   {
     id: "marketing",
-    n: 6,
+    n: 8,
     title: "Content, Ads & AI",
     icon: "Megaphone",
     blurb:
@@ -631,7 +867,7 @@ export const TRAINING_TRACKS: TrainingTrack[] = [
   },
   {
     id: "numbers",
-    n: 7,
+    n: 9,
     title: "Run It Like a Business",
     icon: "BarChart3",
     blurb:
@@ -706,7 +942,8 @@ export const TRAINING_TRACKS: TrainingTrack[] = [
   },
 ];
 
-export const TRAINING_MODULE_IDS: string[] = TRAINING_TRACKS.flatMap(t =>
-  t.modules.map(m => m.id),
-);
+// Unique: a playbook can sit in two tracks (First Paycheck reuses some), one tick counts for both.
+export const TRAINING_MODULE_IDS: string[] = [
+  ...new Set(TRAINING_TRACKS.flatMap(t => t.modules.map(m => m.id))),
+];
 export const TRACK_IDS: string[] = TRAINING_TRACKS.map(t => t.id);
