@@ -6,7 +6,8 @@ import type { AuthUser } from "../../types/auth.js";
 import { HttpError, unauthorized } from "../../utils/http-error.js";
 import { fromUpload } from "../assistant/assistant.uploads.js";
 import * as service from "./cma.service.js";
-import { approvalBody, cmaIdParams, listPriceBody, quotaQuery, requestBody, STATUSES, uploadBody, workerFilesBody, workerStatusBody, workerUploadBody } from "./cma.validation.js";
+import { dispatchQueued, startOne } from "./cma.dispatch.js";
+import { approvalBody, cmaIdParams, dispatchBody, listPriceBody, quotaQuery, requestBody, STATUSES, uploadBody, workerFilesBody, workerStatusBody, workerUploadBody } from "./cma.validation.js";
 import { z } from "zod";
 
 function actor(req: Request): AuthUser {
@@ -44,6 +45,15 @@ export async function setListPrice(req: Request, res: Response) {
 }
 export async function approval(req: Request, res: Response) {
   res.json(await service.decideApproval(actor(req), idOf(req), approvalBody.parse(req.body).approve));
+}
+/** Moves one queued request into the CMA Builder (its agent or an admin). */
+export async function start(req: Request, res: Response) {
+  res.json(await startOne(actor(req), idOf(req)));
+}
+/** Admins: moves the oldest queued requests into the CMA Builder now. */
+export async function dispatch(req: Request, res: Response) {
+  const a = actor(req);
+  res.json(await dispatchQueued(dispatchBody.parse(req.body ?? {}).limit, a));
 }
 
 // ---------- CMA builder (x-worker-key) ----------

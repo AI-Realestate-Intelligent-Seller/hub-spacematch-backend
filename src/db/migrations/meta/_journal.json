@@ -407,6 +407,13 @@
       "when": 1797917480214,
       "tag": "0057_coding_task_target",
       "breakpoints": true
+    },
+    {
+      "idx": 58,
+      "version": "7",
+      "when": 1797925965570,
+      "tag": "0058_cma_request_builder",
+      "breakpoints": true
     }
   ]
 }

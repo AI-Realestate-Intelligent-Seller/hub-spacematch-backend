@@ -24,9 +24,9 @@ import { portalsEnabled } from "../property-intelligence/portals/portal.collect.
 import { PUBLIC_RECORDS, subjectForAnalysis } from "../property-intelligence/review.js";
 import type { CmaComparableRow, CmaReportRow } from "./cma-builder.model.js";
 import * as repo from "./cma-builder.repository.js";
-import { type Adjustment, type Analysis, OPEN_STATUSES, type PropertyType, type ReportStatus, type SearchParams, type SubjectProperty, reportTypeOf }  from "./cma-builder.types.js";
+import { type Adjustment, type Analysis, OPEN_STATUSES, type PropertyType, type ReportStatus, type SearchParams, type SubjectProperty, isLease, reportTypeOf }  from "./cma-builder.types.js";
 import type { AddCompInput, PatchCompInput, PatchReportInput, RequestInput } from "./cma-builder.validation.js";
-import { compView, finalValue, hasFixtureAnalysis, type ListingInfo, listingStatus, realComparableReport, recommendedRange, reportSummary, sellerReport, sellerState, toEngineComp } from "./cma-builder.view.js";
+import { compView, finalValue, hasFixtureAnalysis, type ListingInfo, listingStatus, realComparableReport, recommendedRange, reportSummary, sellerReport, sellerState, engineComps } from "./cma-builder.view.js";
 import { csvToRaw } from "./engine/csv.js";
 import { type NormalizedComparable, normalizeBatch, normalizeOne, type RawComparable } from "./engine/normalize.js";
 import { analyze, autoSelect } from "./engine/valuation.js";
@@ -37,6 +37,9 @@ import { wakeWorker } from "./worker-wake.js";
 import { firecrawlConfigured } from "../../integrations/firecrawl/firecrawl.client.js";
 import { comparableListing, fetchComparableDetails, savedComparableDetails } from "./comparable-details.js";
 
+/** The rental comparables source (providers/rentals.provider.ts) and what a lease CMA may use. */
+export const RENTALS = "rentals";
+export const LEASE_PROVIDERS = [RENTALS, "manual"];
 export const JOB_COLLECT = "cmaBuilder.collect"; // API-safe providers (run by the API cron or the worker)
 export const JOB_ENRICH_COMPARABLES = "cmaBuilder.enrichComparables";
 export const JOB_COLLECT_BROWSER = "cmaBuilder.collectBrowser"; // Chromium: worker only
@@ -82,7 +85,7 @@ export async function audit(r: Pick<CmaReportRow, "id" | "listingId">, actor: Au
 /** Re-runs the engine on the report's current comparables and saves the result. */
 export async function recalc(report: CmaReportRow, comps?: CmaComparableRow[]): Promise<CmaReportRow> {
   const rows = comps ?? (await repo.listComps(report.id));
-  const analysis: Analysis = analyze(subjectForAnalysis(report.subject, report.content), rows.map(toEngineComp), report.params, report.analysis?.settings);
+  const analysis: Analysis = analyze(subjectForAnalysis(report.subject, report.content), engineComps(report.content, rows), report.params, report.analysis?.settings);
   analysis.comparedToPublished = await compareToPublished(report, rows, analysis);
   return (await repo.updateReport(report.id, { analysis }))!;
 }
@@ -154,8 +157,9 @@ export async function defaults(actor: AuthUser, listingId: string) {
       };
   const sq = subject.sqft;
   const items = providerList();
-  const firstAvailable = items.find(p => p.available && p.id !== "manual")?.id ?? "manual";
-  const previousProvider = reports.find(r => addressKey(r.subject.address) === addressKey(l.address) && items.some(p => p.available && p.id === r.provider))?.provider;
+  // Sale sources only: Portal rentals is chosen by the lease form itself.
+  const firstAvailable = items.find(p => p.available && p.id !== "manual" && p.id !== RENTALS)?.id ?? "manual";
+  const previousProvider = reports.find(r => addressKey(r.subject.address) === addressKey(l.address) && r.provider !== RENTALS && items.some(p => p.available && p.id === r.provider))?.provider;
   const params: SearchParams = last
     ? { ...last.params, provider: previousProvider ?? firstAvailable }
     : {
@@ -203,12 +207,17 @@ export async function status(actor: AuthUser, listingId: string) {
 
 // ---------- Request / lifecycle ----------
 
-export async function request(actor: AuthUser, listingId: string, input: RequestInput) {
+/** `fromRequest`: an older CMA request moved here (cma.dispatch.ts); it already passed the monthly limit. */
+export async function request(actor: AuthUser, listingId: string, input: RequestInput, opts: { fromRequest?: boolean } = {}) {
   const l = await listingFor(actor, listingId);
   const provider = providerById(input.provider);
   if (!provider) throw badRequest("Unknown data source.");
   const avail = provider.availability();
   if (!avail.available) throw badRequest(avail.reason ?? `${provider.label} isn't available.`);
+  // A lease analysis values the home on rent: only rental sources (or hand-entered comparables) fit it, and a
+  // rental source never feeds a sale report.
+  if (input.reportType === "lease" && !LEASE_PROVIDERS.includes(provider.id)) throw badRequest("A lease CMA uses Rental listings or Manual entry as its data source.");
+  if (input.reportType !== "lease" && provider.id === RENTALS) throw badRequest("Rental listings are only for lease CMAs.");
   const open = await repo.findOpenReport(listingId);
   if (open) throw conflict(`A CMA for this listing is already ${open.status.replace(/_/g, " ")} (version ${open.version}). Open it instead of starting another.`);
 
@@ -221,9 +230,11 @@ export async function request(actor: AuthUser, listingId: string, input: Request
   }
   const parts = splitAddress(subjectIn.address);
   const subject: SubjectProperty = { ...subjectIn, street: parts.street, city: subjectIn.city ?? parts.city, state: subjectIn.state ?? parts.state, zip: subjectIn.zip ?? parts.zip, features: subjectIn.features ?? [] };
-  const params: SearchParams = { ...rest, propertyTypes: rest.propertyTypes.length ? rest.propertyTypes : [subject.propertyType] };
+  // Rentals come in as asking rents (active listings), so a lease search always keeps active records.
+  const statuses: SearchParams["statuses"] = reportType === "lease" ? ["active"] : rest.statuses;
+  const params: SearchParams = { ...rest, statuses, propertyTypes: rest.propertyTypes.length ? rest.propertyTypes : [subject.propertyType] };
   // Monthly limits (when an admin has them on): over the limit, the CMA waits for an admin and nothing is collected yet.
-  const waitNote = overLimitNote(actor, await cmaQuota({ name: l.agentName, email: l.agentEmail }), l.agentName);
+  const waitNote = opts.fromRequest ? null : overLimitNote(actor, await cmaQuota({ name: l.agentName, email: l.agentEmail }), l.agentName);
   const report = await createVersion({
     listing: l,
     actor,
@@ -272,7 +283,8 @@ async function createVersion(a: {
       basedOnReportId: a.basedOn?.id ?? null,
       provider: a.provider,
       params: a.params,
-      subject: { ...a.subject, askingPrice: a.listing.priceCents == null ? (a.subject.askingPrice ?? null) : Math.round(a.listing.priceCents / 100) },
+      // A lease analysis keeps the asking monthly rent; a sale report takes the listing's price.
+      subject: { ...a.subject, askingPrice: a.listing.priceCents == null || isLease(a.content ?? a.basedOn?.content) ? (a.subject.askingPrice ?? null) : Math.round(a.listing.priceCents / 100) },
       content: a.copyPublished ? a.basedOn?.content : { ...a.basedOn?.content, research: undefined, researchApprovals: undefined, portals: undefined, shareComparablePhotos: undefined, ...a.content },
       override: a.copyPublished ? a.basedOn?.override : undefined,
       dataCollectedAt: a.copyPublished ? a.basedOn?.dataCollectedAt : undefined,
@@ -333,7 +345,7 @@ export async function get(actor: AuthUser, reportId: string) {
   const comparables = await Promise.all(comps.map(async c => {
     const key = comparablePhotoKey(report, c);
     return {
-      ...compView(c, report.analysis),
+      ...compView(c, report.analysis, isLease(report.content)),
       hasReportPhoto: Boolean(key),
       photoUrl: key ? await signedDownloadUrl(key, 3600).catch(() => null) : null,
       listingDetails: savedComparableDetails(report, c),
@@ -369,6 +381,10 @@ export async function update(actor: AuthUser, reportId: string, input: PatchRepo
   if (input.subject) {
     patch.subject = { ...report.subject, ...input.subject } as SubjectProperty;
     needsRecalc = true;
+  }
+  // A lease CMA's comparables are rentals (and a sale CMA's are sales): the type can't switch across.
+  if (input.content?.reportType && (input.content.reportType === "lease") !== isLease(report.content)) {
+    throw badRequest(isLease(report.content) ? "This is a lease CMA. Request a new CMA to value the home for sale." : "Request a lease CMA from the Lease CMA form to value the rent.");
   }
   if (input.content) patch.content = { ...report.content, ...input.content };
   if (input.researchApprovals !== undefined) {
@@ -410,7 +426,7 @@ export function consistent(report: CmaReportRow, comps: CmaComparableRow[]): Cma
   const computed = new Date(a.computedAt).getTime();
   const stale = comps.some(c => c.updatedAt.getTime() > computed) || a.scores.length !== comps.length;
   if (!stale) return report;
-  const fresh = analyze(subjectForAnalysis(report.subject, report.content), comps.map(toEngineComp), report.params, a.settings);
+  const fresh = analyze(subjectForAnalysis(report.subject, report.content), engineComps(report.content, comps), report.params, a.settings);
   return { ...report, analysis: { ...fresh, comparedToPublished: a.comparedToPublished } };
 }
 
@@ -427,7 +443,7 @@ export async function comparables(actor: AuthUser, reportId: string) {
   const { report } = await reportFor(actor, reportId);
   const comps = await repo.listComps(report.id);
   const { analysis } = consistent(report, comps);
-  return { items: comps.map(c => compView(c, analysis)) };
+  return { items: comps.map(c => compView(c, analysis, isLease(report.content))) };
 }
 
 function manualRow(reportId: string, n: NormalizedComparable, source: "manual" | "csv") {
@@ -444,7 +460,7 @@ export async function addComparable(actor: AuthUser, reportId: string, input: Ad
   await touchDraft(report, actor);
   await audit(report, actor, `Added comparable ${row.address} by hand`);
   const updated = await recalc((await repo.findReport(report.id))!);
-  return compView(row, updated.analysis);
+  return compView(row, updated.analysis, isLease(report.content));
 }
 
 type EnrichmentProperty = {
@@ -547,7 +563,7 @@ export async function runComparableEnrichment(payload: Record<string, unknown>) 
       if (updated) {
         const content = { ...current.content, comparableDetails: details };
         const comparableRows = [...currentRows.values()];
-        const analysis = analyze(subjectForAnalysis(current.subject, content), comparableRows.map(toEngineComp), current.params, current.analysis?.settings);
+        const analysis = analyze(subjectForAnalysis(current.subject, content), engineComps(content, comparableRows), current.params, current.analysis?.settings);
         analysis.comparedToPublished = await compareToPublished(current, comparableRows, analysis, tx);
         await repo.updateReport(reportId, { content, analysis }, EDITABLE, tx);
       }
@@ -589,7 +605,7 @@ export async function updateComparable(actor: AuthUser, reportId: string, compId
   const row = await repo.updateComp(comp.id, patch);
   await touchDraft(report, actor);
   const updated = await recalc((await repo.findReport(report.id))!);
-  return compView(row!, updated.analysis);
+  return compView(row!, updated.analysis, isLease(report.content));
 }
 
 export async function removeComparable(actor: AuthUser, reportId: string, compId: string) {
@@ -623,9 +639,9 @@ export async function importCsv(actor: AuthUser, reportId: string, csv: string) 
   const { comps, rejected, duplicates } = normalizeBatch(rows, report.subject);
   const inserted = await repo.insertComps(comps.map(c => manualRow(report.id, c, "csv")));
   const all = await repo.listComps(report.id);
-  if (!all.some(c => c.selected && c.status === "sold")) {
-    const prelim = analyze(subjectForAnalysis(report.subject, report.content), all.map(toEngineComp), report.params, report.analysis?.settings);
-    await repo.setSelection(report.id, [...autoSelect(prelim, all.map(toEngineComp))]);
+  if (!engineComps(report.content, all).some(c => c.selected && c.status === "sold")) {
+    const prelim = analyze(subjectForAnalysis(report.subject, report.content), engineComps(report.content, all), report.params, report.analysis?.settings);
+    await repo.setSelection(report.id, [...autoSelect(prelim, engineComps(report.content, all))]);
   }
   await touchDraft(report, actor);
   await audit(report, actor, `Imported ${inserted.length} comparable(s) from CSV (${rejected.length} rejected, ${duplicates + comps.length - inserted.length} duplicates)`);
@@ -654,9 +670,12 @@ export async function publish(actor: AuthUser, reportId: string) {
   if (report.status === "published") return { ...reportSummary(await withoutFixtureAnalysis(report)), alreadyPublished: true }; // idempotent
   requireEditable(report);
   // The seller reads these first; the report would otherwise say "Agent summary unavailable".
-  const buyer = reportTypeOf(report.content) === "buyer";
-  if (!report.content.executiveSummary?.trim()) throw conflict(`Write the executive summary (the note the ${buyer ? "buyer" : "seller"} reads first) before publishing.`);
-  if (!report.content.pricingRecommendation?.trim()) throw conflict(buyer ? "Write the offer recommendation before publishing." : "Write the pricing recommendation before publishing.");
+  const kind = reportTypeOf(report.content);
+  const buyer = kind === "buyer";
+  // Value history and the seller's report link are for seller listing reports only (not offer reviews or rent analyses).
+  const sellerSide = kind === "seller";
+  if (!report.content.executiveSummary?.trim()) throw conflict(`Write the executive summary (the note the ${buyer ? "buyer" : kind === "lease" ? "owner" : "seller"} reads first) before publishing.`);
+  if (!report.content.pricingRecommendation?.trim()) throw conflict(buyer ? "Write the offer recommendation before publishing." : kind === "lease" ? "Write the rent recommendation before publishing." : "Write the pricing recommendation before publishing.");
   if (report.content.research && report.content.research.addressKey !== addressKey(listing.address)) throw conflict("The listing address changed. Start a new CMA before publishing.");
   const fresh = await recalc(report);
   if (fresh.analysis?.status !== "ok" && !fresh.override) throw conflict(fresh.analysis?.insufficientReason ?? "There isn't enough comparable data for a value. Add comparables or record an override with a reason.");
@@ -676,11 +695,11 @@ export async function publish(actor: AuthUser, reportId: string) {
   }
   await repo.supersedePublished(report.listingId, report.id, reportTypeOf(report.content));
   // Value snapshots feed the seller's history; a buyer offer review isn't part of it.
-  if (!buyer) await snapshot(published, comps);
+  if (sellerSide) await snapshot(published, comps);
   // The seller's private report link (/report/<token>) exists from the first published seller CMA on.
-  if (!buyer) await repo.ensureReportLink(report.listingId, randomString(REPORT_TOKEN_LENGTH), actor.email);
+  if (sellerSide) await repo.ensureReportLink(report.listingId, randomString(REPORT_TOKEN_LENGTH), actor.email);
   if (config.storage.isConfigured) await queueReportExport(published, "pdf");
-  await audit(published, actor, `Published version ${published.version} ${buyer ? "as a buyer offer review" : "to the seller"} (${finalValue(published) ? `$${finalValue(published)!.toLocaleString("en-US")}` : "no value"})`, { listing: listing.address });
+  await audit(published, actor, `Published version ${published.version} ${buyer ? "as a buyer offer review" : kind === "lease" ? "as a lease analysis" : "to the seller"} (${finalValue(published) ? `$${finalValue(published)!.toLocaleString("en-US")}` : "no value"})`, { listing: listing.address });
   return { ...reportSummary(published), alreadyPublished: false };
 }
 
@@ -737,6 +756,7 @@ export async function refresh(actor: AuthUser | null, reportId: string, opts: { 
   const fixtureOff = !opts.provider && !!own?.isFixture && !own.availability().available;
   const provider = providerById(fixtureOff ? "manual" : opts.provider ?? report.provider);
   if (!provider) throw badRequest("This CMA's data source no longer exists. Start a new request.");
+  if (isLease(report.content) ? !LEASE_PROVIDERS.includes(provider.id) : provider.id === RENTALS) throw badRequest(isLease(report.content) ? "A lease CMA uses Rental listings or Manual entry as its data source." : "Rental listings are only for lease CMAs.");
   if (opts.provider && !provider.availability().available) throw conflict(provider.availability().reason ?? "The data source is unavailable.");
   if (["queued", "collecting", "normalizing", "analyzing"].includes(report.status)) throw conflict("This CMA is already collecting.");
 

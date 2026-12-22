@@ -12,8 +12,8 @@ import * as repo from "./cma-builder.repository.js";
 import { enqueueUnique } from "../jobs/job.service.js";
 import { wakeWorker } from "./worker-wake.js";
 import { audit, consistent, JOB_COLLECT, JOB_COLLECT_BROWSER, recalc, refresh, snapshot } from "./cma-builder.service.js";
-import type { ReportStatus } from "./cma-builder.types.js";
-import { toEngineComp } from "./cma-builder.view.js";
+import { isLease, type ReportStatus } from "./cma-builder.types.js";
+import { engineComps } from "./cma-builder.view.js";
 import { applyFilters, normalizeBatch } from "./engine/normalize.js";
 import { analyze, autoSelect } from "./engine/valuation.js";
 import { providerById } from "./providers/index.js";
@@ -106,7 +106,8 @@ export async function runCollect(payload: Record<string, unknown>): Promise<void
         const updated = await repo.updateReport(reportId, { content, subject }, ["collecting"]);
         if (!updated) throw new CancelledError();
         report = updated;
-        publicCandidates = intelligence.candidates;
+        // A lease CMA compares rents: recorded sales aren't comparables for it.
+        publicCandidates = isLease(report.content) ? [] : intelligence.candidates;
       } else {
         await log("warn", "Property research was skipped because the listing and CMA addresses differ.");
       }
@@ -166,7 +167,8 @@ export async function runCollect(payload: Record<string, unknown>): Promise<void
         const updated = await repo.updateReport(reportId, { subject, content: { ...report.content, portals, shareComparablePhotos: report.content.portals?.collectedAt === portals.collectedAt ? report.content.shareComparablePhotos : undefined } }, ["collecting"]);
         if (!updated) throw new CancelledError();
         report = updated;
-        portalCandidates = portals.candidates ?? [];
+        // The homes a portal lists next to this one are sale comparables; a lease CMA uses only the rentals provider.
+        portalCandidates = isLease(report.content) ? [] : (portals.candidates ?? []);
         await log("info", `Portal data ${prior ? "reused (fetched " + prior.collectedAt.slice(0, 16).replace("T", " ") + ")" : "collected"}: ${ok.map(pg => pg.site).join(", ") || "none"} · ${prior ? 0 : portals.creditsUsed} Firecrawl credit(s) · ${portalCandidates.length} portal comparable(s)`, { notes: portals.notes, perSite: Object.fromEntries(portals.pages.map(pg => [pg.site, pg.comps.length])), worker: `${hostname()} pid ${process.pid}` });
       }
     } catch (error) {
@@ -228,10 +230,10 @@ export async function runCollect(payload: Record<string, unknown>): Promise<void
     report = await advance(report, ["normalizing"], "analyzing", "Scoring comparables and calculating");
     const all = await repo.listComps(reportId);
     const keepManual = all.filter(c => (c.manual || c.source === PUBLIC_RECORDS || (PORTAL_SITES as readonly string[]).includes(c.source)) && c.selected).map(c => c.id);
-    const prelim = analyze(subjectForAnalysis(report.subject, report.content), all.map(toEngineComp), report.params, report.analysis?.settings);
-    await repo.setSelection(reportId, [...new Set([...autoSelect(prelim, all.map(toEngineComp)), ...keepManual])]);
+    const prelim = analyze(subjectForAnalysis(report.subject, report.content), engineComps(report.content, all), report.params, report.analysis?.settings);
+    await repo.setSelection(reportId, [...new Set([...autoSelect(prelim, engineComps(report.content, all)), ...keepManual])]);
     report = await recalc(report);
-    report = await advance(report, ["analyzing"], "ready_for_review", report.analysis?.status === "ok" ? "Ready for your review" : "Ready for review: not enough sold comparables for a value yet", { dataCollectedAt: collectedAt });
+    report = await advance(report, ["analyzing"], "ready_for_review", report.analysis?.status === "ok" ? "Ready for your review" : `Ready for review: not enough ${isLease(report.content) ? "rentals" : "sold comparables"} for a value yet`, { dataCollectedAt: collectedAt });
     // A report already available for review can be re-queued while these finish.
     // Failures here must never change the status of that new collection run.
     const followUps = await Promise.allSettled([snapshot(report, all), log("info", "Collection finished"), notifyDone(report, listing)]);

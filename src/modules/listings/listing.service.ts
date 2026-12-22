@@ -129,6 +129,34 @@ const followUps = {
   ],
 };
 
+/** The agent's listing at this address, or a new "Preparing" one for an older CMA request moved to the CMA
+ *  Builder (cma.dispatch.ts). No follow-up jobs (Zillow, reels, plans): it exists to hold the CMA until the
+ *  agent works on it as a listing. */
+export async function cmaListingFor(agent: { id: string; email: string; name: string }, address: string, sellerName: string): Promise<{ id: string; created: boolean }> {
+  const key = addressKey(address);
+  const mine = (await repo.listListings({ agentEmail: agent.email.toLowerCase() })).find(l => l.addressKey === key);
+  if (mine) return { id: mine.id, created: false };
+  const l = await repo.insertListing({
+    address: formatFreeAddress(address),
+    addressKey: key,
+    mlsNumber: null,
+    priceCents: null,
+    status: "Preparing",
+    agentUserId: agent.id,
+    agentEmail: agent.email.toLowerCase(),
+    agentName: agent.name || agent.email,
+    coAgents: [],
+    sellerName: sellerName.slice(0, 120) || "Owner",
+    sellerEmail: null,
+    sellerPhone: null,
+    token: newToken(),
+    steps: LAUNCH_STEPS.map(s => ({ key: s.key, done: false })),
+    links: {},
+    weeklyEmail: false,
+  });
+  return { id: l.id, created: true };
+}
+
 // ---------- Agent side: listings ----------
 
 export async function listListings(actor: AuthUser, _scope: "mine" | "all" | "team") {

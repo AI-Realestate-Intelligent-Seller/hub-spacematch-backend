@@ -1,5 +1,5 @@
 // All database queries for CMA requests. Only cma.service.ts calls this file.
-import { and, desc, eq, gte, inArray, or, sql } from "drizzle-orm";
+import { and, asc, desc, eq, gte, inArray, isNotNull, isNull, or, sql } from "drizzle-orm";
 import { getOrm } from "../../db/client.js";
 import { newId } from "../../utils/id.js";
 import { type CmaRequestRow, cmaRequests, type NewCmaRequestRow } from "./cma.model.js";
@@ -19,7 +19,8 @@ export async function listSince(since: Date): Promise<Pick<CmaRequestRow, "agent
   return getOrm()
     .select({ agentName: cmaRequests.agentName, agentEmail: cmaRequests.agentEmail, status: cmaRequests.status, statusNote: cmaRequests.statusNote })
     .from(cmaRequests)
-    .where(gte(cmaRequests.createdAt, since));
+    // Once moved to the CMA Builder, the builder's report is what counts.
+    .where(and(gte(cmaRequests.createdAt, since), isNull(cmaRequests.builderReportId)));
 }
 
 export async function listByStatus(statuses: string[], limit = 500): Promise<CmaRequestRow[]> {
@@ -76,4 +77,18 @@ export async function latestForStreet(street: string, submittedByEmail?: string)
     : sql`lower(${cmaRequests.street}) = ${street.toLowerCase()}`;
   const [row] = await getOrm().select().from(cmaRequests).where(where).orderBy(desc(cmaRequests.createdAt)).limit(1);
   return row;
+}
+
+/** The oldest requests waiting for the CMA Builder (queued, or sent back for a rebuild), never moved yet. */
+export async function listToDispatch(limit: number): Promise<CmaRequestRow[]> {
+  return getOrm().select().from(cmaRequests)
+    .where(and(inArray(cmaRequests.status, ["submitted", "revision"]), isNull(cmaRequests.builderReportId)))
+    .orderBy(asc(cmaRequests.createdAt)).limit(limit);
+}
+
+/** Requests the CMA Builder is working on: their status follows the builder report. */
+export async function listInBuilder(limit = 200): Promise<CmaRequestRow[]> {
+  return getOrm().select().from(cmaRequests)
+    .where(and(eq(cmaRequests.status, "building"), isNotNull(cmaRequests.builderReportId)))
+    .orderBy(asc(cmaRequests.updatedAt)).limit(limit);
 }

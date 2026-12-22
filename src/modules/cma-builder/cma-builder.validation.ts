@@ -11,7 +11,8 @@ const optNum = (label: string, min: number, max: number, int = false) =>
       .max(max, `${label} must be at most ${max.toLocaleString("en-US")}.`)
       .nullable(),
   );
-const money = (label: string) => optNum(label, 1000, 100_000_000);
+// $100 floor: a lease CMA's prices are monthly rents.
+const money = (label: string) => optNum(label, 100, 100_000_000);
 
 export const listingParams = z.object({ id: z.string().min(1).max(64) });
 export const reportParams = z.object({ id: z.string().min(1).max(64) });
@@ -105,7 +106,7 @@ export const patchReportBody = z
       .optional(),
     override: z
       .object({
-        value: z.number({ error: "Enter the value in dollars." }).min(1000).max(100_000_000),
+        value: z.number({ error: "Enter the value in dollars." }).min(100).max(100_000_000),
         reason: z.string().trim().min(10, "Explain the override in at least 10 characters.").max(2000),
       })
       .strict()

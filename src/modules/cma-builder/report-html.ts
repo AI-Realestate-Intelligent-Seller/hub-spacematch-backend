@@ -3,7 +3,8 @@ import { esc } from "../../integrations/email/layout.js";
 import { SITE_LABEL } from "../property-intelligence/portals/portal.types.js";
 import { approvedResearch, PUBLIC_RECORDS, researchCounty } from "../property-intelligence/review.js";
 import type { CmaComparableRow, CmaReportRow } from "./cma-builder.model.js";
-import { ADJUSTMENT_CATEGORIES, reportStyleOf, reportTypeOf } from "./cma-builder.types.js";
+import { ADJUSTMENT_CATEGORIES, isLease, reportStyleOf, reportTypeOf } from "./cma-builder.types.js";
+import { renderLeaseHtml } from "./report-lease.js";
 import { DISCLAIMER, finalValue, type ListingInfo, recommendedRange } from "./cma-builder.view.js";
 import { providerById } from "./providers/index.js";
 import { savedComparableDetails } from "./comparable-details.js";
@@ -12,15 +13,15 @@ import { canShareComparablePhotos, comparablePhotoKey, type ReportAgent } from "
 import { factDifferences, instructionLine, isAttachedHome, issueAllowances, listingState, marketTrend, remarksHeadline, settingSentences, splitFeature } from "./report-checks.js";
 import { estimatesChapter, factsChapter, hBars, historyChapter, locationChapter, marketChapter, photosChapter, PORTAL_CSS } from "./report-portals.js";
 
-const money = (n?: number | null) => n == null ? "–" : `$${Math.round(n).toLocaleString("en-US")}`;
-const num = (n?: number | null) => n == null ? "–" : n.toLocaleString("en-US", { maximumFractionDigits: 1 });
+export const money = (n?: number | null) => n == null ? "–" : `$${Math.round(n).toLocaleString("en-US")}`;
+export const num = (n?: number | null) => n == null ? "–" : n.toLocaleString("en-US", { maximumFractionDigits: 1 });
 const year = (n?: number | null) => n == null ? "–" : String(Math.round(n));
-const date = (d?: string | Date | null) => d ? new Date(d).toLocaleDateString("en-US", { timeZone: "UTC", month: "2-digit", day: "2-digit", year: "numeric" }) : "–";
-const display = (s?: string | number | null) => s == null || s === "" ? "–" : esc(String(s));
-const para = (text?: string | null) => text ? text.split(/\n{2,}/).map(p => `<p>${esc(p).replace(/\n/g, "<br>")}</p>`).join("") : "";
-const TYPE: Record<string, string> = { single_family: "Single-family", townhome: "Townhome", condo: "Condo", multi_2_4: "2–4 unit", land: "Land", other: "Other" };
+export const date = (d?: string | Date | null) => d ? new Date(d).toLocaleDateString("en-US", { timeZone: "UTC", month: "2-digit", day: "2-digit", year: "numeric" }) : "–";
+export const display = (s?: string | number | null) => s == null || s === "" ? "–" : esc(String(s));
+export const para = (text?: string | null) => text ? text.split(/\n{2,}/).map(p => `<p>${esc(p).replace(/\n/g, "<br>")}</p>`).join("") : "";
+export const TYPE: Record<string, string> = { single_family: "Single-family", townhome: "Townhome", condo: "Condo", multi_2_4: "2–4 unit", land: "Land", other: "Other" };
 const STATUS: Record<string, string> = { active: "Active", pending: "Pending", sold: "Sold" };
-const BRAND = "SpaceMatch Inc. · A team of Real Broker, LLC";
+export const BRAND = "SpaceMatch Inc. · A team of Real Broker, LLC";
 
 const ASSETS = {
   mada: new URL("../../../cma-export/template/fonts/Mada-Regular.ttf", import.meta.url),
@@ -30,7 +31,7 @@ const ASSETS = {
 };
 type Asset = keyof typeof ASSETS;
 let assets: Promise<Record<Asset, string>> | undefined;
-function reportAssets() {
+export function reportAssets() {
   assets ??= Promise.all((Object.keys(ASSETS) as Asset[]).map(async key => {
     const mime = key === "light" || key === "dark" ? "image/png" : "font/ttf";
     return [key, `data:${mime};base64,${(await readFile(ASSETS[key])).toString("base64")}`] as const;
@@ -38,10 +39,10 @@ function reportAssets() {
   return assets;
 }
 
-function table(headers: string[], rows: string[][], className = "") {
+export function table(headers: string[], rows: string[][], className = "") {
   return `<table class="${className}"><thead><tr>${headers.map(h => `<th scope="col">${h}</th>`).join("")}</tr></thead><tbody>${rows.map(cells => `<tr>${cells.map(c => `<td>${c}</td>`).join("")}</tr>`).join("")}</tbody></table>`;
 }
-const block = (title: string, body: string) => `<div class="block"><h3>${esc(title)}</h3>${body}</div>`;
+export const block = (title: string, body: string) => `<div class="block"><h3>${esc(title)}</h3>${body}</div>`;
 const pairs = (low: string, high: string, label: string) => `<div class="price-pair"><div><b>${low}</b><div>Market value range</div></div><div><b>${high}</b><div>${label}</div></div></div>`;
 const batches = <T,>(rows: T[], size: number) => Array.from({ length: Math.ceil(rows.length / size) }, (_, i) => rows.slice(i * size, (i + 1) * size));
 const position = (batch: unknown[], start: number) => batch.map((_, index) => start + index + 1).join(", ");
@@ -79,6 +80,8 @@ function schematic(points: ReportMapPoint[]) {
 }
 
 export async function renderReportHtml(opts: { report: CmaReportRow; comps: CmaComparableRow[]; listing: ListingInfo; audience: "agent" | "seller"; preview?: boolean; images?: Record<string, string>; agent?: ReportAgent | null }): Promise<string> {
+  // A lease analysis (monthly rent) has its own wording and tables.
+  if (isLease(opts.report.content)) return renderLeaseHtml(opts);
   const { report: r, audience, agent, listing } = opts;
   const fonts = await reportAssets();
   const a = r.analysis;
@@ -410,7 +413,7 @@ ${chapter(showSources ? "Sources" : "CMA", showSources ? "Sources and reproducti
 
 const providerCanShare = (source: string) => providerById(source)?.redistributable === true;
 
-const REPORT_STYLE = `
+export const REPORT_STYLE = `
 *{box-sizing:border-box}
 body{margin:0;color:#3a3733;background:white;font:13pt/1.38 Mada,Arial,sans-serif}
 .sheet{overflow-wrap:anywhere}

@@ -65,3 +65,17 @@ test("buyer numbers only skips the offer-making chapter but keeps the prices", a
   assert.doesNotMatch(html, /Making the offer/);
   assert.match(html, /Prepared for the buyer/);
 });
+
+test("lease report speaks in monthly rent, with rent positions and the lease disclaimer", async () => {
+  const comps = [{ id: "c1", status: "active", address: "40 Elm St", listPrice: 2300, beds: 3, baths: 2, sqft: 1700, distanceMi: 0.3, selected: true, source: "rentals", sourceUrl: null, adjustments: [] }] as unknown as CmaComparableRow[];
+  const r = report({ reportType: "lease", recommendedLow: 2200, recommendedHigh: 2450, recommendedListPrice: 2350 });
+  const html = await renderReportHtml({ report: r, comps, listing: listing as never, audience: "seller", agent: null });
+  assert.match(html, /Lease analysis/);
+  assert.match(html, /\$2,350\/mo/);
+  assert.match(html, /Three rent positions/);
+  assert.match(html, /Lease quickly/);
+  assert.match(html, /not signed leases/);
+  assert.match(html, /Rental 1/); // rental-site addresses stay hidden from the owner
+  assert.doesNotMatch(html, /Three launch positions/);
+  assert.doesNotMatch(html, /Offer prices/);
+});

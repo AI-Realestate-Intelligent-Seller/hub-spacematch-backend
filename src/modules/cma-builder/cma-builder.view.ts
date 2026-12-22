@@ -5,7 +5,8 @@ import { approvedResearch, PUBLIC_RECORDS, subjectForAnalysis } from "../propert
 import type { CmaComparableRow, CmaReportRow } from "./cma-builder.model.js";
 import type { Analysis, Comparable, CompScore, ListingCmaStatus, PropertyType } from "./cma-builder.types.js";
 import { ACTIVE_STATUSES } from "./cma-builder.types.js";
-import { analyze, FIXTURE_ANALYSIS_WARNING } from "./engine/valuation.js";
+import { analyze, FIXTURE_ANALYSIS_WARNING, leaseView } from "./engine/valuation.js";
+import { isLease, type ReportContent } from "./cma-builder.types.js";
 
 export type ListingInfo = { id: string; address: string; priceCents: number | null; status: string; agentName: string; agentEmail: string; photoUrl: string | null };
 
@@ -38,6 +39,10 @@ export const toEngineComp = (c: CmaComparableRow): Comparable => ({
 
 const emptyScore = (id: string): CompScore => ({ id, similarity: 0, coverage: 0, pricePerSqft: null, outlier: false, adjustedValue: null, adjustmentTotal: 0, suggestions: [] });
 
+/** The comparables as the engine values them: rents for a lease report, sales otherwise. */
+export const engineComps = (content: Pick<ReportContent, "reportType"> | null | undefined, rows: CmaComparableRow[]) =>
+  isLease(content) ? leaseView(rows.map(toEngineComp)) : rows.map(toEngineComp);
+
 export function hasFixtureAnalysis(report: CmaReportRow) {
   return !config.cmaBuilder.devFixtures && !!report.analysis?.warnings?.includes(FIXTURE_ANALYSIS_WARNING);
 }
@@ -46,14 +51,19 @@ export function hasFixtureAnalysis(report: CmaReportRow) {
 export function realComparableReport(report: CmaReportRow, comps: CmaComparableRow[]): CmaReportRow {
   const previous = report.analysis;
   if (!previous || !hasFixtureAnalysis(report)) return report;
-  const real = comps.filter(c => !c.isFixture).map(toEngineComp);
+  const real = engineComps(report.content, comps.filter(c => !c.isFixture));
   const analysis = analyze(subjectForAnalysis(report.subject, report.content), real, report.params, previous.settings, new Date(previous.computedAt));
   return { ...report, analysis };
 }
 
-export function compView(c: CmaComparableRow, analysis: Analysis | null) {
-  const s = analysis?.scores.find(x => x.id === c.id) ?? emptyScore(c.id);
+/** `lease`: the report values rent, so each rental shows with its monthly rent as the price it's valued on
+ *  (the same way the engine reads it), and the screens treat it like a priced comparable. */
+export function compView(c0: CmaComparableRow, analysis: Analysis | null, lease = false) {
+  const s = analysis?.scores.find(x => x.id === c0.id) ?? emptyScore(c0.id);
+  const rent = lease && c0.status !== "sold" ? (c0.listPrice ?? c0.originalListPrice) : null;
+  const c = rent ? { ...c0, status: "sold" as const, soldPrice: rent, soldDate: c0.soldDate ?? c0.listDate } : c0;
   return {
+    rent: lease,
     id: c.id,
     source: c.source,
     sourceRecordId: c.sourceRecordId,

@@ -34,6 +34,10 @@
       "schedule": "15 * * * *"
     },
     {
+      "path": "/api/v1/cron/cma-requests",
+      "schedule": "*/30 * * * *"
+    },
+    {
       "path": "/api/v1/cron/zillow-reports",
       "schedule": "30 13 * * *"
     },

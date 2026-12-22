@@ -1,5 +1,7 @@
 // Scheduled tasks (Vercel Cron calls GET /api/v1/cron/<task>; see vercel.json for the times).
 import { recoverStale, runWeeklyRefresh } from "../modules/cma-builder/cma-builder.jobs.js";
+import { dispatchQueued, syncMoved } from "../modules/cma/cma.dispatch.js";
+import { config } from "../config/index.js";
 import { runDueJobs } from "../modules/jobs/job.service.js";
 import { dailySync } from "../modules/listing-social/listing-social.service.js";
 import { runMondayReminders, runSellerWeekly, runTuesdayNudge } from "../modules/listings/listing.service.js";
@@ -63,6 +65,14 @@ export const TASKS: Record<string, () => Promise<unknown>> = {
   "growth-email": () => growthMonthlyEmail(),
   /** Hourly: CMA collections stuck by a crashed worker go back to the queue (or fail after 3 tries). */
   "cma-recover": () => recoverStale(),
+  /** Every 30 minutes: older CMA requests follow their CMA Builder report, then a few of the oldest "Queued"
+   *  ones move to the CMA Builder (CMA_REQUEST_DISPATCH per run, so a backlog and its Firecrawl spend are spread out). */
+  "cma-requests": async () => {
+    const synced = await syncMoved();
+    const n = config.cmaRequestDispatch;
+    const dispatched = n > 0 ? await dispatchQueued(n) : { moved: 0, needsInfo: 0 };
+    return { synced, moved: dispatched.moved, needsInfo: dispatched.needsInfo };
+  },
   /** Twice daily (~8:30am + 1:30pm Chicago): read forwarded Zillow "Daily Listing Report" emails into listings' numbers. */
   "zillow-reports": () => scanZillowReports(),
   /** Every 2 hours: file forwarded ShowingTime emails (showings, cancellations, feedback) on their listings. */

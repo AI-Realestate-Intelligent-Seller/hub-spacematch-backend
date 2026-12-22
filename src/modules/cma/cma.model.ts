@@ -73,6 +73,9 @@ export const cmaRequests = pgTable(
     revisions: jsonb().$type<CmaRevision[]>().notNull().default([]),
     pdfKey: text(),
     workbookKey: text(),
+    // ---- moved to the listing-based CMA Builder (cma.dispatch.ts) ----
+    builderListingId: text(),
+    builderReportId: text(),
     pickedUpAt: timestamp({ withTimezone: true }),
     completedAt: timestamp({ withTimezone: true }),
     createdAt: timestamp({ withTimezone: true }).notNull().defaultNow(),

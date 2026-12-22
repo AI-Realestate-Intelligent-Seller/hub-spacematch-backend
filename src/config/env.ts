@@ -118,6 +118,8 @@ const EnvSchema = z.object({
   CMA_PORTALS: z.string().trim().default("zillow,redfin,realtor"),
   CMA_PORTAL_PROXY: z.enum(["basic", "auto", "stealth"]).default("basic"),
   CMA_PORTAL_CACHE_HOURS: z.coerce.number().min(0).max(24 * 30).default(72),
+  // Older "Queued" CMA requests moved to the CMA Builder per cron run (every 30 minutes); 0 = only on demand.
+  CMA_REQUEST_DISPATCH: z.coerce.number().int().min(0).max(25).default(2),
   CMA_PORTAL_PHOTOS: z.coerce.number().int().min(0).max(100).default(60),
   // "false" turns off the Firecrawl search that finds portal links nobody pasted (about 2 credits per CMA).
   CMA_PORTAL_SEARCH: z.enum(["true", "false"]).default("true"),

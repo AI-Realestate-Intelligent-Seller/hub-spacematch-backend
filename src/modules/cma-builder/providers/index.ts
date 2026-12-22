@@ -4,6 +4,7 @@ import { browserProvider } from "./browser/browser.provider.js";
 // MRED collection is paused. Keep the adapter in source for a future integration.
 // import { mredAdapter } from "./browser/mred.adapter.js";
 import type { ComparableProvider } from "./provider.types.js";
+import { rentalsProvider } from "./rentals.provider.js";
 import { rentcastProvider } from "./rentcast.provider.js";
 
 /** Manual: no automatic collection. The agent adds comparables by hand or imports a CSV export. */
@@ -35,6 +36,7 @@ export const PROVIDERS: ComparableProvider[] = [
   manualProvider,
   // browserProvider(mredAdapter),
   rentcastProvider,
+  rentalsProvider,
   loftyProvider,
   browserProvider(fixturePortalAdapter),
 ];

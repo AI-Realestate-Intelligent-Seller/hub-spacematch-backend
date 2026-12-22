@@ -113,6 +113,8 @@ export const DEFAULT_VALUATION: ValuationSettings = { sizeAdjustmentFactor: 0.5,
 export type Comparable = {
   id: string;
   status: CompStatus;
+  /** A monthly rent (lease CMA): the engine sizes its allowances and rounding for rent. */
+  rent?: boolean;
   address: string;
   lat?: number | null;
   lng?: number | null;
@@ -196,14 +198,16 @@ export type Analysis = {
   comparedToPublished?: { reportId: string; version: number; previousValue: number | null; changePct: number | null; newSales: number } | null;
 };
 
-/** Which report the agent asked for: a seller's listing report or a buyer's offer review. */
-export const REPORT_TYPES = ["seller", "buyer"] as const;
+/** Which report the agent asked for: a seller's listing report, a buyer's offer review, or a lease (rent) analysis. */
+export const REPORT_TYPES = ["seller", "buyer", "lease"] as const;
 export type ReportType = (typeof REPORT_TYPES)[number];
 /** Full presentation adds the agent, team and marketing chapters; Numbers only leaves them out. */
 export const REPORT_STYLES = ["full", "numbers"] as const;
 export type ReportStyle = (typeof REPORT_STYLES)[number];
 
-export const reportTypeOf = (c?: { reportType?: ReportType | null } | null): ReportType => (c?.reportType === "buyer" ? "buyer" : "seller");
+export const reportTypeOf = (c?: { reportType?: ReportType | null } | null): ReportType => (c?.reportType === "buyer" || c?.reportType === "lease" ? c.reportType : "seller");
+/** A lease report values the home on monthly rent: its comparables are rentals (asking or signed rent). */
+export const isLease = (c?: { reportType?: ReportType | null } | null) => c?.reportType === "lease";
 export const reportStyleOf = (c?: { reportStyle?: ReportStyle | null } | null): ReportStyle => (c?.reportStyle === "numbers" ? "numbers" : "full");
 
 export type ReportContent = {

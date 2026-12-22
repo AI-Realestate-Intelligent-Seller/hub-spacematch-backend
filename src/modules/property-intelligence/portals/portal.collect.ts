@@ -14,7 +14,7 @@ import { type Discovery, discoverPortalLinks } from "./portal.discover.js";
 import { PARSERS } from "./portal.parse.js";
 import { type CountyBuilding, emptyPage, type FactRow, PORTAL_SITES, type PortalPage, type PortalSite, type PortalsResult, SITE_LABEL } from "./portal.types.js";
 
-const BOT_WALL = /press (and|&) hold|verify you are (a )?human|are you a robot|access to this page has been denied|px-captcha|unusual traffic/i;
+export const BOT_WALL = /press (and|&) hold|verify you are (a )?human|are you a robot|access to this page has been denied|px-captcha|unusual traffic/i;
 const HOSTS: Record<PortalSite, RegExp> = { zillow: /(^|\.)zillow\.com$/, redfin: /(^|\.)redfin\.com$/, realtor: /(^|\.)realtor\.com$/ };
 const MAX_COMP_LOOKUPS = 12;
 

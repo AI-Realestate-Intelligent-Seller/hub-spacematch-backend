@@ -25,6 +25,8 @@ export const FIXTURE_ANALYSIS_WARNING = "Development fixture data is included. T
 const isNum = (v: unknown): v is number => typeof v === "number" && Number.isFinite(v);
 const clamp01 = (v: number) => Math.max(0, Math.min(1, v));
 export const round = (v: number, step = 1) => Math.round(v / step) * step;
+/** Rents per square foot are a dollar or two: keep cents. */
+const cents = (v: number | null) => (v === null ? null : Math.round(v * 100) / 100);
 
 export function mean(xs: number[]): number | null {
   return xs.length ? xs.reduce((a, b) => a + b, 0) / xs.length : null;
@@ -83,6 +85,17 @@ const daysBetween = (isoDate: string, now: Date) => (now.getTime() - new Date(`$
 const conditionRank = (c?: string | null) => (c ? CONDITIONS.indexOf(c as (typeof CONDITIONS)[number]) + 1 || null : null);
 
 /** Price used for $/sq ft: sold price for sales, the current list price otherwise. */
+/** Lease reports: every rental with a monthly rent is evidence, whether it's still advertised (asking rent) or
+ *  leased (signed rent). The engine reads them as its "sold" basis, with the rent in place of the sale price;
+ *  the stored rows keep their real status. */
+export function leaseView(comps: Comparable[]): Comparable[] {
+  return comps.flatMap(c => {
+    const rent = c.status === "sold" ? c.soldPrice : (c.listPrice ?? c.originalListPrice);
+    if (!isNum(rent) || rent <= 0) return [];
+    return [{ ...c, rent: true, status: "sold" as const, soldPrice: rent, soldDate: c.soldDate ?? c.listDate ?? null, listPrice: null, originalListPrice: null }];
+  });
+}
+
 export const compPrice = (c: Comparable) => (c.status === "sold" ? c.soldPrice : (c.listPrice ?? c.originalListPrice)) ?? null;
 export const pricePerSqft = (c: Comparable) => {
   const p = compPrice(c);
@@ -137,12 +150,13 @@ export function stats(comps: Comparable[]): Stats {
   const ppsf = comps.map(pricePerSqft).filter(isNum);
   const dom = comps.map(c => c.daysOnMarket).filter(isNum).filter(d => d >= 0);
   const r = (v: number | null, step = 1) => (v === null ? null : round(v, step));
+  const priceStep = comps.length > 0 && comps.every(c => c.rent === true) ? 5 : 100;
   return {
     count: comps.length,
-    avgPrice: r(mean(prices), 100),
-    medianPrice: r(median(prices), 100),
-    avgPpsf: r(mean(ppsf)),
-    medianPpsf: r(median(ppsf)),
+    avgPrice: r(mean(prices), priceStep),
+    medianPrice: r(median(prices), priceStep),
+    avgPpsf: priceStep === 5 ? cents(mean(ppsf)) : r(mean(ppsf)),
+    medianPpsf: priceStep === 5 ? cents(median(ppsf)) : r(median(ppsf)),
     avgDom: r(mean(dom)),
     medianDom: r(median(dom)),
     minPrice: prices.length ? Math.min(...prices) : null,
@@ -173,6 +187,12 @@ export function analyze(
   const sold = comps.filter(c => (!c.requiresSelection || c.selected) && c.status === "sold" && isNum(c.soldPrice) && c.soldPrice > 0);
   const outliers = outlierIds(sold);
   const marketPpsf = median(sold.filter(c => !outliers.has(c.id)).map(pricePerSqft).filter(isNum));
+  // Monthly rents: values round to $25 (not $1,000) and the fixed allowances are monthly amounts.
+  const rent = comps.length > 0 && comps.every(c => c.rent === true);
+  const step = rent ? 25 : 1000;
+  const adjStep = rent ? 5 : 100;
+  const bath = rent ? 100 : 10_000;
+  const garage = rent ? 50 : 5_000;
 
   const scores: CompScore[] = comps.map(c => {
     const sim = similarity(subject, c, params, now);
@@ -181,12 +201,12 @@ export function analyze(
     const hasSizeAdj = c.adjustments.some(a => a.category === "size");
     if (c.status === "sold" && !hasSizeAdj && isNum(subject.sqft) && isNum(c.sqft) && marketPpsf && Math.abs(subject.sqft - c.sqft) >= 50) {
       const diff = subject.sqft - c.sqft;
-      const amount = round(diff * marketPpsf * settings.sizeAdjustmentFactor, 100);
+      const amount = round(diff * marketPpsf * settings.sizeAdjustmentFactor, adjStep);
       if (amount !== 0) {
         suggestions.push({
           category: "size",
           amount,
-          reason: `Size: subject is ${Math.abs(diff).toLocaleString("en-US")} sq ft ${diff > 0 ? "larger" : "smaller"} × $${Math.round(marketPpsf)}/sq ft (median sold) × ${Math.round(settings.sizeAdjustmentFactor * 100)}% marginal value`,
+          reason: `Size: subject is ${Math.abs(diff).toLocaleString("en-US")} sq ft ${diff > 0 ? "larger" : "smaller"} × $${rent ? marketPpsf.toFixed(2) : Math.round(marketPpsf)}/sq ft (median ${rent ? "rent" : "sold"}) × ${Math.round(settings.sizeAdjustmentFactor * 100)}% marginal value`,
         });
       }
     }
@@ -194,17 +214,17 @@ export function analyze(
     // $10,000 per full bath, $5,000 per half bath, $5,000 per garage space.
     if (c.status === "sold" && !c.adjustments.some(a => a.category === "bathrooms") && isNum(subject.baths) && isNum(c.baths) && subject.baths !== c.baths) {
       const diff = subject.baths - c.baths;
-      suggestions.push({ category: "bathrooms", amount: round(diff * 10_000, 100), reason: `Bathrooms: subject has ${Math.abs(diff)} ${diff > 0 ? "more" : "fewer"} bath${Math.abs(diff) === 1 ? "" : "s"} × $10,000 per full bath ($5,000 per half)` });
+      suggestions.push({ category: "bathrooms", amount: round(diff * bath, adjStep), reason: `Bathrooms: subject has ${Math.abs(diff)} ${diff > 0 ? "more" : "fewer"} bath${Math.abs(diff) === 1 ? "" : "s"} × $${bath.toLocaleString("en-US")} per full bath ($${(bath / 2).toLocaleString("en-US")} per half)${rent ? " a month" : ""}` });
     }
     if (c.status === "sold" && !c.adjustments.some(a => a.category === "garage") && isNum(subject.garageSpaces) && isNum(c.garageSpaces) && subject.garageSpaces !== c.garageSpaces) {
       const diff = subject.garageSpaces - c.garageSpaces;
-      suggestions.push({ category: "garage", amount: diff * 5_000, reason: `Garage: subject has ${Math.abs(diff)} ${diff > 0 ? "more" : "fewer"} space${Math.abs(diff) === 1 ? "" : "s"} × $5,000` });
+      suggestions.push({ category: "garage", amount: diff * garage, reason: `Garage: subject has ${Math.abs(diff)} ${diff > 0 ? "more" : "fewer"} space${Math.abs(diff) === 1 ? "" : "s"} × $${garage.toLocaleString("en-US")}${rent ? " a month" : ""}` });
     }
     return {
       id: c.id,
       similarity: sim.score,
       coverage: sim.coverage,
-      pricePerSqft: pricePerSqft(c) === null ? null : round(pricePerSqft(c)!),
+      pricePerSqft: pricePerSqft(c) === null ? null : rent ? cents(pricePerSqft(c)) : round(pricePerSqft(c)!),
       outlier: outliers.has(c.id),
       adjustedValue: c.status === "sold" && isNum(c.soldPrice) ? c.soldPrice + adjustmentTotal : null,
       adjustmentTotal,
@@ -256,7 +276,7 @@ export function analyze(
   };
 
   const askingPrice = isNum(subject.askingPrice) ? subject.askingPrice : null;
-  const askingPpsf = askingPrice && isNum(subject.sqft) && subject.sqft > 0 ? round(askingPrice / subject.sqft) : null;
+  const askingPpsf = askingPrice && isNum(subject.sqft) && subject.sqft > 0 ? (rent ? cents(askingPrice / subject.sqft) : round(askingPrice / subject.sqft)) : null;
 
   if (selectedSold.length < settings.minSoldComps) {
     return {
@@ -277,13 +297,13 @@ export function analyze(
   const values = selectedSold.map(c => scoreOf.get(c.id)!.adjustedValue!);
   const weights = selectedSold.map(c => Math.max(scoreOf.get(c.id)!.similarity, 5));
   const wSum = weights.reduce((a, b) => a + b, 0);
-  const estimate = round(values.reduce((a, v, i) => a + v * weights[i]!, 0) / wSum, 1000);
+  const estimate = round(values.reduce((a, v, i) => a + v * weights[i]!, 0) / wSum, step);
   const range =
     values.length >= 4
-      ? { low: round(weightedPercentile(values, weights, 0.25)!, 1000), high: round(weightedPercentile(values, weights, 0.75)!, 1000), method: "Weighted 25th–75th percentile of adjusted comparable values" }
-      : { low: round(Math.min(...values), 1000), high: round(Math.max(...values), 1000), method: "Lowest to highest adjusted comparable value (fewer than 4 comparables)" };
+      ? { low: round(weightedPercentile(values, weights, 0.25)!, step), high: round(weightedPercentile(values, weights, 0.75)!, step), method: "Weighted 25th–75th percentile of adjusted comparable values" }
+      : { low: round(Math.min(...values), step), high: round(Math.max(...values), step), method: "Lowest to highest adjusted comparable value (fewer than 4 comparables)" };
   const selPpsf = selectedSold.map(pricePerSqft).filter(isNum);
-  const ppsfIndication = isNum(subject.sqft) && selPpsf.length >= settings.minSoldComps ? round(median(selPpsf)! * subject.sqft, 1000) : null;
+  const ppsfIndication = isNum(subject.sqft) && selPpsf.length >= settings.minSoldComps ? round(median(selPpsf)! * subject.sqft, step) : null;
   const vsEstimatePct = askingPrice ? Math.round(((askingPrice - estimate) / estimate) * 1000) / 10 : null;
   const position = askingPrice ? (askingPrice < range.low ? "below_range" : askingPrice > range.high ? "above_range" : "within_range") : null;
 

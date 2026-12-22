@@ -10,10 +10,12 @@ cmaRoutes.get("/quota", c.quota); //                    GET  /cma/quota?agentNam
 cmaRoutes.post("/uploads", c.upload); //                POST /cma/uploads  → { key, uploadUrl } (browser PUTs the file)
 cmaRoutes.get("/", c.list); //                          GET  /cma
 cmaRoutes.post("/", c.submit); //                       POST /cma
+cmaRoutes.post("/dispatch", c.dispatch); //             POST /cma/dispatch { limit } (admins: start the oldest queued in the CMA Builder)
 cmaRoutes.get("/:id", c.get); //                        GET  /cma/:id
 cmaRoutes.put("/:id", c.update); //                     PUT  /cma/:id
 cmaRoutes.post("/:id/list-price", c.setListPrice); //   POST /cma/:id/list-price
 cmaRoutes.post("/:id/approval", c.approval); //         POST /cma/:id/approval (admins)
+cmaRoutes.post("/:id/start", c.start); //               POST /cma/:id/start (move a queued request to the CMA Builder)
 
 // /api/v1/cma-worker (the CMA builder; header x-worker-key)
 export const cmaWorkerRoutes = Router();

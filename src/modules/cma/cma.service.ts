@@ -11,6 +11,8 @@ import { newId } from "../../utils/id.js";
 import { listEmailsByRoles } from "../users/user.service.js";
 import * as builderRepo from "../cma-builder/cma-builder.repository.js";
 import { getCmaLimits } from "./cma-limits.js";
+import { moveRequest } from "./cma.dispatch.js";
+import { manageableListing } from "../listings/listing.service.js";
 import { mailApprovalNeeded, notifyAgentStatus } from "./cma.mail.js";
 import type { CmaAttachment, CmaRequestRow } from "./cma.model.js";
 import * as repo from "./cma.repository.js";
@@ -90,7 +92,7 @@ async function checkAttachments(actor: AuthUser, files: CmaAttachment[], existin
 }
 
 /** Form values → row values (address tidied the same way as before; blanks become null). */
-function toRow(raw: RequestInput) {
+function toRow({ listingId: _listingId, ...raw }: RequestInput) {
   const a = normalizeAddressFields({ ...raw, unit: raw.unit ?? undefined });
   const nil = <T>(v: T | undefined) => (v === undefined ? null : v);
   return {
@@ -209,6 +211,13 @@ export async function submit(actor: AuthUser, input: RequestInput) {
       agentName: r.agentName, note: waitNote, client: r.clientName, purpose: r.purpose,
       address: `${r.street}${r.unit ? ` #${r.unit}` : ""}, ${r.city}`,
     }, await listEmailsByRoles(["admin"]));
+    return { id: r.id, status: r.status, statusNote: r.statusNote };
+  }
+  // A lease request on a picked listing starts in the CMA Builder straight away (like /new does for a sale).
+  if (input.listingId && r.reportType === "lease") {
+    await manageableListing(actor, input.listingId);
+    const moved = await moveRequest(r, { listingId: input.listingId, by: actor });
+    return { id: r.id, status: moved.status, statusNote: moved.statusNote, listingId: moved.listingId ?? null, reportId: moved.reportId ?? null };
   }
   return { id: r.id, status: r.status, statusNote: r.statusNote };
 }
@@ -243,7 +252,10 @@ export async function update(actor: AuthUser, id: string, input: RequestInput) {
     ...values,
     revisions: [...r.revisions, { at: Date.now(), byEmail: emailOf(actor), type: "details", changed, diff }],
   };
-  if (r.status === "needs_info") {
+  if (r.builderReportId) {
+    // Moved to the CMA Builder: the report there is the one that changes (comparables, prices, wording).
+    patch.statusNote = "Details saved here. This CMA is in the CMA Builder: open the listing's CMA to change the report.";
+  } else if (r.status === "needs_info") {
     patch.status = "submitted";
     patch.statusNote = "Details updated. Back in the queue.";
   } else if (r.status === "building") {
@@ -259,6 +271,7 @@ export async function update(actor: AuthUser, id: string, input: RequestInput) {
 /** Agent sets their own list price (or asking rent) on a finished CMA; the builder redoes the files. */
 export async function setListPrice(actor: AuthUser, id: string, listPrice: number, note?: string | null) {
   const r = await editable(actor, id);
+  if (r.builderReportId) throw conflict("This CMA is in the CMA Builder: open the listing's CMA to set the price there.");
   if (r.status !== "ready" && r.status !== "revision") throw conflict("The list price can be changed once the CMA is ready.");
   const isLease = r.reportType === "lease";
   if (listPrice < (isLease ? 1 : 10_000)) throw badRequest(isLease ? "Enter the asking rent in dollars." : "Enter a list price in dollars (at least $10,000).");

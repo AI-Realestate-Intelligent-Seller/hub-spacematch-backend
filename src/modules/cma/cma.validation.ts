@@ -31,6 +31,8 @@ export const attachmentSchema = z
 export const requestBody = z
   .object({
     reportType: z.enum(["sale", "lease"]).default("sale"),
+    // New lease requests: the listing the CMA Builder builds it on (ignored when editing).
+    listingId: z.string().trim().min(1).max(64).optional(),
     kind: z.enum(["residential", "commercial"]).default("residential"),
     lease: stringMap(80, "lease"),
     investor: stringMap(120, "investor"),
@@ -110,3 +112,5 @@ export const workerFilesBody = z.object({ id: z.string().min(1).max(64), pdfKey:
 
 export const cmaIdParams = idParam;
 export type RequestInput = z.infer<typeof requestBody>;
+
+export const dispatchBody = z.object({ limit: z.number().int().min(1).max(25).default(5) }).strict();

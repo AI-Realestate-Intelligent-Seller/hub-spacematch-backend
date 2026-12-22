@@ -37,6 +37,8 @@ export const config = {
   cmaWorker: {
     key: env.CMA_WORKER_KEY,
   },
+  /** Older CMA requests moved to the CMA Builder per cron run (cma.dispatch.ts). */
+  cmaRequestDispatch: env.CMA_REQUEST_DISPATCH,
 
   cron: {
     secret: env.CRON_SECRET,
