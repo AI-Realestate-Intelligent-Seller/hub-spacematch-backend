@@ -320,6 +320,8 @@ const EnvSchema = z.object({
   // Growth Score monthly emails (ranking to GROWTH_REPORT_TO + each agent's card). Off unless "on".
   GROWTH_EMAILS: z.enum(["on", "off"]).default("off"),
   GROWTH_REPORT_TO: z.email().default("michael@spacematchinc.com"),
+  // 90-day plan Monday email (each agent in their first 90 days: this week's tasks). Off unless "on".
+  GROWTH_PLAN_EMAILS: z.enum(["on", "off"]).default("off"),
   // Follow-up reminders from the Home "Today" (Lofty, read-only): ~8am list + ~5pm nudge per agent,
   // and a morning team summary. "push" = phone/browser only, "on" = push + email. Off by default.
   FOLLOWUP_REMINDERS: z.enum(["on", "push", "off"]).default("off"),

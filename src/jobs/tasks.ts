@@ -15,6 +15,7 @@ import { refreshAll as refreshLoftyToday } from "../modules/today/today.service.
 import { afternoon as followUpsAfternoon, morning as followUpsMorning } from "../modules/today/today.reminders.js";
 import { sync as syncNewLeads } from "../modules/new-leads/new-leads.service.js";
 import { checkAll as checkGrowthScores, monthlyEmail as growthMonthlyEmail } from "../modules/growth-score/growth-score.service.js";
+import { weeklyMail as growthPlanMonday } from "../modules/learning/learning.growth.js";
 import { syncAll as syncDotloop } from "../modules/dotloop/dotloop.service.js";
 import { syncAll as syncCalendars } from "../modules/calendar/calendar.service.js";
 import { scanDeskIntake } from "../modules/desk/desk.intake.js";
@@ -63,6 +64,8 @@ export const TASKS: Record<string, () => Promise<unknown>> = {
   "growth-check": () => checkGrowthScores(),
   /** Mondays ~9am Chicago: on the first Monday only, ranking to Michael + each agent's card (only if GROWTH_EMAILS=on). */
   "growth-email": () => growthMonthlyEmail(),
+  /** Mondays ~9:15am Chicago: each agent in their first 90 days gets this week's plan tasks (only if GROWTH_PLAN_EMAILS=on). */
+  "growth-plan-monday": () => growthPlanMonday(),
   /** Hourly: CMA collections stuck by a crashed worker go back to the queue (or fail after 3 tries). */
   "cma-recover": () => recoverStale(),
   /** Every 30 minutes: older CMA requests follow their CMA Builder report, then a few of the oldest "Queued"

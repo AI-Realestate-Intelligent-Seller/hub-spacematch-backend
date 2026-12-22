@@ -5,7 +5,7 @@ import { objectSize, signedDownloadUrl } from "../../integrations/storage/storag
 import type { AuthUser } from "../../types/auth.js";
 import { badRequest, forbidden, notFound } from "../../utils/http-error.js";
 import { users } from "../users/user.model.js";
-import { GROWTH_ITEM_IDS, GROWTH_LEVELS } from "./growth.defs.js";
+import { GROWTH_ITEM_IDS } from "./growth.defs.js";
 import { type AcademyData, type GrowthData, learningProgress, type LearningRow } from "./learning.model.js";
 import { PASS_MARK, TRACK_IDS, TRAINING_MODULE_IDS, TRAINING_TRACKS } from "./training.defs.js";
 
@@ -138,32 +138,9 @@ export async function growthMine(actor: AuthUser) {
   return { done: row?.data.done ?? [], level: row?.data.level ?? 1, startedAt: row?.startedAt ?? null, total: GROWTH_ITEM_IDS.length };
 }
 
-export async function growthToggle(actor: AuthUser, itemId: string, done: boolean) {
-  if (!GROWTH_ITEM_IDS.includes(itemId)) throw badRequest("Unknown item.");
-  const d: GrowthData = { done: [], level: 1, ...(await load<GrowthData>(ownEmail(actor), "growth"))?.data };
-  const set = new Set(d.done);
-  if (done) set.add(itemId);
-  else set.delete(itemId);
-  await save(actor, "growth", { ...d, done: [...set] });
-}
-
 export async function growthLevel(actor: AuthUser, level: number) {
   const row = await load<GrowthData>(ownEmail(actor), "growth");
   if (!row) return; // the level is remembered once they've started
   await getOrm().update(learningProgress).set({ data: { ...row.data, level } })
     .where(and(eq(learningProgress.email, row.email), eq(learningProgress.program, "growth")));
-}
-
-export async function growthTeam(actor: AuthUser) {
-  if (!isStaff(actor)) throw forbidden("Staff access required.");
-  const levels = GROWTH_LEVELS.map(l => ({ title: l.title, ids: new Set(l.weeks.flatMap(w => w.items.map(i => i.id))) }));
-  const list = (await teamRows("growth")).map(({ name, email, row }) => {
-    const done = new Set((row?.data as GrowthData | undefined)?.done ?? []);
-    return {
-      name, email, done: done.size, total: GROWTH_ITEM_IDS.length,
-      levels: levels.map(l => ({ title: l.title, done: [...l.ids].filter(i => done.has(i)).length, total: l.ids.size })),
-      startedAt: row?.startedAt ?? null, updatedAt: row?.updatedAt ?? null,
-    };
-  });
-  return list.sort((a, b) => b.done - a.done || (b.updatedAt?.getTime() ?? 0) - (a.updatedAt?.getTime() ?? 0) || a.name.localeCompare(b.name));
 }

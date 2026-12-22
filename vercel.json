@@ -136,6 +136,10 @@
     {
       "path": "/api/v1/cron/morning-report",
       "schedule": "30 13 * * *"
+    },
+    {
+      "path": "/api/v1/cron/growth-plan-monday",
+      "schedule": "15 14 * * 1"
     }
   ]
 }

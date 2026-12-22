@@ -80,7 +80,7 @@ const STATIC = /^\/reel-studio\/music$/; // built-in list
 const AFFECTS: Record<string, readonly string[]> = {
   users: ["*"], team: ["*"], settings: ["*"], invites: ["*"], // names, photos, roles show everywhere (an invite link can create a user)
   listings: ["open-houses", "ad-orders", "cma", "cma-reports", "today", "market-me", "growth-score", "team"],
-  "open-houses": ["listings"],
+  "open-houses": ["listings", "learning"], // hosting an open house auto-checks a 90-day plan task
   "ad-orders": ["listings"],
   forms: ["listings", "new-leads", "today", "team", "growth-score", "help-requests", "open-houses"],
   cma: ["listings", "cma-reports", "today"],
@@ -88,13 +88,14 @@ const AFFECTS: Record<string, readonly string[]> = {
   "cma-reports": ["cma", "listings"],
   portal: ["listings", "market-me"],
   "help-requests": ["today"],
-  "market-me": ["listings"],
+  "market-me": ["listings", "learning"], // review requests and areas auto-check 90-day plan tasks
   "past-clients": ["today"],
   desk: ["today"],
   mailers: ["seller-lists"],
   "seller-lists": ["mailers"],
   drive: ["reel-studio"],
   "tool-setup": ["team", "growth-score"],
+  "growth-score": ["learning"], // saved profile links auto-check 90-day plan tasks
   why: ["team"],
   learning: ["growth-score", "team"],
   "new-leads": ["today", "cma", "forms"], // the Inbox lists Lofty leads too

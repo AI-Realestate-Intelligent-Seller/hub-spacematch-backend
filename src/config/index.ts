@@ -187,6 +187,7 @@ export const config = {
   growth: {
     emails: env.GROWTH_EMAILS === "on",
     reportTo: env.GROWTH_REPORT_TO.toLowerCase(),
+    planEmails: env.GROWTH_PLAN_EMAILS === "on",
   },
 
   followUps: {
