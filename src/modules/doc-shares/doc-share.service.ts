@@ -86,7 +86,7 @@ export async function mine(actor: AuthUser, agentEmail?: string) {
   const rows = await getOrm().select().from(docShares).where(eq(docShares.agentEmail, email)).orderBy(desc(docShares.createdAt)).limit(8);
   return {
     items: rows.map(r => ({
-      token: r.token, path: `/d/${r.token}`, clientName: r.clientName, channel: r.channel, titles: r.docs.map(d => d.title),
+      token: r.token, path: `/d/${r.token}`, url: `${config.appUrl.replace(/\/+$/, "")}/d/${r.token}`, clientName: r.clientName, channel: r.channel, titles: r.docs.map(d => d.title),
       createdAt: r.createdAt, opens: r.opens, firstOpenedAt: r.firstOpenedAt, lastOpenedAt: r.lastOpenedAt,
     })),
   };

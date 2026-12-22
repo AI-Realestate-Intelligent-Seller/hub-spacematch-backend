@@ -230,7 +230,7 @@ formRoutes.get("/cash-pages", async (req, res) => {
   const agents = await listAssignableAgents();
   const items = agents.filter(a => a.id === actor.id || isStaff(actor)).map(a => ({
     name: a.name, mine: a.id === actor.id, path: "/cash/" + encodeURIComponent(cashSlug(a, agents)),
-  }));
+  })).map(i => ({ ...i, url: `${config.appUrl.replace(/\/+$/, "")}${i.path}` }));
   res.json({ items, staff: isStaff(actor) });
 });
 formRoutes.get("/agents", async (_req, res) => {

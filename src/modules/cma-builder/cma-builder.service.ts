@@ -1204,7 +1204,7 @@ export async function sharedPdf(actor: AuthUser, listingId: string, format: Repo
 const REPORT_TOKEN_LENGTH = 24;
 
 function reportLinkView(l: Awaited<ReturnType<typeof repo.findReportLink>>) {
-  return l ? { token: l.token, path: `/report/${l.token}`, opens: l.opens, firstOpenedAt: l.firstOpenedAt, lastOpenedAt: l.lastOpenedAt, createdAt: l.createdAt } : null;
+  return l ? { token: l.token, path: `/report/${l.token}`, url: `${config.appUrl.replace(/\/+$/, "")}/report/${l.token}`, opens: l.opens, firstOpenedAt: l.firstOpenedAt, lastOpenedAt: l.lastOpenedAt, createdAt: l.createdAt } : null;
 }
 
 /** The agent's view of the link (null until a seller CMA is published). */

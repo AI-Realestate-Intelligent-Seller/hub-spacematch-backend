@@ -148,6 +148,7 @@ export async function plan(actor: AuthUser, agentEmail?: string) {
     getSetting<string>(mailKey(target), "on"),
     helpers(),
   ]);
+  const start = planStart(row?.startedAt.getTime() ?? null, person.createdAt.getTime());
   return {
     name: person.name || actor.name,
     email: target,
@@ -162,9 +163,36 @@ export async function plan(actor: AuthUser, agentEmail?: string) {
     helpOpen: (row?.data.help ?? []).filter(h => h.status === "open").map(h => h.itemId),
     stored: row?.data.done ?? [],
     level: row?.data.level ?? 1,
-    start: planStart(row?.startedAt.getTime() ?? null, person.createdAt.getTime()),
+    start,
     auto,
     mailOn: mail !== "off",
+    // Worked out here for Kohda (Hub chat and Slack), which can't run the plan math; the page works it out itself.
+    summary: planSummary(computePlan(row?.data.done ?? [], auto, start)),
+  };
+}
+
+/** The plan in words: where they are, this week's tasks, the next one and what's still open from earlier weeks. */
+function planSummary(p: ReturnType<typeof computePlan>) {
+  const task = (i: (typeof p.thisWeek.items)[number]) => ({
+    id: i.id,
+    text: i.text,
+    done: i.done,
+    ...(i.byHub ? { checkedByHub: true } : {}),
+    ...(i.autoNote ? { progress: i.autoNote } : {}),
+    ...(i.button ? { button: i.button } : {}),
+    ...(i.script ? { script: i.script.title } : {}),
+  });
+  return {
+    day: p.day,
+    week: p.week,
+    weekTitle: p.thisWeek.title,
+    tasksDone: p.tasksDone,
+    total: p.total,
+    active: p.active,
+    thisWeek: p.thisWeek.items.filter(i => !i.milestone).map(task),
+    milestone: p.thisWeek.items.find(i => i.milestone)?.text ?? null,
+    next: p.next ? { id: p.next.id, text: p.next.text, week: p.next.week, ...(p.next.button ? { button: p.next.button } : {}) } : null,
+    earlierOpen: p.earlierOpen.slice(0, 10).map(t => ({ id: t.id, text: t.text, week: t.week })),
   };
 }
 
