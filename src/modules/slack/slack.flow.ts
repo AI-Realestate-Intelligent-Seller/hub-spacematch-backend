@@ -23,6 +23,7 @@ import { type CodingTask, codingTasks } from "../coding/coding.model.js";
 import { planBody, planStatus, startPlan, stopPlan } from "../coding/coding.plan.js";
 import { approvalOf, approve, approveBody, askForChanges, create, DEFAULT_BUDGET, onTaskNews, previewUrlOf, reject, taskBody, uploadShot } from "../coding/coding.service.js";
 import { draftFromVoice } from "../coding/coding.voice.js";
+import { pickRepo, repoOf, writableRepos } from "../coding/coding.repos.js";
 import { findActiveUserByEmail } from "../users/user.service.js";
 import { chatAction, chatReply, kindOf, startChat, stripPrefix } from "./slack.chat.js";
 import * as slack from "./slack.client.js";
@@ -103,9 +104,12 @@ const spent = (task: { costCents?: number; spentCents?: number }) => task.costCe
 const buildingLine = (task: Pick<CodingTask, "id" | "number" | "status" | "createdAt" | "note"> & { costCents?: number; spentCents?: number }) =>
   `${LOADER} *Task #${task.number}* · ${STAGE[task.status] ?? task.status} (${since(task.createdAt)}${spent(task) ? ` · ${dollars(spent(task))} so far` : ""})${task.note ? `\n_${esc(task.note).slice(0, 300)}_` : ""}\n${link(taskUrl(task.id), "Open it in the Hub")}`;
 
+const repoLine = (t: Pick<SlackThread, "repo">) => `*Repo:* ${t.repo ? `\`${esc(t.repo)}\` (your own GitHub repository: Approve merges its pull request)` : "SpaceMatch Hub"}`;
+
 function planBlocks(t: SlackThread, plan: string, costCents: number): slack.Block[] {
   return [
     { type: "header", text: { type: "plain_text", text: `Plan: ${t.title}`.slice(0, 150) } },
+    { type: "section", text: { type: "mrkdwn", text: `${repoLine(t)}\nWrong code? Mention me with \`repo: <name>\` or \`repo: hub\` and I'll plan it again there.` } },
     ...planMrkdwn(plan).map(text => ({ type: "section", text: { type: "mrkdwn", text } })),
     { type: "context", elements: [{ type: "mrkdwn", text: `Planning cost ${dollars(costCents)}, counted in the task's ${dollars(DEFAULT_BUDGET)} budget. Mention me in this thread to change something; I'll update the plan.` }] },
     {
@@ -171,6 +175,7 @@ async function adminFor(slackUser: string): Promise<AuthUser | null> {
 const NOT_USER = "I only work for people with a Hub account. Your Slack email has to be the one you sign in to the Hub with.";
 const BUSY = `${LOADER} I'm still on your last message here. Send this again once that answer is posted.`;
 const NOT_ADMIN = "Only Hub admins can ask me for changes to the Hub. Your Slack email has to be the one you sign in to the Hub with as an admin.";
+const OWN_ONLY = "This request is for the GitHub repository of the admin who asked, so only they can steer, build or approve it.";
 const said = (e: unknown, fallback: string) => (e instanceof HttpError ? e.message : fallback);
 
 // ---- Events -------------------------------------------------------------------------------------------------
@@ -256,12 +261,52 @@ async function newRequest(actor: AuthUser, e: SlackEvent, root: string, text: st
   const earlier = e.thread_ts && e.thread_ts !== e.ts ? await slack.threadMessages(channel, e.thread_ts, e.ts!) : [];
   const draft = await toTask(text, earlier.map(m => stripMentions(m.text ?? "")).filter(Boolean).join("\n"));
   const shotKeys = await saveShots(actor, e.files);
+  // Which code: the Hub, or one of the admin's own GitHub repos (asked when it isn't clear).
+  const names = await repoNames(actor);
+  const choice = await repoOf(text, names);
   const [row] = await db().insert(slackThreads).values({
     id: newId(), teamId: currentTeam(), channel, threadTs: root, requestedBy: actor.email, slackUser: e.user!, title: draft.title, details: draft.details,
-    doneWhen: draft.doneWhen || null, shotKeys, statusTs,
+    doneWhen: draft.doneWhen || null, shotKeys, statusTs, repo: names.includes(choice) ? choice : null, state: choice === "unclear" ? "repo" : "planning",
   }).onConflictDoNothing().returning();
   if (!row) return; // the same message arrived twice
+  if (choice === "unclear") return void (await askRepo(row, text, names));
   await locked(row.id, t => plan(t, actor, false));
+}
+
+const repoNames = (actor: AuthUser) => writableRepos(actor).then(w => w.repos.map(r => r.fullName), () => [] as string[]);
+
+/** "Which code is this for?": the Hub plus the admin's repos that look closest to the request. */
+async function askRepo(t: SlackThread, text: string, names: string[]) {
+  const words = new Set(text.toLowerCase().split(/[^a-z0-9]+/).filter(w => w.length >= 3));
+  const score = (n: string) => n.toLowerCase().split(/[^a-z0-9]+/).filter(w => words.has(w)).length;
+  const close = names.map((n, i) => [n, score(n), i] as const).sort((a, b) => b[1] - a[1] || a[2] - b[2]).slice(0, 4).map(([n]) => n);
+  const button = (label: string, repo: string) => ({ type: "button", action_id: `coding_repo_${repo === "hub" ? "hub" : close.indexOf(repo)}`, text: { type: "plain_text", text: label.slice(0, 75) }, value: JSON.stringify({ t: t.id, r: repo }) });
+  const note = "Which code is this change for?";
+  if (t.statusTs) await slack.update(t.channel, t.statusTs, `:question: ${note}`);
+  await slack.post(t.channel, t.threadTs, note, [
+    { type: "section", text: { type: "mrkdwn", text: `*${note}* The Hub itself, or one of your own GitHub repositories?` } },
+    { type: "actions", elements: [button("SpaceMatch Hub", "hub"), ...close.map(n => button(n, n))] },
+    { type: "context", elements: [{ type: "mrkdwn", text: "Not listed? Mention me with `repo: owner/name`." }] },
+  ]);
+}
+
+/** "repo: owner/name", "repo: hub" or a bare repo name: the repo the admin picked, or null. */
+async function repoFromReply(actor: AuthUser, text: string): Promise<string | null> {
+  const said = text.trim().replace(/^repo\s*[:=-]\s*/i, "").replace(/[`*]/g, "").trim();
+  if (/^(the\s+)?(hub|spacematch( hub)?)$/i.test(said)) return "hub";
+  const names = await repoNames(actor);
+  return names.find(n => n.toLowerCase() === said.toLowerCase()) ?? pickRepo(`in ${said}:`, names);
+}
+
+/** The admin picked the repo (button or reply): plan it there. A plan for another repo is made again. */
+async function useRepo(t: SlackThread, actor: AuthUser, repo: string) {
+  const next = repo === "hub" ? null : repo;
+  if (t.state !== "repo" && next === t.repo) return void (await slack.post(t.channel, t.threadTs, `It's already for ${next ?? "the SpaceMatch Hub"}.`));
+  if (t.state === "planning" && t.sessionId) await stopPlan(t.sessionId).catch(() => undefined);
+  await closePlanMessage(t, `Moved to ${next ?? "the SpaceMatch Hub"} by ${esc(actor.name)}.`);
+  const statusTs = await slack.post(t.channel, t.threadTs, `${LOADER} Got it: ${next ? `\`${esc(next)}\`` : "the SpaceMatch Hub"}. Planning…`);
+  // A new session: a plan read one codebase only.
+  await plan(await save(t, { repo: next, sessionId: null, planFile: null, plan: null, planTs: null, statusTs }), actor, false);
 }
 
 /** Starts (or restarts) the plan and says so in the "on it" message. */
@@ -269,9 +314,9 @@ async function plan(t: SlackThread, actor: AuthUser, again: boolean) {
   try {
     const started = await startPlan(actor, planBody.parse({
       title: t.title, details: t.details, doneWhen: t.doneWhen || undefined, shotKeys: t.shotKeys, budgetCents: DEFAULT_BUDGET,
-      sessionId: again ? (t.sessionId ?? undefined) : undefined,
+      sessionId: again ? (t.sessionId ?? undefined) : undefined, repo: t.repo ?? undefined,
     }));
-    const note = `${LOADER} Planning: the AI is reading the code. I'll post the plan here, usually within a few minutes.`;
+    const note = `${LOADER} Planning${t.repo ? ` in \`${esc(t.repo)}\`` : ""}: the AI is reading the code. I'll post the plan here, usually within a few minutes.`;
     const statusTs = t.statusTs ?? (await slack.post(t.channel, t.threadTs, note));
     if (t.statusTs) await slack.update(t.channel, t.statusTs, note);
     return await save(t, { state: "planning", sessionId: started.sessionId, planFile: started.file, plan: null, error: null, planTs: null, statusTs });
@@ -284,6 +329,14 @@ async function plan(t: SlackThread, actor: AuthUser, again: boolean) {
 
 async function reply(t: SlackThread, actor: AuthUser, text: string, e: SlackEvent) {
   const intent = intentOf(text);
+  // A personal repo's request is steered only by the admin whose GitHub it uses.
+  if (t.repo && actor.email !== t.requestedBy) return void (await slack.post(t.channel, t.threadTs, OWN_ONLY));
+  if (t.state === "repo" || (/^repo\s*[:=-]/i.test(text.trim()) && ["ready", "failed", "planning"].includes(t.state))) {
+    if (intent === "cancel") return cancel(t, actor);
+    const repo = await repoFromReply(actor, text);
+    if (repo) return useRepo(t, actor, repo);
+    return void (await slack.post(t.channel, t.threadTs, "I couldn't find that repository among the ones your GitHub connection can push to. Pick a button, or mention me with `repo: owner/name` or `repo: hub`."));
+  }
   switch (t.state) {
     case "planning":
       await slack.post(t.channel, t.threadTs, "I'm still writing the plan. Once it's posted, mention me with your changes and I'll update it.");
@@ -320,7 +373,7 @@ async function build(t: SlackThread, actor: AuthUser) {
   try {
     const task = await create(actor, taskBody.parse({
       title: t.title, details: t.details, doneWhen: t.doneWhen || undefined, budgetCents: DEFAULT_BUDGET, shotKeys: t.shotKeys,
-      plan: t.plan, planSessionId: t.sessionId,
+      plan: t.plan, planSessionId: t.sessionId, repo: t.repo ?? undefined,
     }));
     await closePlanMessage(t, `Started by ${actor.name}.`);
     const trouble = task.status === "attention" ? `\nBut it needs you first: ${task.note ?? "open it in the Hub."}` : "";
@@ -407,24 +460,27 @@ function readyBlocks(t: SlackThread, task: CodingTask): slack.Block[] {
   const { heads, databaseChange, cautions } = approvalOf(task);
   const summary = task.summary ? `\n${esc(task.summary.slice(0, 2500))}${task.summary.length > 2500 ? "…" : ""}` : "";
   const value = JSON.stringify({ t: t.id, h: heads, d: databaseChange });
+  const own = task.targetRepo;
+  const pull = task.repos.own?.pull?.url;
   const notes = [
     databaseChange && ":information_source: *It adds to the database* (for example a new table). Approve adds it to the live database too; Reject removes it from the test database.",
     ...cautions.map(c => `:warning: ${esc(c)}`),
   ].filter((x): x is string => Boolean(x));
   return [
-    { type: "section", text: { type: "mrkdwn", text: `*Ready to preview:* ${esc(task.title)}${summary}`.slice(0, 3000) } },
+    { type: "section", text: { type: "mrkdwn", text: `*${own ? `Ready to review (\`${esc(own)}\`)` : "Ready to preview"}:* ${esc(task.title)}${summary}`.slice(0, 3000) } },
+    ...(own ? [{ type: "section", text: { type: "mrkdwn", text: `${pull ? `${link(pull, "Open pull request")} · ` : ""}${link(taskUrl(task.id), "Open it in the Hub")}` } }] : []),
     // The preview opens signed in from the Hub's task page (one click); its own address asks for a Vercel login.
-    { type: "section", text: { type: "mrkdwn", text: preview ? `${link(`${taskUrl(task.id)}?preview=1`, "Open preview")} (opens the test site, signed in)` : link(taskUrl(task.id), "Open it in the Hub") } },
+    ...(own ? [] : [{ type: "section", text: { type: "mrkdwn", text: preview ? `${link(`${taskUrl(task.id)}?preview=1`, "Open preview")} (opens the test site, signed in)` : link(taskUrl(task.id), "Open it in the Hub") } }]),
     ...(notes.length ? [{ type: "context", elements: [{ type: "mrkdwn", text: notes.join("\n").slice(0, 3000) }] }] : []),
     {
       type: "actions",
       elements: [
         {
           type: "button", action_id: "coding_approve", style: "primary", value,
-          text: { type: "plain_text", text: "Approve and put live" },
+          text: { type: "plain_text", text: own ? "Approve and merge" : "Approve and put live" },
           confirm: {
-            title: { type: "plain_text", text: "Put it on the live site?" },
-            text: { type: "mrkdwn", text: databaseChange ? "Approving adds this task's change to the live database, merges the code, and Vercel puts it live within a few minutes." : "Approving merges the code and Vercel puts it live within a few minutes." },
+            title: { type: "plain_text", text: own ? "Merge the pull request?" : "Put it on the live site?" },
+            text: { type: "mrkdwn", text: own ? `Approving merges the pull request into ${esc(task.targetBranch ?? "main")} of ${esc(own)}.` : databaseChange ? "Approving adds this task's change to the live database, merges the code, and Vercel puts it live within a few minutes." : "Approving merges the code and Vercel puts it live within a few minutes." },
             confirm: { type: "plain_text", text: "Approve" },
             deny: { type: "plain_text", text: "Not yet" },
           },
@@ -434,7 +490,7 @@ function readyBlocks(t: SlackThread, task: CodingTask): slack.Block[] {
           text: { type: "plain_text", text: "Reject" },
           confirm: {
             title: { type: "plain_text", text: "Reject this task?" },
-            text: { type: "mrkdwn", text: "The AI's work is thrown away. Nothing reaches the live site." },
+            text: { type: "mrkdwn", text: own ? "The AI's work is thrown away and its pull request is closed." : "The AI's work is thrown away. Nothing reaches the live site." },
             confirm: { type: "plain_text", text: "Reject" },
             deny: { type: "plain_text", text: "Keep it" },
           },
@@ -462,6 +518,7 @@ export async function handleAction(payload: Action) {
   if (!action?.value || !payload.user?.id) return;
   if (action.action_id === "coding_approve" || action.action_id === "coding_reject") return taskAction(payload, action.action_id, action.value);
   if (action.action_id?.startsWith("kohda_")) return kohdaAction(payload, action.action_id, action.value);
+  if (action.action_id?.startsWith("coding_repo_")) return repoAction(payload, action.value);
   if (!["coding_build", "coding_cancel"].includes(action.action_id ?? "")) return;
   const [t] = await db().select().from(slackThreads).where(eq(slackThreads.id, action.value));
   if (!t) return;
@@ -470,7 +527,23 @@ export async function handleAction(payload: Action) {
     await slack.post(t.channel, t.threadTs, NOT_ADMIN);
     return;
   }
+  if (t.repo && actor.email !== t.requestedBy) return void (await slack.post(t.channel, t.threadTs, OWN_ONLY));
   await locked(t.id, row => (action.action_id === "coding_build" ? build(row, actor) : row.state === "ready" || row.state === "failed" ? cancel(row, actor) : Promise.resolve()));
+}
+
+async function repoAction(payload: Action, raw: string) {
+  let value: { t: string; r: string };
+  try {
+    value = z.object({ t: z.string(), r: z.string().max(201) }).parse(JSON.parse(raw));
+  } catch {
+    return;
+  }
+  const [t] = await db().select().from(slackThreads).where(eq(slackThreads.id, value.t));
+  if (!t || t.state !== "repo") return;
+  const actor = await adminFor(payload.user!.id!);
+  if (!actor || actor.email !== t.requestedBy) return void (await slack.post(t.channel, t.threadTs, actor ? OWN_ONLY : NOT_ADMIN));
+  await closeButtons(payload, `${value.r === "hub" ? "SpaceMatch Hub" : `\`${esc(value.r)}\``}, picked by ${esc(actor.name)}.`);
+  await locked(t.id, row => (row.state === "repo" ? useRepo(row, actor, value.r) : Promise.resolve()));
 }
 
 const taskValue = z.object({ t: z.string(), h: approveBody.shape.heads, d: z.boolean().default(false) });
@@ -489,6 +562,7 @@ async function taskAction(payload: Action, id: "coding_approve" | "coding_reject
     await slack.post(t.channel, t.threadTs, NOT_ADMIN);
     return;
   }
+  if (t.repo && actor.email !== t.requestedBy) return void (await slack.post(t.channel, t.threadTs, OWN_ONLY));
   await locked(t.id, async row => {
     const [task] = await db().select().from(codingTasks).where(eq(codingTasks.id, row.taskId!));
     if (!task) return;
@@ -589,7 +663,7 @@ async function postNews(t: SlackThread, task: CodingTask) {
   if (t.statusTs && done[task.status]) await slack.update(t.channel, t.statusTs, `${done[task.status]} · *Task #${task.number}* (${since(task.createdAt)}${task.costCents ? `, ${dollars(task.costCents)}` : ""}) ${hub}`).catch(() => undefined);
   else if (t.statusTs && STAGE[task.status]) await slack.update(t.channel, t.statusTs, buildingLine(task)).catch(() => undefined);
   if (task.status === "ready") {
-    await slack.post(t.channel, t.threadTs, `Ready to preview: ${task.title}`, readyBlocks(t, task));
+    await slack.post(t.channel, t.threadTs, `${task.targetRepo ? "Ready to review" : "Ready to preview"}: ${task.title}`, readyBlocks(t, task));
   } else if (task.status === "attention") {
     await slack.post(t.channel, t.threadTs, `*Needs you:* ${esc(task.note ?? "the task stopped.")} ${hub}.${task.problem === "budget" ? " The budget can be raised there." : ""}`);
   } else if (task.status === "live") {

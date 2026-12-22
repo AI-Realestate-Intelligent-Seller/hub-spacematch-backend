@@ -14,10 +14,13 @@ export type Repo = (typeof REPOS)[number];
  *  halves. Kohda runs on Render and has no preview: it gets a branch only when a task changes it, and only its
  *  automatic checks run before Approve. */
 export const PREVIEWED: readonly Repo[] = ["backend", "frontend"];
-export const hasPreview = (repo: Repo) => PREVIEWED.includes(repo);
+export const hasPreview = (repo: RepoKey) => (PREVIEWED as readonly string[]).includes(repo);
+/** A task in an admin's own GitHub repo has one repo, under this key (coding.repos.ts). */
+export const OWN = "own";
+export type RepoKey = Repo | typeof OWN;
 
 /** Why a task needs a person; decides which button the desk offers. */
-export const PROBLEMS = ["start", "budget", "stopped", "empty", "checks", "preview", "conflict", "deploy", "closed"] as const;
+export const PROBLEMS = ["start", "budget", "stopped", "empty", "checks", "preview", "conflict", "deploy", "closed", "github", "merge"] as const;
 export type Problem = (typeof PROBLEMS)[number];
 
 export type ChangedFile = { path: string; status: "added" | "changed" | "deleted" };
@@ -69,7 +72,13 @@ export const codingTasks = pgTable(
     earlierCostCents: integer().notNull().default(0),
     /** What the AI says it did, for the admin (plain text). */
     summary: text(),
-    repos: jsonb().$type<Partial<Record<Repo, RepoWork>>>().notNull().default({}),
+    repos: jsonb().$type<Partial<Record<RepoKey, RepoWork>>>().notNull().default({}),
+    /** Null: the Hub (its three repos). Otherwise "owner/name": one repo of the admin who added it, reached with that
+     *  admin's GitHub connection (coding.repos.ts); its default branch is targetBranch. */
+    targetRepo: text(),
+    targetBranch: text(),
+    /** The admin whose GitHub connection a personal task uses. Only they see and steer the task. */
+    ownerUserId: text(),
     /** Progress lines, newest last (the last 80). */
     log: jsonb().$type<{ at: string; text: string }[]>().notNull().default([]),
     lastEventAt: text(),

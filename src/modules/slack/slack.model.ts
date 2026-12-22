@@ -20,8 +20,8 @@ export const slackWorkspaces = pgTable("slack_workspaces", {
 export type SlackWorkspace = typeof slackWorkspaces.$inferSelect;
 
 /** planning: the AI is writing the plan · ready: plan posted, waiting for "Build it" · failed: planning failed
- *  (a reply plans again) · started: a Coding desk task exists (taskId) · cancelled · chat: a Kohda conversation */
-export const SLACK_STATES = ["planning", "ready", "failed", "started", "cancelled", "chat"] as const;
+ *  (a reply plans again) · repo: waiting for the admin to pick which repo the request is for · started: a Coding desk task exists (taskId) · cancelled · chat: a Kohda conversation */
+export const SLACK_STATES = ["repo", "planning", "ready", "failed", "started", "cancelled", "chat"] as const;
 export type SlackState = (typeof SLACK_STATES)[number];
 
 export const slackThreads = pgTable(
@@ -40,6 +40,8 @@ export const slackThreads = pgTable(
     details: text().notNull(),
     doneWhen: text(),
     shotKeys: jsonb().$type<string[]>().notNull().default([]),
+    /** The admin's own GitHub repo ("owner/name") the request is for; null = the Hub. */
+    repo: text(),
     state: text({ enum: SLACK_STATES }).notNull().default("planning"),
     /** The planning session and the plan file it writes (coding.plan.ts). */
     sessionId: text(),

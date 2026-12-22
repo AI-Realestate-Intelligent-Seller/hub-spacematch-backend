@@ -3,6 +3,11 @@
 // (test data only) → the admin approves → merged into main, which Vercel puts live; for Kohda, Render's deploy hook
 // (coding.kohda.ts).
 //
+// A task can instead be for one of the asking admin's own GitHub repos (targetRepo, coding.repos.ts): then it has a
+// single repo (key "own", reached with that admin's GitHub connection), no preview, test or live database or deploy:
+// the pull request's own checks, then Approve merges it into that repo's default branch and the task is done.
+// Only that admin sees and steers it. Each task's AI session (its sandbox) is deleted once the task is finished.
+//
 // Nothing here waits: each task moves one step per sync. A sync runs when an admin has the task open and from the
 // "coding-sync" cron every 5 minutes. A lock per task keeps two syncs (or a sync and a button) apart.
 import { and, desc, eq, inArray, isNull, lt, or, sql } from "drizzle-orm";
@@ -17,8 +22,9 @@ import { logger } from "../../utils/logger.js";
 import { notify } from "../notifications/notification.service.js";
 import * as ai from "./coding.agent.js";
 import * as github from "./coding.github.js";
+import { ghOf, resolveTarget, type Target, targetOf } from "./coding.repos.js";
 import { deployKohda, kohdaLive } from "./coding.kohda.js";
-import { type CodingTask, codingTasks, hasPreview, PREVIEWED, type Problem, REPOS, type Repo, type RepoWork } from "./coding.model.js";
+import { type Check, type CodingTask, codingTasks, hasPreview, OWN, PREVIEWED, type Problem, REPOS, type Repo, type RepoKey, type RepoWork } from "./coding.model.js";
 import { pendingMigrations, undoLiveDatabase, undoOf, undoTestDatabase, updateLiveDatabase, type Migration } from "./coding.migrations.js";
 
 const MINUTE = 60_000;
@@ -29,7 +35,9 @@ export const MAX_BUDGET = 2500;
 /** Less than this left isn't worth starting a new session with. */
 export const MIN_START = 50;
 const SHOT_TYPES: Record<string, string> = { "image/png": "png", "image/jpeg": "jpg", "image/webp": "webp", "image/gif": "gif" };
-const NAMES: Record<Repo, string> = { backend: "the API", kohda: "Kohda", frontend: "the website" };
+const NAMES: Record<RepoKey, string> = { backend: "the API", kohda: "Kohda", frontend: "the website", own: "the repository" };
+/** With no checks reported on a personal repo's pull request after this long, it has none. */
+export const NO_CHECKS_AFTER_MS = 3 * 60_000;
 
 export const taskBody = z.object({
   title: z.string().trim().min(3, "Give the task a short title.").max(120),
@@ -41,12 +49,14 @@ export const taskBody = z.object({
   /** The approved plan, and the session that wrote it: the build continues there (coding.plan.ts). */
   plan: z.string().trim().max(20_000).optional(),
   planSessionId: z.string().regex(/^[\w-]{10,80}$/, "Unknown plan.").optional(),
+  /** One of the admin's own GitHub repos ("owner/name"); empty or "hub" = the Hub. */
+  repo: z.string().trim().max(201).optional(),
 }).strict();
 export const changesBody = z.object({ text: z.string().trim().min(3, "Describe what should change.").max(5000) }).strict();
 export const budgetBody = z.object({ budgetCents: z.number().int().max(MAX_BUDGET, `The budget can be $${MAX_BUDGET / 100} at most.`) }).strict();
 export const approveBody = z.object({
   /** The commits the admin saw; approving anything newer is refused. */
-  heads: z.partialRecord(z.enum(REPOS), z.string()),
+  heads: z.partialRecord(z.enum([...REPOS, OWN]), z.string()),
   /** No longer used: Approve updates the live database itself. Still accepted from older pages. */
   databaseUpdated: z.boolean().optional(),
 }).strict();
@@ -54,21 +64,48 @@ export const approveBody = z.object({
 const db = () => getOrm();
 export const branchOf = (t: Pick<CodingTask, "number">) => `desk/${t.number}`;
 const spent = (t: CodingTask) => t.earlierCostCents + t.costCents;
-const changed = (t: CodingTask) => REPOS.filter(r => t.repos[r]?.files.length);
+/** The repos a task works in: the Hub's three, or the admin's own one. */
+export const keysOf = (t: Pick<CodingTask, "targetRepo">): readonly RepoKey[] => (t.targetRepo ? [OWN] : REPOS);
+const isOwn = (t: Pick<CodingTask, "targetRepo">) => Boolean(t.targetRepo);
+const changed = (t: CodingTask) => keysOf(t).filter(r => t.repos[r]?.files.length);
+const nameIn = (t: CodingTask, key: RepoKey) => (key === OWN ? (t.targetRepo ?? NAMES.own) : NAMES[key]);
+/** How to reach each of the task's repos on GitHub (the owner's token for a personal repo). */
+async function refsOf(t: CodingTask): Promise<(key: RepoKey) => github.RepoRef> {
+  const target = await targetOf(t);
+  return key => (key === OWN ? ghOf(target as Extract<Target, { kind: "own" }>) : key);
+}
+const mainOf = (t: CodingTask) => t.targetBranch ?? "main";
+/** A personal repo's checks: none reported after a few minutes = it has none. */
+export function ownChecks(check: Check, waitedMs: number): Check {
+  if (check.state === "waiting" && !check.url && waitedMs > NO_CHECKS_AFTER_MS) return { state: "passed", note: "No automatic checks in this repo" };
+  return check;
+}
+/** Deletes the task's AI session (its sandbox, clone and token) once nothing more will be asked of it. */
+async function endTaskSession(t: CodingTask): Promise<CodingTask> {
+  if (!t.sessionId) return t;
+  try {
+    await ai.endSession(t.sessionId);
+  } catch (e) {
+    logger.warn("coding desk: session not ended", { task: t.number, error: String((e as Error)?.message ?? e).slice(0, 200) });
+    return t;
+  }
+  return save(t, { sessionId: null, earlierCostCents: spent(t), costCents: 0 });
+}
 const kohdaChanged = (t: Pick<CodingTask, "repos">) => Boolean(t.repos.kohda?.files.length);
 const since = (d: Date | null) => (d ? Date.now() - d.getTime() : 0);
 const said = (e: unknown) => (e instanceof HttpError ? e.message : "Something went wrong. It will be tried again by itself.");
 const MIGRATION = /^src\/db\/migrations\/[^/]+\.sql$/;
 
-function missingSettings() {
+/** `own`: a task in an admin's own repo needs only the AI settings (GitHub is the admin's connection). */
+function missingSettings(own = false) {
   const c = config.coding;
   return Object.entries({
     CODING_ANTHROPIC_API_KEY: c.apiKey, CODING_AGENT_ID: c.agentId, CODING_ENVIRONMENT_ID: c.environmentId,
-    CODING_GITHUB_TOKEN: c.githubToken, CODING_GITHUB_READ_TOKEN: c.githubReadToken,
+    ...(own ? {} : { CODING_GITHUB_TOKEN: c.githubToken, CODING_GITHUB_READ_TOKEN: c.githubReadToken }),
   }).filter(([, v]) => !v).map(([name]) => name);
 }
-export function needSetup() {
-  const missing = missingSettings();
+export function needSetup(own = false) {
+  const missing = missingSettings(own);
   if (missing.length) throw serviceUnavailable(`The Coding desk isn't set up yet. Missing on the backend: ${missing.join(", ")}.`);
 }
 
@@ -96,8 +133,7 @@ const release = (id: string) => db().update(codingTasks).set({ lockedUntil: null
 
 /** Runs an admin's action on the task, after any sync that is going on. */
 async function act(id: string, run: (t: CodingTask) => Promise<CodingTask>) {
-  needSetup();
-  await load(id);
+  needSetup(isOwn(await load(id)));
   let task = await claim(id);
   for (let i = 0; !task && i < 20; i++) {
     await new Promise(r => setTimeout(r, 1000));
@@ -121,7 +157,7 @@ export const onTaskNews = (listener: TaskNews) => void newsListeners.push(listen
 
 /** The website preview of the task's branch, once Vercel has built it. */
 export const previewUrlOf = (t: CodingTask) =>
-  t.repos.frontend?.preview?.state === "passed" && !mergedAny(t) ? github.previewUrl("frontend", branchOf(t)) : null;
+  !isOwn(t) && t.repos.frontend?.preview?.state === "passed" && !mergedAny(t) ? github.previewUrl("frontend", branchOf(t)) : null;
 
 /** Puts the task in a waiting-for-a-person state and tells whoever added it (once per change). */
 async function park(t: CodingTask, status: "ready" | "attention" | "live", note: string | null, problem: Problem | null = null, extra: Patch = {}) {
@@ -139,6 +175,13 @@ async function park(t: CodingTask, status: "ready" | "attention" | "live", note:
 
 /** What the admin should know before approving, from the list of changed files. */
 function cautions(t: CodingTask) {
+  if (isOwn(t)) {
+    const own = t.repos.own?.files ?? [];
+    return [
+      own.some(f => /(^|\/)(package\.json|pyproject\.toml|requirements\.txt|go\.mod|Cargo\.toml|Gemfile)$/.test(f.path)) && "It adds or updates an outside package.",
+      `Approve merges it into ${mainOf(t)} of ${t.targetRepo}. If that repository deploys by itself, it goes live then.`,
+    ].filter((x): x is string => Boolean(x));
+  }
   const files = changed(t).flatMap(repo => t.repos[repo]!.files.map(f => `${repo}/${f.path}`));
   return [
     files.some(p => /(^|\/)(package\.json|pyproject\.toml)$/.test(p)) && "It adds or updates an outside package.",
@@ -152,9 +195,12 @@ function cautions(t: CodingTask) {
 }
 
 async function view(t: CodingTask) {
-  const { lockedUntil: _l, outputId: _o, sessionId, sessionRounds: _r, lastEventAt: _e, shotKeys, costCents: _c, earlierCostCents: _x, ...rest } = t;
+  const { lockedUntil: _l, outputId: _o, sessionId, sessionRounds: _r, lastEventAt: _e, shotKeys, costCents: _c, earlierCostCents: _x, ownerUserId: _u, ...rest } = t;
   return {
     ...rest,
+    /** "SpaceMatch Hub" or the admin's repo, as the pages show it. */
+    repoLabel: t.targetRepo ?? "SpaceMatch Hub",
+    pullUrl: t.repos.own?.pull?.url ?? null,
     branch: branchOf(t),
     modelName: ai.MODELS[t.model as ai.CodingModel] ?? t.model,
     spentCents: spent(t),
@@ -168,15 +214,27 @@ async function view(t: CodingTask) {
   };
 }
 
-export async function list() {
-  const rows = await db().select().from(codingTasks).orderBy(desc(codingTasks.number)).limit(200);
+/** A personal task is the owner's alone: anyone else is told it doesn't exist. */
+export const canSee = (actor: Pick<AuthUser, "id">, t: Pick<CodingTask, "targetRepo" | "ownerUserId">) => !t.targetRepo || t.ownerUserId === actor.id;
+export async function mustSee(actor: AuthUser, id: string) {
+  const t = await load(id);
+  if (!canSee(actor, t)) throw notFound("Task not found.");
+  return t;
+}
+
+export async function list(actor: AuthUser) {
+  const rows = await db().select().from(codingTasks)
+    .where(or(isNull(codingTasks.targetRepo), eq(codingTasks.ownerUserId, actor.id)))
+    .orderBy(desc(codingTasks.number)).limit(200);
   return {
     missing: missingSettings(),
+    /** What a task in an admin's own repo still needs (no Hub GitHub tokens). */
+    missingForOwn: missingSettings(true),
     models: Object.entries(ai.MODELS).map(([id, name]) => ({ id, name })),
     defaultBudgetCents: DEFAULT_BUDGET,
     maxBudgetCents: MAX_BUDGET,
     tasks: rows.map(t => ({
-      id: t.id, number: t.number, title: t.title, status: t.status, problem: t.problem, note: t.note,
+      id: t.id, number: t.number, title: t.title, repo: t.targetRepo, status: t.status, problem: t.problem, note: t.note,
       spentCents: spent(t), budgetCents: t.budgetCents, createdBy: t.createdBy, createdAt: t.createdAt, updatedAt: t.updatedAt,
     })),
   };
@@ -189,7 +247,7 @@ export const loadTask = (id: string) => load(id);
 export async function get(id: string) {
   const t = await load(id);
   const stale = !t.syncedAt || since(t.syncedAt) > SYNC_EVERY_MS;
-  return view(stale && !missingSettings().length ? await syncOne(t) : t);
+  return view(stale && !missingSettings(isOwn(t)).length ? await syncOne(t) : t);
 }
 
 // ---- Starting and steering --------------------------------------------------------------------------------
@@ -224,13 +282,16 @@ async function begin(t: CodingTask, request?: string): Promise<CodingTask> {
   if (left < MIN_START) throw badRequest("The budget for this task is used up. Raise it first.");
   const work = { status: "working", problem: null, note: null, waitingSince: null } as const;
   try {
-    const [shots, hints] = await Promise.all([loadShots(t.shotKeys), ai.technicalHints(`${t.title}\n${t.details}`)]);
-    const onBranch = PREVIEWED.every(r => t.repos[r]);
+    const target = await targetOf(t);
+    const own = target.kind === "own";
+    const [shots, hints] = await Promise.all([loadShots(t.shotKeys), own ? "" : ai.technicalHints(`${t.title}\n${t.details}`)]);
+    const onBranch = own ? Boolean(t.repos.own) : PREVIEWED.every(r => t.repos[r]);
     const session = await ai.startSession(t, {
       budgetCents: left,
       shots,
+      target,
       // Kohda has a branch only when the task changed it.
-      branches: onBranch ? Object.fromEntries(REPOS.filter(r => t.repos[r]).map(r => [r, branchOf(t)])) : {},
+      branches: onBranch ? Object.fromEntries(keysOf(t).filter(r => t.repos[r]).map(r => [r, branchOf(t)])) : {},
       text: names => [
         ai.taskText(t, names),
         onBranch && `## Already done\nEarlier work on this task is in the repos (you are on its branch).\n\n${t.summary ?? ""}`,
@@ -250,7 +311,7 @@ async function begin(t: CodingTask, request?: string): Promise<CodingTask> {
 async function beginFromPlan(t: CodingTask, sessionId: string, planCost: number): Promise<CodingTask> {
   try {
     await ai.setBudget(sessionId, t.budgetCents);
-    await ai.startBuild(sessionId, ai.taskText(t, t.shotKeys.map((k, i) => ai.uploadPath(shotName(k, i)))));
+    await ai.startBuild(sessionId, ai.taskText(t, t.shotKeys.map((k, i) => ai.uploadPath(shotName(k, i)))), isOwn(t));
   } catch (e) {
     // The planning session can't go on (ended, or Anthropic refused): build in a new one with the plan in the request.
     logger.info("coding desk: plan session can't build, starting a new one", { task: t.number, error: String((e as Error)?.message ?? e).slice(0, 200) });
@@ -263,26 +324,30 @@ async function beginFromPlan(t: CodingTask, sessionId: string, planCost: number)
 }
 
 export async function create(actor: AuthUser, input: z.infer<typeof taskBody>) {
-  needSetup();
+  needSetup(Boolean(input.repo && input.repo !== "hub"));
   if (input.shotKeys.some(k => !k.startsWith(shotPrefix(actor)))) throw badRequest("A screenshot couldn't be attached. Add it again.");
-  const { planSessionId, ...values } = input;
+  const { planSessionId, repo, ...values } = input;
+  const target = await resolveTarget(actor, repo);
+  const where = target.kind === "own" ? { targetRepo: target.repo, targetBranch: target.branch, ownerUserId: actor.id } : {};
   let planCost = 0;
   if (planSessionId) {
     const [used] = await db().select({ id: codingTasks.id }).from(codingTasks).where(eq(codingTasks.sessionId, planSessionId));
     if (used) throw conflict("This plan already became a task. Build a new plan.");
     const session = await ai.getSession(planSessionId).catch(() => null);
     if (session?.metadata && !session.metadata.coding_plan) throw badRequest("Unknown plan.");
+    // A plan read one codebase: it can't become a task for another.
+    if (session?.metadata && (session.metadata.coding_repo ?? "") !== (where.targetRepo ?? "")) throw badRequest("This plan was made for another repository. Build the plan again.");
     planCost = Math.ceil(Number(session?.usage?.list_cost?.amount ?? 0));
     if (planCost > values.budgetCents - MIN_START) throw badRequest(`Planning already used $${(planCost / 100).toFixed(2)}. Set the budget higher than that to start.`);
   }
-  const [row] = await db().insert(codingTasks).values({ ...values, plan: values.plan || null, doneWhen: values.doneWhen || null, id: newId(), createdBy: actor.email }).returning();
+  const [row] = await db().insert(codingTasks).values({ ...values, ...where, plan: values.plan || null, doneWhen: values.doneWhen || null, id: newId(), createdBy: actor.email }).returning();
   return view(await (planSessionId ? beginFromPlan(row!, planSessionId, planCost) : begin(row!)));
 }
 
 async function again(t: CodingTask, text: string) {
   if (t.sessionId) {
     try {
-      await ai.askAgain(t.sessionId, text);
+      await ai.askAgain(t.sessionId, text, isOwn(t));
       return save(t, { status: "working", problem: null, note: null, waitingSince: null, sessionRounds: t.sessionRounds + 1, log: line(t, "The AI is working on your change") });
     } catch (e) {
       // Anthropic being down isn't a reason to start (and pay for) a new session; a session that's gone is.
@@ -307,7 +372,7 @@ export const askForChanges = (actor: AuthUser, id: string, text: string) => act(
 /** The button for a problem the AI can solve by itself (or a start that failed). */
 export const retry = (id: string) => act(id, async t => {
   if (t.status !== "attention" || mergedAny(t)) throw conflict("There is nothing to try again.");
-  const failed = (what: "checks" | "preview") => REPOS.some(r => t.repos[r]?.[what]?.state === "failed");
+  const failed = (what: "checks" | "preview") => keysOf(t).some(r => t.repos[r]?.[what]?.state === "failed");
   if ((t.problem === "checks" && !failed("checks")) || (t.problem === "preview" && !failed("preview"))) throw conflict("Nothing failed that the AI could fix: the result just hasn't arrived. See the note on the task.");
   switch (t.problem) {
     case "start": return begin(t, t.requests.at(-1)?.text);
@@ -315,7 +380,14 @@ export const retry = (id: string) => act(id, async t => {
     case "empty": return again(t, "You stopped before the work was handed over. Finish the task, check it, and run submit.py.");
     case "checks": return again(t, `The automatic checks failed: ${t.note} Run the same checks, fix the cause, and submit again.`);
     case "preview": return again(t, `Vercel couldn't build the preview: ${t.note} Run the production build in the repo(s) concerned, fix the cause, and submit again.`);
-    case "conflict": return again(t, "The live code changed in the same places since you started. In the repo(s) concerned run `git fetch origin main:refs/remotes/origin/main` and `git merge origin/main`, resolve the conflicts so both changes keep working, run the checks, and submit again.");
+    case "conflict": return again(t, `The live code changed in the same places since you started. In the repo(s) concerned run \`git fetch origin ${mainOf(t)}:refs/remotes/origin/${mainOf(t)}\` and \`git merge origin/${mainOf(t)}\`, resolve the conflicts so both changes keep working, run the checks, and submit again.`);
+    case "github": {
+      await targetOf(t); // still not connected: says so
+      if (Object.keys(t.repos).length) return save(t, { status: "checking", problem: null, note: "Checking the pull request again.", waitingSince: new Date() });
+      if (t.sessionId) return save(t, { status: "working", problem: null, note: null, waitingSince: null });
+      return begin(t, t.requests.at(-1)?.text);
+    }
+    case "merge": return save(t, { status: "ready", problem: null, note: "Approve again to merge it." });
     default: throw conflict("This one can't be solved by trying again.");
   }
 });
@@ -338,22 +410,24 @@ export const reject = (id: string) => act(id, async t => {
   if (t.status === "live" || t.status === "deploying" || mergedAny(t)) throw conflict("This task is already live. Add a new task to undo it.");
   if (t.sessionId && t.status === "working") await ai.interrupt(t.sessionId).catch(e => logger.warn("coding desk: interrupt failed", { task: t.number, error: String(e).slice(0, 200) }));
   // While the branch still exists (its migrations are read from it). A failure here never blocks the reject.
-  const undone = await undoTestDatabase(t).catch(e => {
+  const undone = isOwn(t) ? 0 : await undoTestDatabase(t).catch(e => {
     logger.warn("coding desk: test database not cleaned up", { task: t.number, error: String((e as Error)?.message ?? e).slice(0, 300) });
     return 0;
   });
   if (undone) t = await save(t, { log: line(t, "Test database change undone") });
-  for (const repo of REPOS) {
+  const ref = await refsOf(t).catch(() => null); // a gone GitHub connection doesn't block the reject
+  if (ref) for (const repo of keysOf(t)) {
     const work = t.repos[repo];
-    if (work?.pull) await github.closePull(repo, work.pull.number);
-    if (work) await github.deleteBranch(repo, branchOf(t));
+    if (work?.pull) await github.closePull(ref(repo), work.pull.number);
+    if (work) await github.deleteBranch(ref(repo), branchOf(t));
   }
-  return save(t, { status: "rejected", problem: null, note: null, log: line(t, "Rejected") });
+  t = await endTaskSession(t);
+  return save(t, { status: "rejected", problem: null, note: null, log: line(t, ref ? "Rejected" : "Rejected (close its pull request on GitHub yourself: the GitHub connection is gone)") });
 });
 
 // ---- Approve ----------------------------------------------------------------------------------------------
 
-const mergedAny = (t: CodingTask) => REPOS.some(r => t.repos[r]?.merged);
+const mergedAny = (t: CodingTask) => keysOf(t).some(r => t.repos[r]?.merged);
 
 /** What approving a task outside the task page needs: the commits being approved, and its warnings (Slack). */
 export function approvalOf(t: CodingTask) {
@@ -368,6 +442,7 @@ export function approvalOf(t: CodingTask) {
  * Approve puts it live; `error` says when it can't (it changes or removes something that's already there). */
 export async function databaseChange(id: string) {
   const t = await load(id);
+  if (isOwn(t)) return { pending: [], error: null };
   const pending = await pendingMigrations(t);
   let error: string | null = null;
   try {
@@ -383,8 +458,9 @@ export const approve = (actor: AuthUser, id: string, input: z.infer<typeof appro
   let t = await evaluate(before); // the state right now, not what the page showed
   if (t.status !== "ready") throw conflict(t.note ?? "This task isn't ready to approve yet.");
   for (const repo of changed(t)) {
-    if (input.heads[repo] !== t.repos[repo]!.head) throw conflict("The task changed since you opened it. Look at the newest preview, then approve.");
+    if (input.heads[repo] !== t.repos[repo]!.head) throw conflict(`The task changed since you opened it. Look at the newest ${isOwn(t) ? "pull request" : "preview"}, then approve.`);
   }
+  if (isOwn(t)) return approveOwn(actor, t);
 
   // The live database first, so the new code never runs without its tables. Additions only (checked before anything
   // runs), so the code that's live now keeps working with them.
@@ -401,7 +477,7 @@ export const approve = (actor: AuthUser, id: string, input: z.infer<typeof appro
     const work = t.repos[repo]!;
     if (work.merged) continue;
     try {
-      const sha = await github.merge(repo, work.pull!.number, work.head, `${t.title} (desk #${t.number})`);
+      const sha = await github.merge(repo as Repo, work.pull!.number, work.head, `${t.title} (desk #${t.number})`);
       t = await save(t, { repos: { ...t.repos, [repo]: { ...work, merged: sha, live: { state: "waiting" } } } });
     } catch (e) {
       const half = mergedAny(t) ? " Part of it is already merged and going live; press Approve again for the rest." : "";
@@ -420,6 +496,7 @@ export const approve = (actor: AuthUser, id: string, input: z.infer<typeof appro
     }
   }
   for (const repo of REPOS) await github.deleteBranch(repo, branchOf(t)).catch(() => undefined);
+  t = await endTaskSession(t);
   let kohda = "";
   if (kohdaChanged(t)) {
     kohda = (await deployKohda())
@@ -430,12 +507,31 @@ export const approve = (actor: AuthUser, id: string, input: z.infer<typeof appro
   return save(t, { status: "deploying", problem: null, note: `Merged. Vercel is putting it live, usually within a few minutes.${kohda}`, waitingSince: new Date() });
 });
 
+/** Approve in an admin's own repo: merge the pull request into its default branch. That's the end of the task. */
+async function approveOwn(actor: AuthUser, t: CodingTask): Promise<CodingTask> {
+  const ref = await refsOf(t);
+  const work = t.repos.own!;
+  t = await save(t, { approvedBy: actor.email, approvedAt: new Date(), log: line(t, `Approved by ${actor.name}`) });
+  let sha: string;
+  try {
+    sha = await github.merge(ref(OWN), work.pull!.number, work.head, `${t.title} (desk #${t.number})`);
+  } catch (e) {
+    const why = `GitHub didn't merge it: ${said(e)} You can finish it on the pull request.`;
+    await park(t, "attention", why, "merge");
+    throw new HttpError(502, "merge_failed", why);
+  }
+  t = await save(t, { repos: { own: { ...work, merged: sha } } });
+  await github.deleteBranch(ref(OWN), branchOf(t)).catch(() => undefined);
+  t = await endTaskSession(t);
+  return park(t, "live", `Merged into ${mainOf(t)}.`);
+}
+
 // ---- Moving a task forward --------------------------------------------------------------------------------
 
 const submission = z.object({
   summary: z.string().max(20_000),
   // Partial: a session that started before a repo was added doesn't hand that repo over (= unchanged).
-  repos: z.partialRecord(z.enum(REPOS), z.object({
+  repos: z.partialRecord(z.enum([...REPOS, OWN]), z.object({
     base: z.string().regex(/^[0-9a-f]{40}$/),
     files: z.array(z.object({
       path: z.string().min(1).max(400),
@@ -446,54 +542,61 @@ const submission = z.object({
   })),
 });
 /** Checked here too, not only by the AI's script: these would change how checks, previews and deployments run. */
-export const isForbidden = (path: string, repo?: Repo) =>
+export const isForbidden = (path: string, repo?: RepoKey) =>
   path.startsWith("/") || path.split("/").some(p => p === ".." || p === "." || p === "" || p.toLowerCase() === ".git") ||
+  // An admin's own repo: only its workflows and secrets are off limits (its deployment files are theirs).
+  (repo === OWN ? /^\.github(\/|$)/i.test(path) || (/^\.env/i.test(path) && path !== ".env.example") :
   /^(\.github(\/|$)|vercel\.(json|ts|js|mjs)$|\.vercel(\/|$)|render\.ya?ml$)/i.test(path) || (/^\.env/i.test(path) && path !== ".env.example") ||
-  (repo === "kohda" && /^Dockerfile$/i.test(path));
+  (repo === "kohda" && /^Dockerfile$/i.test(path)));
 
 /** Puts what the AI handed over on the task's branch in each repo and opens the pull requests. */
 async function publish(t: CodingTask, output: { id: string; text: string }, remark: string | null): Promise<CodingTask> {
   const parsed = z.string().transform((s, c) => { try { return JSON.parse(s) as unknown; } catch { c.addIssue({ code: "custom", message: "not JSON" }); return z.NEVER; } }).pipe(submission).safeParse(output.text);
   if (!parsed.success) return park(t, "attention", "The AI handed over its work in a form the desk can't read.", "empty", { outputId: output.id });
   const data = parsed.data;
-  const bad = REPOS.flatMap(r => (data.repos[r]?.files ?? []).map(f => [r, f.path] as const)).find(([r, p]) => isForbidden(p, r));
+  const keys = keysOf(t);
+  const bad = keys.flatMap(r => (data.repos[r]?.files ?? []).map(f => [r, f.path] as const)).find(([r, p]) => isForbidden(p, r));
   if (bad) return park(t, "attention", `The AI tried to change ${bad[1]}, which coding tasks may not touch.`, "empty", { outputId: output.id });
 
   const branch = branchOf(t);
   const summary = remark ? `${data.summary}\n\nThe AI's own review still had a remark: ${remark}` : data.summary;
   const repos: CodingTask["repos"] = {};
-  for (const repo of REPOS) {
+  const at = await refsOf(t);
+  for (const repo of keys) {
+    const gh = at(repo);
     const { base: reported, files } = data.repos[repo] ?? { base: "", files: [] };
     const before = t.repos[repo];
     // Kohda unchanged: no branch and no pull request (it has no preview that would need one).
     if (!hasPreview(repo) && !files.length) {
-      if (before?.pull) await github.closePull(repo, before.pull.number);
-      if (before) await github.deleteBranch(repo, branch);
+      if (before?.pull) await github.closePull(gh, before.pull.number);
+      if (before) await github.deleteBranch(gh, branch);
       continue;
     }
-    const current = await github.branchHead(repo, branch);
+    const current = await github.branchHead(gh, branch);
     // Nothing to change here: the branch still exists (an empty commit), so the preview has its other half.
     if (!files.length && current && !before?.files.length) {
       repos[repo] = { ...before!, base: before?.base ?? reported, head: current, files: [] };
       continue;
     }
-    const base = files.length ? reported : (before?.base ?? (await github.mainHead(repo)));
-    if (files.length && !(await github.isOnMain(repo, base))) return park(t, "attention", `The AI's changes to ${NAMES[repo]} aren't based on the live code.`, "empty", { outputId: output.id });
+    const base = files.length ? reported : (before?.base ?? (await github.mainHead(gh)));
+    if (files.length && !(await github.isOnMain(gh, base))) return park(t, "attention", `The AI's changes to ${nameIn(t, repo)} aren't based on the live code.`, "empty", { outputId: output.id });
     const parents = current ? [current, ...(before && before.base !== base ? [base] : [])] : [base];
-    const head = await github.commit(repo, base, parents, `${t.title} (desk #${t.number})`, files);
-    await github.pointBranch(repo, branch, head, Boolean(current));
+    const head = await github.commit(gh, base, parents, `${t.title} (desk #${t.number})`, files);
+    await github.pointBranch(gh, branch, head, Boolean(current));
     const work: RepoWork = { base, head, files: files.map(({ path, status }) => ({ path, status })), pull: before?.pull };
     if (files.length) {
-      work.pull ??= await github.openPull(repo, branch, `${t.title} (desk #${t.number})`, `${summary}\n\n---\nCoding desk task #${t.number}. Approve or reject it in the Hub: ${config.appUrl}/admin-panel/coding/${t.id}`);
+      work.pull ??= await github.openPull(gh, branch, `${t.title} (desk #${t.number})`, `${summary}\n\n---\nCoding desk task #${t.number}. Approve or reject it in the Hub: ${config.appUrl}/admin-panel/coding/${t.id}`);
     } else if (work.pull) {
-      await github.closePull(repo, work.pull.number);
+      await github.closePull(gh, work.pull.number);
       work.pull = undefined;
     }
     repos[repo] = work;
   }
   return save(t, {
     repos, summary, outputId: output.id, status: "checking", problem: null, waitingSince: new Date(),
-    note: "Running the automatic checks and building the preview.", log: line(t, `Finished coding${repos.kohda ? " (Kohda too)" : ""}. Running the checks and building the preview`),
+    ...(isOwn(t)
+      ? { note: "Pull request opened. Waiting for the repository's automatic checks, if it has any.", log: line(t, "Finished coding. Pull request opened, waiting for the repository's checks") }
+      : { note: "Running the automatic checks and building the preview.", log: line(t, `Finished coding${repos.kohda ? " (Kohda too)" : ""}. Running the checks and building the preview`) }),
   });
 }
 
@@ -534,10 +637,13 @@ async function follow(t: CodingTask): Promise<CodingTask> {
 
 /** After the AI: checks, preview and conflicts decide between checking, ready and attention. */
 async function evaluate(t: CodingTask): Promise<CodingTask> {
+  if (isOwn(t) && !t.repos.own) return t; // nothing handed over yet
   const repos = { ...t.repos };
-  const conflicts: Repo[] = [];
+  const conflicts: RepoKey[] = [];
   let settled = true;
-  for (const repo of REPOS) {
+  const at = await refsOf(t);
+  const keys = keysOf(t);
+  for (const repo of keys) {
     const work = repos[repo];
     if (!work) {
       if (hasPreview(repo)) return t;
@@ -546,36 +652,42 @@ async function evaluate(t: CodingTask): Promise<CodingTask> {
     if (work.merged) continue;
     const next: RepoWork = { ...work };
     if (work.files.length) {
-      const pull = await github.readPull(repo, work.pull!.number);
+      const pull = await github.readPull(at(repo), work.pull!.number);
       if (pull.merged) {
         repos[repo] = { ...work, merged: pull.merged, live: { state: "waiting" } };
         continue;
       }
-      if (!pull.open) return park(t, "attention", `The pull request for ${NAMES[repo]} was closed on GitHub. Reject this task, or open it again there.`, "closed");
+      if (!pull.open) return park(t, "attention", `The pull request for ${nameIn(t, repo)} was closed on GitHub. Reject this task, or open it again there.`, "closed");
       next.head = pull.head;
-      next.checks = await github.readChecks(repo, pull.head);
+      next.checks = await github.readChecks(at(repo), pull.head);
+      if (repo === OWN) next.checks = ownChecks(next.checks, since(t.waitingSince));
       if (pull.mergeable === false) conflicts.push(repo);
       if (pull.mergeable === null) settled = false;
     }
-    next.preview = hasPreview(repo) ? await github.readDeployment(repo, next.head) : undefined;
+    next.preview = hasPreview(repo) ? await github.readDeployment(at(repo), next.head) : undefined;
     repos[repo] = next;
   }
-  const open = REPOS.filter(r => repos[r] && !repos[r]!.merged);
+  const open = keys.filter(r => repos[r] && !repos[r]!.merged);
   const work = open.map(r => [r, repos[r]!] as const);
+  if (isOwn(t) && changed(t).every(r => repos[r]!.merged)) return park(await endTaskSession(await save(t, { repos })), "live", "Merged on GitHub.");
   if (changed(t).every(r => repos[r]!.merged)) return save(t, { repos, status: "deploying", problem: null, note: "Merged on GitHub. Vercel is putting it live.", waitingSince: new Date() });
 
   const failedChecks = work.filter(([, w]) => w.checks?.state === "failed");
-  if (failedChecks.length) return park(t, "attention", `The automatic checks found a problem in ${failedChecks.map(([r, w]) => `${NAMES[r]} (${w.checks!.note})`).join(" and ")}.`, "checks", { repos });
-  if (conflicts.length) return park(t, "attention", `The live code of ${conflicts.map(r => NAMES[r]).join(" and ")} changed in the same places since the AI started.`, "conflict", { repos });
+  if (failedChecks.length) return park(t, "attention", `The automatic checks found a problem in ${failedChecks.map(([r, w]) => `${nameIn(t, r)} (${w.checks!.note})`).join(" and ")}.`, "checks", { repos });
+  if (conflicts.length) return park(t, "attention", `The live code of ${conflicts.map(r => nameIn(t, r)).join(" and ")} changed in the same places since the AI started.`, "conflict", { repos });
   const failedPreview = work.filter(([, w]) => w.preview?.state === "failed");
   if (failedPreview.length) return park(t, "attention", `The preview of ${failedPreview.map(([r]) => NAMES[r]).join(" and ")} couldn't be built.`, "preview", { repos });
 
   const noChecks = work.some(([, w]) => w.files.length && w.checks?.state !== "passed");
   const noPreview = work.some(([r, w]) => hasPreview(r) && w.preview?.state !== "passed");
   const kohdaNote = repos.kohda?.files.length ? " Kohda's part has no preview: its checks passed, and the preview still uses the live Kohda." : "";
+  if (isOwn(t) && settled && !noChecks) {
+    const none = repos.own?.checks?.note === "No automatic checks in this repo";
+    return park(t, "ready", `${none ? "This repository has no automatic checks." : "Checks passed."} Look at the pull request, then approve to merge it into ${mainOf(t)}.`, null, { repos });
+  }
   if (settled && !noChecks && !noPreview) return park(t, "ready", `Checks passed and the preview is up. Look at it, then approve.${kohdaNote}`, null, { repos });
   if (since(t.waitingSince) > 30 * MINUTE) {
-    const what = noChecks ? "The automatic checks haven't finished after 30 minutes. Are the ci.yml files on main, and is GitHub Actions on?" : "Vercel hasn't reported a preview after 30 minutes. Is each repository connected to its Vercel project?";
+    const what = isOwn(t) ? "The repository's automatic checks haven't finished after 30 minutes. Look at the pull request on GitHub." : noChecks ? "The automatic checks haven't finished after 30 minutes. Are the ci.yml files on main, and is GitHub Actions on?" : "Vercel hasn't reported a preview after 30 minutes. Is each repository connected to its Vercel project?";
     return park(t, "attention", what, noChecks ? "checks" : "preview", { repos });
   }
   const waits = [noChecks && "running the automatic checks", noPreview && "building the preview"].filter(Boolean).join(" and ") || "finishing up";
@@ -587,7 +699,7 @@ async function watchDeploy(t: CodingTask): Promise<CodingTask> {
   const repos = { ...t.repos };
   for (const repo of changed(t)) {
     const merged = repos[repo]!.merged!;
-    repos[repo] = { ...repos[repo]!, live: repo === "kohda" ? await kohdaLive(merged) : await github.readDeployment(repo, merged) };
+    repos[repo] = { ...repos[repo]!, live: repo === "kohda" ? await kohdaLive(merged) : await github.readDeployment(repo as Repo, merged) };
   }
   const states = changed(t).map(r => repos[r]!.live!.state);
   if (states.every(s => s === "passed")) return park(t, "live", "It's on the live site.", null, { repos });
@@ -616,6 +728,9 @@ async function syncOne(seen: CodingTask): Promise<CodingTask> {
     if (t.status === "deploying" || t.problem === "deploy") return await watchDeploy(t);
     return t;
   } catch (e) {
+    if (isOwn(t) && e instanceof HttpError && (e.code === "github_reconnect" || (e.code === "github_error" && github.githubStatus(e) === 401))) {
+      return t.problem === "github" ? t : await park(t, "attention", "The GitHub connection this task uses is gone or needs a reconnect. Reconnect GitHub in Settings › App connections, then press Try again.", "github");
+    }
     logger.warn("coding desk: sync failed", { task: t.number, error: String((e as Error)?.message ?? e).slice(0, 300) });
     const row = await load(t.id);
     return { ...row, note: said(e) };
@@ -626,8 +741,36 @@ async function syncOne(seen: CodingTask): Promise<CodingTask> {
 
 /** Cron: every task something is happening on. */
 export async function syncOpenTasks() {
-  if (missingSettings().length) return { skipped: "not set up" };
-  const open = await db().select().from(codingTasks).where(inArray(codingTasks.status, ["working", "checking", "deploying"])).limit(20);
+  if (missingSettings(true).length) return { skipped: "not set up" };
+  const hubReady = !missingSettings().length;
+  const open = (await db().select().from(codingTasks).where(inArray(codingTasks.status, ["working", "checking", "deploying"])).limit(20))
+    .filter(t => hubReady || isOwn(t));
   for (const t of open) await syncOne(t);
-  return { synced: open.length };
+  const ended = await endOldPlans().catch(e => {
+    logger.warn("coding desk: old plans not cleaned up", { error: String((e as Error)?.message ?? e).slice(0, 200) });
+    return 0;
+  });
+  return { synced: open.length, plansEnded: ended };
+}
+
+const DAY = 24 * 60 * MINUTE;
+let plansCheckedAt = 0;
+/** Plans that never became a task, a day on: their sessions (sandboxes) are deleted. Checked once an hour. */
+async function endOldPlans() {
+  if (Date.now() - plansCheckedAt < 60 * MINUTE) return 0;
+  plansCheckedAt = Date.now();
+  const { client } = await ai.anthropic();
+  const list = (client.beta.sessions as unknown as { list(p: Record<string, unknown>): AsyncIterable<ai.Session & { created_at?: string }> }).list;
+  const old: string[] = [];
+  for await (const s of list.call(client.beta.sessions, { agent_id: config.coding.agentId, "created_at[lt]": new Date(Date.now() - DAY).toISOString(), "created_at[gt]": new Date(Date.now() - 14 * DAY).toISOString(), limit: 100 })) {
+    if (s.metadata?.coding_plan) old.push(s.id);
+    if (old.length >= 50) break;
+  }
+  if (!old.length) return 0;
+  const tasks = new Set((await db().select({ id: codingTasks.sessionId }).from(codingTasks).where(inArray(codingTasks.sessionId, old))).map(r => r.id));
+  let ended = 0;
+  for (const id of old.filter(id => !tasks.has(id))) {
+    await ai.endSession(id).then(() => ended++, e => logger.info("coding desk: old plan not ended", { error: String((e as Error)?.message ?? e).slice(0, 200) }));
+  }
+  return ended;
 }

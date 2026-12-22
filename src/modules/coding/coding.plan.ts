@@ -16,13 +16,14 @@ import { logger } from "../../utils/logger.js";
 import * as ai from "./coding.agent.js";
 import { codingTasks } from "./coding.model.js";
 import { loadShots, needSetup, shotName, shotPrefix, taskBody } from "./coding.service.js";
+import { resolveTarget } from "./coding.repos.js";
 
 /** Most one plan (all its rounds) may cost. */
 export const PLAN_CAP_CENTS = 200;
 /** After the AI stops, how long to wait for its plan file to show up. */
 const FILE_WAIT_MS = 45_000;
 
-export const planBody = taskBody.pick({ title: true, details: true, doneWhen: true, model: true, budgetCents: true, shotKeys: true })
+export const planBody = taskBody.pick({ title: true, details: true, doneWhen: true, model: true, budgetCents: true, shotKeys: true, repo: true })
   .extend({ sessionId: z.string().regex(/^[\w-]{10,80}$/, "Unknown plan.").optional() })
   .strict();
 export const planSession = z.string().regex(/^[\w-]{10,80}$/, "Unknown plan.");
@@ -41,8 +42,8 @@ export type PlanStatus = {
   error?: string;
 };
 
-/** A session started for one model and set of screenshots can only plan again for the same ones. */
-const fingerprint = (model: string, shotKeys: string[]) => createHash("sha256").update(`${model}|${shotKeys.join(",")}`).digest("hex").slice(0, 16);
+/** A session started for one model, set of screenshots and repo can only plan again for the same ones. */
+const fingerprint = (model: string, shotKeys: string[], repo = "") => createHash("sha256").update(`${model}|${shotKeys.join(",")}${repo ? `|${repo}` : ""}`).digest("hex").slice(0, 16);
 const costOf = (s: ai.Session) => Math.ceil(Number(s.usage?.list_cost?.amount ?? 0));
 const isTask = async (sessionId: string) => (await getOrm().select({ id: codingTasks.id }).from(codingTasks).where(eq(codingTasks.sessionId, sessionId))).length > 0;
 
@@ -52,10 +53,11 @@ async function planOnly(sessionId: string) {
 
 /** "Build plan" (and "Update plan"): → { sessionId, file } for the page to follow. */
 export async function startPlan(actor: AuthUser, input: z.infer<typeof planBody>) {
-  needSetup();
+  const target = await resolveTarget(actor, input.repo);
+  needSetup(target.kind === "own");
   if (input.shotKeys.some(k => !k.startsWith(shotPrefix(actor)))) throw badRequest("A screenshot couldn't be attached. Add it again.");
   const file = ai.planFileName();
-  const fp = fingerprint(input.model, input.shotKeys);
+  const fp = fingerprint(input.model, input.shotKeys, target.kind === "own" ? target.repo : "");
   const request = (shots: string[]) => ai.taskText({ title: input.title, details: input.details, doneWhen: input.doneWhen || null }, shots);
 
   if (input.sessionId) {
@@ -69,17 +71,18 @@ export async function startPlan(actor: AuthUser, input: z.infer<typeof planBody>
       } catch (e) {
         logger.info("coding desk: plan session can't continue, starting a new one", { error: String((e as Error)?.message ?? e).slice(0, 200) });
       }
-    } else if (s?.status === "running") {
-      await ai.interrupt(s.id).catch(() => undefined); // the old plan is no longer wanted
     }
+    // The old plan is no longer wanted (another repo, model or screenshots, or it can't go on): its sandbox goes.
+    if (s?.metadata?.coding_plan) await ai.endSession(s.id).catch(() => undefined);
   }
 
   try {
-    const [shots, hints] = await Promise.all([loadShots(input.shotKeys), ai.technicalHints(`${input.title}\n${input.details}`)]);
+    const [shots, hints] = await Promise.all([loadShots(input.shotKeys), target.kind === "own" ? "" : ai.technicalHints(`${input.title}\n${input.details}`)]);
     const session = await ai.startSession({ model: input.model, title: input.title }, {
       budgetCents: Math.min(PLAN_CAP_CENTS, input.budgetCents),
       shots,
       branches: {},
+      target,
       plan: { metadata: { fp } },
       text: names => ai.planRequest([request(names), hints].filter(Boolean).join("\n\n"), file, false),
     });
@@ -93,7 +96,7 @@ export async function startPlan(actor: AuthUser, input: z.infer<typeof planBody>
 
 /** Where the plan is; the page asks every few seconds until it's ready or failed. */
 export async function planStatus(sessionId: string, file: string): Promise<PlanStatus> {
-  needSetup();
+  needSetup(true);
   await planOnly(sessionId);
   let round: Awaited<ReturnType<typeof ai.readPlanRound>>;
   try {
@@ -134,12 +137,15 @@ export async function planStatus(sessionId: string, file: string): Promise<PlanS
   return failed("The AI finished without writing a plan. Build the plan again.");
 }
 
-/** The form was closed or the request changed: stop paying for a plan nobody will read. */
+/** The form was closed or the request changed: stop paying for a plan nobody will read, and delete its sandbox. */
 export async function stopPlan(sessionId: string) {
-  needSetup();
+  needSetup(true);
   if (await isTask(sessionId)) return { stopped: false };
   const s = await ai.getSession(sessionId).catch(() => null);
   if (!s || (s.metadata && !s.metadata.coding_plan)) return { stopped: false };
-  if (s.status === "running" || s.status === "rescheduling") await ai.interrupt(sessionId).catch(() => undefined);
+  await ai.endSession(sessionId).catch(async e => {
+    logger.info("coding desk: plan session not deleted, stopping it", { error: String((e as Error)?.message ?? e).slice(0, 200) });
+    if (s.status === "running" || s.status === "rescheduling") await ai.interrupt(sessionId).catch(() => undefined);
+  });
   return { stopped: true };
 }
