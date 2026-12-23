@@ -1,3 +1,4 @@
+import { recordUsage } from "../../modules/api-keys/usage.service.js";
 import { execFile } from "node:child_process";
 import { createWriteStream } from "node:fs";
 import { mkdtemp, readFile, rename, rm, writeFile } from "node:fs/promises";
@@ -162,7 +163,9 @@ async function askPlanner(brief: object, inputs: { label: string; jpeg: string }
       }),
     });
     if (!response.ok) throw new Error(`Anthropic edit planner failed (HTTP ${response.status}).`);
-    const result = z.object({ content: z.array(z.object({ type: z.string(), text: z.string().optional() })), stop_reason: z.string().nullable().optional() }).parse(await response.json());
+    const payload = await response.json();
+    await recordUsage("anthropic", anthropicModel, payload.usage);
+    const result = z.object({ content: z.array(z.object({ type: z.string(), text: z.string().optional() })), stop_reason: z.string().nullable().optional() }).parse(payload);
     const text = result.content.find(block => block.type === "text")?.text ?? "";
     if (!text || result.stop_reason === "max_tokens") throw new Error("Anthropic did not return a complete edit plan.");
     return text;
@@ -191,6 +194,7 @@ async function askPlanner(brief: object, inputs: { label: string; jpeg: string }
     choices: z.array(z.object({ finish_reason: z.string().nullable().optional(), message: z.object({ content: z.string().nullable() }) })).min(1),
     usage: z.object({ prompt_tokens: z.number(), completion_tokens: z.number() }).partial().optional(),
   }).parse(await response.json());
+  await recordUsage("openai", plannerModel, result.usage);
   const choice = result.choices[0]!;
   if (!choice.message.content || choice.finish_reason === "length") throw new Error("OpenAI did not return a complete edit plan.");
   logger.info("Reel edit planned", { planner: "openai", model: plannerModel, usage: result.usage });

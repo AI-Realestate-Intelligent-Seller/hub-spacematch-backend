@@ -1,3 +1,4 @@
+import { recordUsage } from "../../modules/api-keys/usage.service.js";
 // OpenAI Images API (https://platform.openai.com/docs/api-reference/images), called with fetch so no SDK is needed.
 // Used by Kohda's image editing (assistant.images.ts): edit an image (/images/edits) or make one (/images/generations).
 import { config } from "../../config/index.js";
@@ -20,7 +21,7 @@ export class OpenAIImageError extends Error {
 export const OPENAI_EDITABLE = /^image\/(png|jpeg|webp)$/;
 const EXT: Record<string, string> = { "image/png": "png", "image/jpeg": "jpg", "image/webp": "webp" };
 
-type ImagesResponse = { data?: { b64_json?: string; revised_prompt?: string }[]; output_format?: string; error?: { message?: string; code?: string; type?: string } };
+type ImagesResponse = { usage?: unknown; data?: { b64_json?: string; revised_prompt?: string }[]; output_format?: string; error?: { message?: string; code?: string; type?: string } };
 
 /**
  * `image` edited as `prompt` says, or a new image without one. Tries each model in turn: a missing one is skipped, a
@@ -82,6 +83,7 @@ async function once(apiKey: string, model: string, req: { quality: string; promp
     const status = code === "model_not_found" ? 404 : res.status;
     throw new OpenAIImageError(`OpenAI image request failed (${model}, HTTP ${res.status}${code ? `, ${code}` : ""}): ${message}`, "unavailable", status);
   }
+  await recordUsage("openai", model, json.usage);
   const b64 = json.data?.[0]?.b64_json;
   if (!b64) throw new OpenAIImageError(`OpenAI (${model}) returned no image.`, "unavailable", 502);
   const format = json.output_format ?? "png";

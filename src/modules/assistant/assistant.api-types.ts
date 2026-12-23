@@ -18,7 +18,7 @@ export type Usage = {
   cache_creation_input_tokens?: number | null;
 };
 
-export type ModelReply = { content: Block[]; stop_reason: string | null; usage: Usage };
+export type ModelReply = { model?: string; content: Block[]; stop_reason: string | null; usage: Usage };
 
 export type Tool = { name: string; description: string; input_schema: { type: "object"; [key: string]: unknown } };
 

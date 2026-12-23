@@ -1,3 +1,4 @@
+import { recordUsage } from "../../modules/api-keys/usage.service.js";
 // Jarvis, the Hub assistant.
 // One question = a loop: Claude replies, asks for lookups, we run them as the asking person, send the results
 // back, until Claude answers. Every API message is saved unchanged and replayed on the next question.
@@ -182,6 +183,7 @@ async function runLoop(caller: Caller, threadId: string): Promise<"answered" | "
       throw apiFailure(error);
     }
     history.push({ role: "assistant", content: response.content });
+    await recordUsage("anthropic", response.model ?? config.assistant.model, response.usage);
     await append(threadId, "assistant", response.content, { usage: usageOf(response.usage) });
 
     const calls = response.content.filter((b): b is ToolUseBlock => b.type === "tool_use");

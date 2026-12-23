@@ -1,3 +1,4 @@
+import { recordUsage } from "../../modules/api-keys/usage.service.js";
 // OpenAI Responses API (https://platform.openai.com/docs/api-reference/responses), called with fetch so no SDK
 // is needed. Used by the listing plan (web research + structured write-up).
 //
@@ -27,6 +28,8 @@ export type ResponseResult = { text: string; status: string; incompleteReason?: 
 
 const Out = z.object({
   id: z.string(),
+  usage: z.unknown().optional(),
+  model: z.string().optional(),
   status: z.string(),
   incomplete_details: z.object({ reason: z.string().optional() }).nullable().optional(),
   error: z.object({ message: z.string().optional() }).nullable().optional(),
@@ -80,6 +83,7 @@ export async function respond(req: ResponseRequest): Promise<ResponseResult> {
     await sleep(3000, req.signal);
     r = await call(`${API}/${r.id}`, { method: "GET", signal: req.signal });
   }
+  await recordUsage("openai", r.model ?? req.model, r.usage);
   if (r.status === "failed") throw new Error(`OpenAI failed: ${r.error?.message ?? "unknown error"}`);
   const parts = (r.output ?? []).filter(o => o.type === "message").flatMap(o => o.content ?? []);
   return {

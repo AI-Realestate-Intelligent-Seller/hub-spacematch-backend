@@ -89,9 +89,8 @@ export const PROVIDERS: ProviderFacts[] = [
 ];
 
 /** Whether a key is set, and its last 4 characters: never the key itself. */
-export function last4(key: string | undefined): { set: boolean; last4: string | null } {
-  const k = key?.trim() ?? "";
-  return k ? { set: true, last4: k.slice(-4) } : { set: false, last4: null };
+export function keyStatus(key: string | undefined) {
+  return { set: Boolean(key?.trim()) };
 }
 
 /** The 1st of `now`'s month, 00:00 UTC. */

@@ -3,11 +3,12 @@
 import type { Request } from "express";
 import { config } from "../../config/index.js";
 import { kohda, kohdaEnabled } from "../assistant/kohda.client.js";
-import { last4, monthStart, PROVIDERS, readAnthropicCost, readElevenLabs, readOpenAiCost, type ProviderFacts } from "./providers.js";
+import { reportingKey, spending } from "./usage.service.js";
+import { keyStatus, monthStart, PROVIDERS, readAnthropicCost, readElevenLabs, readOpenAiCost, type ProviderFacts } from "./providers.js";
 
 export type Line = { label: string; value?: string; sub?: string; error?: string };
 export type ProviderRow = ProviderFacts & {
-  key: { set: boolean; last4: string | null };
+  key: { set: boolean };
   keyWhere: string;
   adminKeySet?: boolean;
   lines: Line[];
@@ -16,15 +17,15 @@ export type ProviderRow = ProviderFacts & {
 export type ApiKeysReport = { checkedAt: string; monthStart: string; providers: ProviderRow[] };
 
 type KohdaKeys = {
-  anthropic: { set: boolean; last4: string | null; model: string; costUsd: number | null };
-  voyage: { set: boolean; last4: string | null; model: string; tokens: number; costUsd: number; enabled: boolean };
+  anthropic: { set: boolean; model: string; costUsd: number | null };
+  voyage: { set: boolean; model: string; tokens: number; costUsd: number; enabled: boolean };
 };
 
 const CACHE_MS = 5 * 60_000;
 let cached: { at: number; report: ApiKeysReport } | null = null;
 
 const usd = (n: number) => `$${n.toLocaleString("en-US", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
-const fail = (label: string, error: unknown): Line => ({ label, error: (error as Error).message });
+const fail = (label: string, _error: unknown): Line => ({ label, error: "Provider usage unavailable." });
 
 function withTimeout<T>(work: Promise<T>, ms = 5_000): Promise<T> {
   return Promise.race([work, new Promise<T>((_, reject) => setTimeout(() => reject(new Error("took too long")), ms))]);
@@ -45,8 +46,8 @@ export async function getApiKeys(req: Request, { fresh = false } = {}): Promise<
   const [kohdaRes, eleven, openaiCost, anthropicCost] = await Promise.allSettled([
     kohdaKeys(req, now.getUTCDate()),
     k.elevenlabs?.trim() ? readElevenLabs(k.elevenlabs.trim()) : Promise.reject(new Error("no key")),
-    k.openaiAdmin?.trim() ? readOpenAiCost(k.openaiAdmin.trim(), since) : Promise.reject(new Error("no admin key")),
-    k.anthropicAdmin?.trim() ? readAnthropicCost(k.anthropicAdmin.trim(), since) : Promise.reject(new Error("no admin key")),
+    spending("openai", since, k.openaiAdmin, readOpenAiCost),
+    spending("anthropic", since, k.anthropicAdmin, readAnthropicCost),
   ]);
   const kd = kohdaRes.status === "fulfilled" ? kohdaRes.value : null;
 
@@ -54,23 +55,13 @@ export async function getApiKeys(req: Request, { fresh = false } = {}): Promise<
     ...row, warn: row.key.set ? null : `No key set: ${row.powers.join(", ")} won't work.`,
   });
 
-  // Anthropic: the backend's key (Kohda has its own), account spend with the admin key, Kohda's own count.
-  const anthropicLines: Line[] = [];
-  if (anthropicCost.status === "fulfilled") {
-    anthropicLines.push({ label: "Whole account this month", value: usd(anthropicCost.value.costUsd), sub: "From Anthropic; can be 4–24 hours behind" });
-  } else if (!k.anthropicAdmin?.trim()) {
-    anthropicLines.push({ label: "Whole account this month", sub: "Add ANTHROPIC_ADMIN_KEY on the server to see it" });
-  } else anthropicLines.push(fail("Whole account this month", anthropicCost.reason));
+  const unavailable = { label: "Monthly usage", error: "Usage unavailable." };
+  const openaiLines = [openaiCost.status === "fulfilled" ? openaiCost.value : unavailable];
+  const anthropicLines: Line[] = [anthropicCost.status === "fulfilled" ? anthropicCost.value : unavailable];
   if (kd) {
     anthropicLines.push({ label: "Kohda this month", value: kd.anthropic.costUsd === null ? "—" : usd(kd.anthropic.costUsd),
-      sub: `Counted by Kohda · ${kd.anthropic.model} · Kohda's key ${kd.anthropic.set ? `…${kd.anthropic.last4}` : "not set"}` });
+      sub: `Counted by Kohda · ${kd.anthropic.model}` });
   } else anthropicLines.push(fail("Kohda this month", (kohdaRes as PromiseRejectedResult).reason));
-
-  const openaiLines: Line[] = openaiCost.status === "fulfilled"
-    ? [{ label: "Whole account this month", value: usd(openaiCost.value.costUsd), sub: "From OpenAI (daily)" }]
-    : !k.openaiAdmin?.trim()
-      ? [{ label: "Whole account this month", sub: "Add OPENAI_ADMIN_KEY on the server to see it" }]
-      : [fail("Whole account this month", openaiCost.reason)];
 
   const elevenLines: Line[] = [];
   let elevenWarn: string | null = null;
@@ -87,13 +78,13 @@ export async function getApiKeys(req: Request, { fresh = false } = {}): Promise<
     : [fail("Kohda knowledge this month", (kohdaRes as PromiseRejectedResult).reason)];
 
   const rows: ProviderRow[] = [
-    missing({ ...facts.anthropic, key: last4(k.anthropic), keyWhere: "Backend (Kohda has its own)", adminKeySet: !!k.anthropicAdmin?.trim(), lines: anthropicLines }),
-    missing({ ...facts.openai, key: last4(k.openai), keyWhere: "Backend", adminKeySet: !!k.openaiAdmin?.trim(), lines: openaiLines }),
-    missing({ ...facts.gemini, key: last4(k.gemini), keyWhere: "Backend",
+    missing({ ...facts.anthropic, key: keyStatus(k.anthropic), keyWhere: "Backend (Kohda has its own)", adminKeySet: !!reportingKey(k.anthropicAdmin), lines: anthropicLines }),
+    missing({ ...facts.openai, key: keyStatus(k.openai), keyWhere: "Backend", adminKeySet: !!reportingKey(k.openaiAdmin), lines: openaiLines }),
+    missing({ ...facts.gemini, key: keyStatus(k.gemini), keyWhere: "Backend",
       lines: [{ label: "Usage", sub: "Google doesn't share usage for this key: see AI Studio" }] }),
-    kd ? missing({ ...facts.voyage, key: { set: kd.voyage.set, last4: kd.voyage.last4 }, keyWhere: "Kohda", lines: voyageLines })
-      : { ...facts.voyage, key: { set: false, last4: null }, keyWhere: "Kohda", lines: voyageLines, warn: null },
-    (row => ({ ...row, warn: row.warn ?? elevenWarn }))(missing({ ...facts.elevenlabs, key: last4(k.elevenlabs), keyWhere: "Backend", lines: elevenLines })),
+    kd ? missing({ ...facts.voyage, key: { set: kd.voyage.set }, keyWhere: "Kohda", lines: voyageLines })
+      : { ...facts.voyage, key: { set: false }, keyWhere: "Kohda", lines: voyageLines, warn: null },
+    (row => ({ ...row, warn: row.warn ?? elevenWarn }))(missing({ ...facts.elevenlabs, key: keyStatus(k.elevenlabs), keyWhere: "Backend", lines: elevenLines })),
   ];
 
   const report = { checkedAt: now.toISOString(), monthStart: since.toISOString(), providers: rows };

@@ -1,3 +1,5 @@
+import { productionKeyWriter, providerVariables } from "../../config/env.js";
+import { saveProviderKey } from "../api-keys/vercel.service.js";
 import { Router } from "express";
 import { requireAuth, requireRole } from "../../middlewares/auth.js";
 import { getApiKeys } from "../api-keys/api-keys.service.js";
@@ -43,8 +45,18 @@ settingRoutes.put("/cma-limits", async (req, res) => {
   res.set("Cache-Control", "no-store").json({ ...saved, released });
 });
 
-// Admin › Settings › API keys: the AI keys in use (last 4 characters only), usage, plans and billing links.
+// Admin › Settings › API keys: the AI keys in use (configuration status only), usage, plans and billing links.
 // ?fresh=1 skips the 5-minute cache (the page's Refresh button).
 settingRoutes.get("/api-keys", async (req, res) => {
-  res.set("Cache-Control", "no-store").json(await getApiKeys(req, { fresh: req.query.fresh === "1" }));
+  res.set("Cache-Control", "no-store").json({
+    ...await getApiKeys(req, { fresh: req.query.fresh === "1" }),
+    keyVariables: productionKeyWriter ? providerVariables : null,
+  });
+});
+
+settingRoutes.put("/api-keys", async (req, res) => {
+  res.set("Cache-Control", "no-store");
+  if (!req.is("application/json")) return res.sendStatus(415);
+  const result = await saveProviderKey(req.body, productionKeyWriter);
+  res.status(result.status).json(result.body);
 });

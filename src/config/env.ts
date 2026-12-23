@@ -152,6 +152,9 @@ const EnvSchema = z.object({
   // Optional admin keys, only for Admin › Settings › API keys to show what each account spent this month.
   ANTHROPIC_ADMIN_KEY: optionalString,
   OPENAI_ADMIN_KEY: optionalString,
+  HUB_VERCEL_TOKEN: optionalString,
+  HUB_VERCEL_PROJECT_ID: optionalString,
+  HUB_VERCEL_TEAM_ID: optionalString,
   // Which planner edits reels when both keys are set: "openai" or "anthropic" (default: anthropic if its key is set).
   REEL_PLANNER: z.enum(["openai", "anthropic"]).optional(),
 
@@ -387,3 +390,18 @@ function loadEnv(): Env {
 export const env = loadEnv();
 /** True on a Vercel preview deployment (test data only). */
 export const isPreview = process.env.VERCEL_ENV === "preview";
+
+// Never allow preview deployments to manage production secrets.
+export const productionKeyWriter = process.env.VERCEL_ENV === "production" &&
+  env.HUB_VERCEL_TOKEN && env.HUB_VERCEL_PROJECT_ID && env.HUB_VERCEL_TEAM_ID &&
+  (!process.env.VERCEL_PROJECT_ID || process.env.VERCEL_PROJECT_ID === env.HUB_VERCEL_PROJECT_ID)
+  ? { token: env.HUB_VERCEL_TOKEN, project: env.HUB_VERCEL_PROJECT_ID, team: env.HUB_VERCEL_TEAM_ID }
+  : null;
+
+export const providerVariables = {
+  openai: env.REEL_PLANNER_KEY ? "REEL_PLANNER_KEY" : env.OPENAI_API_KEY || !env.OPENAI_KEY ? "OPENAI_API_KEY" : "OPENAI_KEY",
+  anthropic: env.ASSISTANT_ANTHROPIC_API_KEY ? "ASSISTANT_ANTHROPIC_API_KEY" : env.ANTHROPICS_API_KEY ? "ANTHROPICS_API_KEY" : "ANTHROPIC_API_KEY",
+  gemini: "GEMINI_API_KEY",
+  elevenlabs: process.env.ELEVEN_LABS_API_KEY?.trim() ? "ELEVEN_LABS_API_KEY" :
+    process.env.REEL_SCRIBE_KEY?.trim() || !process.env.ELEVENLABS_API_KEY?.trim() ? "REEL_SCRIBE_KEY" : "ELEVENLABS_API_KEY",
+};
