@@ -140,6 +140,10 @@
     {
       "path": "/api/v1/cron/growth-plan-monday",
       "schedule": "15 14 * * 1"
+    },
+    {
+      "path": "/api/v1/cron/rental-availability",
+      "schedule": "7 * * * *"
     }
   ]
 }

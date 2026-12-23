@@ -32,7 +32,7 @@ Hub pages, for pointing people to the right place:
 - Today (/home): the day's tasks from Lofty, Needs you now.
 - Clients > Inbox (/inbox): client form submissions; call new ones within the hour.
 - Clients > Send a form (/forms); Appointments (/appointments): appointments the team booked; accept them and log how they went.
-- Clients > Emails (/emails), 100% rentals (/commission-rentals), Vendors (/resources).
+- Clients > Emails (/emails), 100% rentals (/commission-rentals), Rental availability (/rental-availability), Vendors (/resources).
 - Listings > My listings (/listings) and each listing's page; Price a home (/new): order a CMA; Net sheet (/net-sheet); Listing decks (/presentations); Ads (/ad-orders).
 - Marketing > Make a Reel (/reels), Email signature (/signature), Seller lists (/seller-lists), Postcards (/mailers), My videos (/my-videos), B-Roll clips (/broll), Why SpaceMatch link (/why).
 - Learn > What to do when (/guide), Muse coach (/muse), Playbooks (/playbooks), 90-day plan (/growth), Academy (/training), Templates (/templates), News (/announcements).

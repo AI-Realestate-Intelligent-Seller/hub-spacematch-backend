@@ -24,6 +24,7 @@ import { refreshAllWeb, refreshPaidAds } from "../modules/listing-ads/listing-ad
 import { syncOpenTasks } from "../modules/coding/coding.service.js";
 import { syncSlackThreads } from "../modules/slack/slack.flow.js";
 import { run as runMorningReport } from "../modules/morning-report/morning-report.service.js";
+import { refreshAll as refreshRentalAvailability } from "../modules/rental-inventory/rental-inventory.service.js";
 import { jobHandlers } from "./handlers.js";
 
 export const TASKS: Record<string, () => Promise<unknown>> = {
@@ -95,5 +96,7 @@ export const TASKS: Record<string, () => Promise<unknown>> = {
    *  for in Slack are posted there when ready. */
   /** ~7:30am Chicago (vercel.json): build today's Morning report (Home + /morning-reports) and DM eligible Hub members in Slack. */
   "morning-report": () => runMorningReport(),
+  /** Hourly (vercel.json): read connected buildings' advertised units through Firecrawl (Rental availability). */
+  "rental-availability": () => refreshRentalAvailability(),
   "coding-sync": async () => ({ tasks: await syncOpenTasks(), slack: await syncSlackThreads() }),
 };

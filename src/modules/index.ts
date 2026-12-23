@@ -11,6 +11,7 @@ import { docShareRoutes, publicDocShareRoutes } from "./doc-shares/doc-share.rou
 import { cmaListingRoutes, cmaReportLinkRoutes, cmaReportRoutes, cmaSellerRoutes } from "./cma-builder/cma-builder.routes.js";
 import { cronRoutes } from "./cron/cron.routes.js";
 import { commissionBuildingRoutes } from "./commission-buildings/commission-building.routes.js";
+import { rentalInventoryRoutes } from "./rental-inventory/rental-inventory.routes.js";
 import { emailTemplateRoutes } from "./email-templates/email-template.routes.js";
 import { feedbackRoutes } from "./feedback/feedback.routes.js";
 import { formRoutes } from "./forms/form.routes.js";
@@ -85,6 +86,7 @@ export function moduleRoutes(): Router {
   router.use("/help-requests", helpRoutes);
   router.use("/email-templates", emailTemplateRoutes);
   router.use("/commission-buildings", commissionBuildingRoutes);
+  router.use("/rental-inventory", rentalInventoryRoutes);
   router.use("/feedback", feedbackRoutes);
   router.use("/past-clients", pastClientRoutes);
   router.use("/open-houses", openHouseRoutes);
