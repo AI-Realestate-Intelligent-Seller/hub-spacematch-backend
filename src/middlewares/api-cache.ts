@@ -72,7 +72,7 @@ const TTL: Record<string, number> = {
   users: 60, team: 30, settings: 60, vendors: 60, "commission-buildings": 60, "rental-inventory": 30, announcements: 30,
   "help-requests": 20, feedback: 30, "email-templates": 60, "market-me": 30, "past-clients": 30,
   "seller-lists": 30, mailers: 20, "reel-studio": 60, "tool-setup": 60, why: 30,
-  learning: 60, "growth-score": 60, today: 60, "new-leads": 30, fub: 30, dotloop: 30, notifications: 15, "google-mail": 30, drive: 30,
+  learning: 60, "growth-score": 60, today: 60, "new-leads": 30, fub: 30, rezen: 30, dotloop: 30, notifications: 15, "google-mail": 30, drive: 30,
 };
 const STATIC = /^\/reel-studio\/music$/; // built-in list
 

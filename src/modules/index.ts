@@ -43,6 +43,7 @@ import { brokerRoutes } from "./broker/broker.routes.js";
 import { newLeadsRoutes } from "./new-leads/new-leads.routes.js";
 import { growthScoreRoutes } from "./growth-score/growth-score.routes.js";
 import { fubRoutes } from "./fub/fub.routes.js";
+import { rezenRoutes } from "./rezen/rezen.routes.js";
 import { dotloopRoutes } from "./dotloop/dotloop.routes.js";
 import { githubRoutes } from "./github/github.routes.js";
 import { calendarRoutes } from "./calendar/calendar.routes.js";
@@ -121,6 +122,7 @@ export function moduleRoutes(): Router {
   router.use("/slack-connect", slackConnectRoutes); // admins: "Add to Slack" workspaces
   router.use("/card-payments", cardPaymentRoutes); // Pay by card (Stripe Checkout); the webhook is in app.ts
   router.use("/fub", fubRoutes); // the agent's own Follow Up Boss (copies Hub leads into it)
+  router.use("/rezen", rezenRoutes); // the agent's own reZEN (Real Brokerage), connected with their API key
   router.use("/assistant", assistantRoutes); // Kohda, the Hub assistant (kohda/ service when KOHDA_URL is set)
   router.use("/coding", codingRoutes); // Coding desk (admins): coding tasks for the AI, previews, approve → live
   router.use("/admin-db", adminDbRoutes); // admins: Kohda's database tool (kohda_admin login, ADMIN_DB_URL)

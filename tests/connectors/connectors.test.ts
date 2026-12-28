@@ -3,6 +3,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { digits10, matchMember } from "../../src/integrations/lofty/lofty.client.js";
 import { sendPush } from "../../src/integrations/push/push.client.js";
+import { rezenLabel } from "../../src/integrations/rezen/rezen.client.js";
 import { streetRegex, videoId } from "../../src/integrations/youtube/youtube.client.js";
 
 test("lofty: member matched by email first, then by name", () => {
@@ -20,6 +21,12 @@ test("lofty: phone digits", () => {
   assert.equal(digits10("+1 (312) 555-0100"), "3125550100");
   assert.equal(digits10("312.555.0100"), "3125550100");
   assert.equal(digits10(undefined), "");
+});
+
+test("rezen: account label from GET /users/me", () => {
+  assert.equal(rezenLabel({ firstName: "Jane", lastName: "Doe", emailAddress: "jane@real.com" }), "Jane Doe · jane@real.com");
+  assert.equal(rezenLabel({ displayName: "Jane D.", firstName: "Jane" }), "Jane D.");
+  assert.equal(rezenLabel({}), "reZEN");
 });
 
 test("youtube: video id from every link form", () => {
