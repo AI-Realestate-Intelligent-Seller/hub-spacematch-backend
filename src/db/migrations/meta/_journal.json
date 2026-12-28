@@ -428,6 +428,13 @@
       "when": 1798007582174,
       "tag": "0060_rental_inventory",
       "breakpoints": true
+    },
+    {
+      "idx": 61,
+      "version": "7",
+      "when": 1798472156417,
+      "tag": "0061_app_connections",
+      "breakpoints": true
     }
   ]
 }

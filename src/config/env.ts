@@ -271,6 +271,38 @@ const EnvSchema = z.object({
   DOTLOOP_CLIENT_SECRET: optionalString,
   // Must match the redirect URL registered with dotloop. Default: APP_URL + /api/v1/dotloop/callback.
   DOTLOOP_REDIRECT_URI: optionalUrl,
+  // Canva (Connect API): each agent connects their own Canva in Settings › App connections (OAuth with PKCE).
+  // Client id/secret come from the Canva Developer Portal (Your integrations). The redirect URL registered there
+  // must be CANVA_REDIRECT_URI, by default APP_URL + /api/v1/canva/callback. CANVA_SCOPES must be scopes the
+  // integration has turned on.
+  CANVA_CLIENT_ID: optionalString,
+  CANVA_CLIENT_SECRET: optionalString,
+  CANVA_REDIRECT_URI: optionalUrl,
+  CANVA_SCOPES: z.string().trim().default("profile:read design:meta:read design:content:read design:content:write asset:read asset:write"),
+  CANVA_AUTH_URL: z.url().default("https://www.canva.com/api/oauth/authorize"),
+  CANVA_API_URL: z.url().default("https://api.canva.com/rest"),
+  // Zenlist and Giraffe360 (partner OAuth, ready for when their partner access is approved): each agent connects
+  // their own account in Settings › App connections. Off until client id, secret, authorize URL and token URL are
+  // all set. Redirect URL by default APP_URL + /api/v1/<zenlist|giraffe360>/callback. The profile path (on the API
+  // URL) names the signed-in account; the revoke URL ends the Hub's access on disconnect. Both optional.
+  ZENLIST_CLIENT_ID: optionalString,
+  ZENLIST_CLIENT_SECRET: optionalString,
+  ZENLIST_AUTH_URL: optionalUrl,
+  ZENLIST_TOKEN_URL: optionalUrl,
+  ZENLIST_REVOKE_URL: optionalUrl,
+  ZENLIST_API_URL: optionalUrl,
+  ZENLIST_PROFILE_PATH: optionalString,
+  ZENLIST_SCOPES: z.string().trim().default(""),
+  ZENLIST_REDIRECT_URI: optionalUrl,
+  GIRAFFE360_CLIENT_ID: optionalString,
+  GIRAFFE360_CLIENT_SECRET: optionalString,
+  GIRAFFE360_AUTH_URL: optionalUrl,
+  GIRAFFE360_TOKEN_URL: optionalUrl,
+  GIRAFFE360_REVOKE_URL: optionalUrl,
+  GIRAFFE360_API_URL: optionalUrl,
+  GIRAFFE360_PROFILE_PATH: optionalString,
+  GIRAFFE360_SCOPES: z.string().trim().default(""),
+  GIRAFFE360_REDIRECT_URI: optionalUrl,
   // GitHub (Settings › App connections): each admin connects their own GitHub account through one GitHub OAuth App
   // (GitHub › Settings › Developer settings › OAuth Apps, or the organization's). Its callback URL must be
   // GITHUB_OAUTH_REDIRECT_URI, by default APP_URL + /api/v1/github/callback.
