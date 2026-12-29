@@ -45,6 +45,9 @@ import { growthScoreRoutes } from "./growth-score/growth-score.routes.js";
 import { fubRoutes } from "./fub/fub.routes.js";
 import { lobConnectionRoutes } from "./lob-connections/lob-connection.routes.js";
 import { dotloopRoutes } from "./dotloop/dotloop.routes.js";
+import { canvaRoutes } from "./canva/canva.routes.js";
+import { zenlistRoutes } from "./zenlist/zenlist.routes.js";
+import { giraffe360Routes } from "./giraffe360/giraffe360.routes.js";
 import { githubRoutes } from "./github/github.routes.js";
 import { calendarRoutes } from "./calendar/calendar.routes.js";
 import { connectLinkRoutes } from "./connect-links/connect-link.routes.js";
@@ -117,6 +120,9 @@ export function moduleRoutes(): Router {
   router.use("/growth-score", growthScoreRoutes); // Growth Score cards + staff ranking
   router.use("/notifications", notificationRoutes); // phone / browser notifications (Web Push)
   router.use("/dotloop", dotloopRoutes); // the agent's own dotloop (read-only loops)
+  router.use("/canva", canvaRoutes); // the agent's own Canva (Connect API, OAuth)
+  router.use("/zenlist", zenlistRoutes); // the agent's own Zenlist (partner OAuth)
+  router.use("/giraffe360", giraffe360Routes); // the agent's own Giraffe360 (partner OAuth)
   router.use("/github", githubRoutes); // admins: each admin's own GitHub connection (Settings › App connections)
   router.use("/calendar", calendarRoutes); // the person's own Google Calendar (copies Hub items in; Kohda reads/adds)
   router.use("/connect-links", connectLinkRoutes); // one-time links that start connecting an app (from Slack too)

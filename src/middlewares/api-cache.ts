@@ -32,6 +32,7 @@ const NEVER: RegExp[] = [
   /^\/(drive\/(connect|callback|picker)|google-mail\/callback|dotloop\/(connect|callback))$/, // OAuth hand-offs and tokens
   /^\/slack-connect(\/|$)/, // Slack workspaces: connect, callback, always current
   /^\/github(\/|$)/, // admins' GitHub connections: OAuth hand-off, always current
+  /^\/(canva|zenlist|giraffe360)(\/|$)/, // agents' Canva / Zenlist / Giraffe360 connections: OAuth hand-off, always current
   /^\/(calendar|connect-links)(\/|$)/, // Google Calendar (live events, OAuth hand-off) and one-time connect links
   /^\/lob-connection(\/|$)/, // the person's own Lob account: always current
   /^\/card-payments(\/|$)/, // payment state must always be current
@@ -106,6 +107,7 @@ const AFFECTS: Record<string, readonly string[]> = {
   "google-mail": ["listings"],
   "voice-fill": [],
   dotloop: ["today", "listings"],
+  canva: [], zenlist: [], giraffe360: [],
   notifications: [],
   // public routes: /public/<x> writes belong to these resources
   reviews: ["market-me"], appointments: ["desk", "today"], "public-mailers": ["mailers", "seller-lists"],
