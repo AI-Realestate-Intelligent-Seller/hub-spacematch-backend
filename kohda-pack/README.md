@@ -10,7 +10,9 @@ After any change, run `npm run kohda:pack`. It writes `src/modules/kohda-connect
 
 ## Slack
 
-An admin adds Kohda to Slack in Admin > Kohda. It answers the same people as the "Who gets the new chat" switch. Kohda's server asks the Hub who someone is and gets a short sign-in for each answer (`kohda-connect.server.ts`). The Coding desk's Slack threads and the morning report still use the Hub's older bot (Settings > Slack).
+An admin adds Kohda to Slack in Admin > Kohda. It answers the same people as the "Who gets the new chat" switch. Kohda's server asks the Hub who someone is and gets a short sign-in for each answer (`kohda-connect.server.ts`).
+
+The Hub also writes in Slack as this bot: the morning report's messages and the Coding desk's threads. `slack: handoff: true` in `AGENT.md` makes Kohda ask the Hub about a new message first. If an admin asks for a change to the Hub, the Hub takes it (`slack.flow.ts`): it posts the plan, the progress and the buttons. Kohda answers everything else. The Hub's older bot (Settings > Slack) is only used for workspaces the new one isn't in, and for threads it already started.
 
 ## The old Kohda
 

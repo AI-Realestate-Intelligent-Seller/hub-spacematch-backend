@@ -223,6 +223,30 @@ export async function removeSlack(actor: AuthUser, team: string) {
   return slack();
 }
 
+// The Hub's own messages in Slack (Coding desk threads, the morning report) go out as this bot too: slack/slack.team.ts.
+let teams: { panelId: string; ids: string[]; until: number } | null = null;
+
+/** The Slack workspaces Kohda's bot is in. */
+export async function slackTeamIds(): Promise<string[]> {
+  const c = await connection();
+  if (!c) return [];
+  if (teams?.panelId !== c.panelId || teams.until < Date.now()) {
+    const { workspaces } = await kohda.slackTeams(c.panelId, open(c.secret, PURPOSE));
+    teams = { panelId: c.panelId, ids: workspaces.map(w => w.teamId), until: Date.now() + 60_000 };
+  }
+  return teams.ids;
+}
+
+export async function slackCall(team: string, method: string, body: unknown, form: boolean) {
+  const c = await connected();
+  return kohda.slackCall(c.panelId, open(c.secret, PURPOSE), team, { method, body, form });
+}
+
+export async function slackFile(team: string, url: string) {
+  const c = await connected();
+  return kohda.slackFile(c.panelId, open(c.secret, PURPOSE), team, url);
+}
+
 /** What Kohda's server signs its calls with. */
 export async function secretForServer(): Promise<string | null> {
   const c = await connection();

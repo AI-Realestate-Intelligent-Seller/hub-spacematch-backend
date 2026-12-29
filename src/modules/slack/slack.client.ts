@@ -1,12 +1,23 @@
 // The Slack Web API calls the bot needs, with the current workspace's bot token (slack.team.ts).
 import { logger } from "../../utils/logger.js";
-import { allTeams, currentTeam, currentToken, withTeam } from "./slack.team.js";
+import { allTeams, currentTeam, currentToken, viaKohda, withTeam } from "./slack.team.js";
 
 type Json = Record<string, unknown>;
 export type Block = Json;
 
 export async function call<T extends Json>(method: string, body: Json, form = false): Promise<T & { ok: boolean; error?: string }> {
-  return callWithToken<T>(await currentToken(), method, body, form);
+  const team = viaKohda(currentTeam());
+  if (!team) return callWithToken<T>(await currentToken(), method, body, form);
+  type Answer = T & { ok: boolean; error?: string };
+  try {
+    const { slackCall } = await import("../kohda-connect/kohda-connect.service.js");
+    const data = (await slackCall(team, method, body, form)) as Answer;
+    if (!data.ok) logger.warn("slack: API call failed", { method, team: currentTeam(), error: data.error });
+    return data;
+  } catch (e) {
+    logger.warn("slack: Kohda couldn't make the call", { method, error: String(e).slice(0, 200) });
+    return { ok: false, error: "unreachable" } as Answer;
+  }
 }
 
 export async function callWithToken<T extends Json>(token: string | null, method: string, body: Json, form = false): Promise<T & { ok: boolean; error?: string }> {
@@ -61,7 +72,7 @@ export async function uploadToThread(channel: string, threadTs: string, file: { 
   return done.ok;
 }
 
-/** The connected workspace (hand-set first, then each "Add to Slack" one) with an active Slack user for this
+/** The connected workspace (in allTeams' order: Kohda's bot first) with an active Slack user for this
  *  email, and that user. A workspace that can't look people up (missing scope, revoked token) is passed over. */
 export async function workspaceOf(email: string): Promise<{ team: string | null; user: string } | null> {
   const here = currentTeam();
@@ -118,9 +129,12 @@ export type SlackFile = { name?: string; mimetype?: string; size?: number; url_p
 /** A file someone posted (needs files:read). Null if it can't be read. */
 export async function download(file: SlackFile) {
   const url = file.url_private_download ?? file.url_private;
-  const token = await currentToken();
-  if (!url || !token || !url.startsWith("https://files.slack.com/")) return null;
+  if (!url?.startsWith("https://files.slack.com/")) return null;
+  const team = viaKohda(currentTeam());
   try {
+    if (team) return await (await import("../kohda-connect/kohda-connect.service.js")).slackFile(team, url);
+    const token = await currentToken();
+    if (!token) return null;
     const res = await fetch(url, { headers: { Authorization: `Bearer ${token}` }, signal: AbortSignal.timeout(15_000) });
     if (!res.ok || !(res.headers.get("content-type") ?? "").startsWith("image/")) return null;
     return Buffer.from(await res.arrayBuffer());

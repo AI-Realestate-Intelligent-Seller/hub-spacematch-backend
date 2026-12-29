@@ -40,10 +40,11 @@ export function kohdaAppUrl(): string {
   return config.kohda.appUrl;
 }
 
-async function call<T>(method: "GET" | "POST" | "PUT" | "DELETE", path: string, options: { secret?: string; body?: unknown; timeoutMs?: number } = {}): Promise<T> {
-  let res: Response;
+type Options = { secret?: string; body?: unknown; timeoutMs?: number };
+
+async function send(method: "GET" | "POST" | "PUT" | "DELETE", path: string, options: Options): Promise<Response> {
   try {
-    res = await fetch(`${kohdaAppUrl()}/api${path}`, {
+    return await fetch(`${kohdaAppUrl()}/api${path}`, {
       method,
       headers: {
         Accept: "application/json",
@@ -58,6 +59,10 @@ async function call<T>(method: "GET" | "POST" | "PUT" | "DELETE", path: string, 
     if (error instanceof HttpError) throw error;
     throw new HttpError(502, "kohda_unreachable", "Kohda isn't reachable right now. Try again in a minute.");
   }
+}
+
+async function call<T>(method: "GET" | "POST" | "PUT" | "DELETE", path: string, options: Options = {}): Promise<T> {
+  const res = await send(method, path, options);
   const data = (await res.json().catch(() => null)) as (T & { error?: { code?: string; message?: string } }) | null;
   // Never a 401 to the browser: that would look like the person's own sign-in ended.
   if (!res.ok || !data) throw new HttpError([400, 409].includes(res.status) ? res.status : res.status === 401 ? 409 : 502, data?.error?.code ?? "kohda_failed", data?.error?.message ?? "Kohda couldn't do that just now. Try again.");
@@ -80,3 +85,12 @@ export const startSlack = (panelId: string, secret: string, back: string) => cal
 export const welcomeSlack = (panelId: string, secret: string, team: string) =>
   call<{ sent: number }>("POST", `${app(panelId)}/slack/${encodeURIComponent(team)}/welcome`, { secret, timeoutMs: 120_000 }); // one message a person
 export const removeSlack = (panelId: string, secret: string, team: string) => call<{ removed: boolean }>("DELETE", `${app(panelId)}/slack/${encodeURIComponent(team)}`, { secret });
+
+/** One Slack call as Kohda's bot. The answer is Slack's own ({ ok, error, … }). Kohda allows only a few methods. */
+export const slackCall = (panelId: string, secret: string, team: string, body: { method: string; body: unknown; form: boolean }) =>
+  call<Record<string, unknown> & { ok: boolean; error?: string }>("POST", `${app(panelId)}/slack/${encodeURIComponent(team)}/call`, { secret, body, timeoutMs: 15_000 });
+/** A file someone posted to the bot, or null. */
+export async function slackFile(panelId: string, secret: string, team: string, url: string): Promise<Buffer | null> {
+  const res = await send("POST", `${app(panelId)}/slack/${encodeURIComponent(team)}/file`, { secret, body: { url } });
+  return res.ok ? Buffer.from(await res.arrayBuffer()) : null;
+}

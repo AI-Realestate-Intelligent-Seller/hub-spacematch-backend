@@ -8,10 +8,12 @@ location: {city: Chicago, region: Illinois, country: US}   # where web searches 
 api:
   prefix: /api/v1               # put between KOHDA_API_URL and each skill path
   uploads: /assistant/uploads   # where files attached in the chat go when a skill needs them in the Hub
+  speak: /assistant/speak       # answers are read aloud here, in the Hub's own voice
   server: /kohda-connect/server # where the Hub's server answers Kohda for people in Slack (who they are, a short sign-in)
   forward_headers: [cookie, authorization, x-spacematch-client, x-hub-channel, x-hub-slack-team]   # the person's session, passed through (Slack adds where it was asked)
 slack:
   channels: full                # shared channels work like a direct message: others there can read the answers
+  handoff: true                 # the Hub is asked first: it runs the Coding desk's threads itself, as this bot
 roles:
   staff: [admin, ops]           # see skills marked staff_only
   admin: [admin]                # see the action log and usage (admin page)

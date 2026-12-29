@@ -18,6 +18,8 @@ test("the pack has every skill; of the older chat it only uses images, audio and
   assert.ok(Object.keys(pack.skills).length > 25 && pack.skills["listings.md"] && pack.skills["reels.md"]);
   const own = Object.values(pack.skills).flatMap((text) => text.match(/^\s+- \w+ \/assistant\S*/gm) ?? []).map((line) => line.trim());
   assert.deepEqual(own.sort(), ["- POST /assistant/audio", "- POST /assistant/images"]);
+  assert.match(pack.agent, /^ {2}speak: \/assistant\/speak\b/m);
+  assert.match(pack.agent, /^ {2}handoff: true\b/m);
   assert.match(pack.agent, /^ {2}uploads: \/assistant\/uploads\b/m);
 });
 
