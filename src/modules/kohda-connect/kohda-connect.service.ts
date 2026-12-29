@@ -201,6 +201,7 @@ export const teamInput = z.string().regex(/^[TE][A-Z0-9]{4,20}$/, "Unknown Slack
 
 export async function slack() {
   const c = await connected();
+  await syncIfChanged(c); // Kohda can only answer in Slack once it has the files that say how
   return kohda.slackTeams(c.panelId, open(c.secret, PURPOSE));
 }
 
