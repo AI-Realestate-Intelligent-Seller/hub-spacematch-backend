@@ -10,12 +10,13 @@ import { findListingById } from "../listings/listing.repository.js";
 import { buildPlan, MICHAEL_PROMPT } from "./listing-plan.build.js";
 import type { ListingPlanRow } from "./listing-plan.model.js";
 import * as repo from "./listing-plan.repository.js";
+import { can } from "../../shared/permissions.js";
 
 export const JOB_PLAN_BUILD = "listingPlans.build";
 export const JOB_PLAN_AUTO = "listingPlans.autoQueue";
 const MAX_BUILDS_PER_LISTING = 6; // staff are not capped
 const STALE_MS = 15 * 60 * 1000; // a build stuck longer than this can be restarted
-const isStaff = (u: AuthUser) => u.role === "admin" || u.role === "ops";
+const isStaff = (u: AuthUser) => can(u, "listings.manage");
 const ms = (d: Date | null | undefined) => (d ? d.getTime() : undefined);
 
 /** The plan as the page reads it (timestamps in ms, like the old Convex row). */

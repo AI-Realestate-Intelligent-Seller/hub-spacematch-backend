@@ -9,9 +9,10 @@ import { listStaffEmails } from "../users/user.service.js";
 import { mailAgent, mailBlocking } from "./feedback.mail.js";
 import * as repo from "./feedback.repository.js";
 import { type CreateFeedbackInput, MAX_SHOT_BYTES, SHOT_TYPES } from "./feedback.validation.js";
+import { can } from "../../shared/permissions.js";
 
 const NOTIFY_ON = ["approved", "shipped", "later", "declined"];
-const isAdmin = (u: AuthUser) => u.role === "admin";
+const isAdmin = (u: AuthUser) => can(u, "feedback.review");
 const shotPrefix = (u: AuthUser) => `feedback/${u.id}/`;
 const EXT: Record<string, string> = { "image/png": "png", "image/jpeg": "jpg", "image/webp": "webp", "image/gif": "gif" };
 

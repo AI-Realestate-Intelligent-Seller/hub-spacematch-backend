@@ -6,6 +6,8 @@ import { cacheSessionUser, getCachedSessionUser, sessionCacheKey } from "../inte
 import { authClientFromHeaders, authConnectionError, getAuth } from "../modules/auth/auth.js";
 import { serveCachedForUser } from "./api-cache.js";
 import { ROLES, type Role } from "../types/auth.js";
+import { loadPermissions } from "../modules/settings/permissions.service.js";
+import { can, type Permission } from "../shared/permissions.js";
 import { forbidden, serviceUnavailable, unauthorized } from "../utils/http-error.js";
 
 // Admin "View as" (modules/users/view-as.service): the tab sends this header with the admin's own sign-in cookie;
@@ -16,6 +18,7 @@ const READ_METHODS = new Set(["GET", "HEAD", "OPTIONS"]);
 export async function requireAuth(req: Request, res: Response, next: NextFunction) {
   // Several routers share a path (/listings has four): check the session once per request.
   if (!req.user) {
+    await loadPermissions(); // what each role may do, for can() and requirePermission
     await loadUser(req);
     const token = req.headers[VIEW_AS_HEADER];
     if (typeof token === "string" && token) {
@@ -65,6 +68,15 @@ async function loadUser(req: Request) {
 
   req.user = { id: user.id, email: user.email, name: user.name, role };
   if (cacheKey) await cacheSessionUser(cacheKey, req.user);
+}
+
+/** Allows people whose role has at least one of these permissions (shared/permissions.ts). */
+export function requirePermission(...anyOf: Permission[]) {
+  return (req: Request, _res: Response, next: NextFunction) => {
+    if (!req.user) throw unauthorized();
+    if (!anyOf.some(p => can(req.user!, p))) throw forbidden();
+    next();
+  };
 }
 
 export function requireRole(...allowed: Role[]) {

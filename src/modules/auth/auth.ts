@@ -115,8 +115,17 @@ function createAuth(database: ReturnType<typeof getOrm>, client: AuthClient) {
     },
 
     hooks: {
-      // A new password must differ from the current one (password reset by code, and change password).
       before: createAuthMiddleware(async ctx => {
+        // Signing up again with an email that has an account: say so. Better Auth would otherwise answer
+        // "check your email" (to hide who has an account) and the code would never come.
+        if (ctx.path === "/sign-up/email") {
+          const email = (ctx.body as { email?: unknown } | undefined)?.email;
+          if (typeof email === "string" && (await findUserByEmail(email.trim().toLowerCase()))) {
+            throw new APIError("UNPROCESSABLE_ENTITY", { code: "USER_ALREADY_EXISTS", message: "An account with this email already exists. Continue to login." });
+          }
+          return;
+        }
+        // A new password must differ from the current one (password reset by code, and change password).
         const samePassword = new APIError("BAD_REQUEST", {
           code: "PASSWORD_REUSED",
           message: "Your new password must be different from your current password.",

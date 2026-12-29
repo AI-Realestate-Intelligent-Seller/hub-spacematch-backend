@@ -428,6 +428,20 @@
       "when": 1798007582174,
       "tag": "0060_rental_inventory",
       "breakpoints": true
+    },
+    {
+      "idx": 61,
+      "version": "7",
+      "when": 1798437461486,
+      "tag": "0061_kohda_admin_secrets",
+      "breakpoints": true
+    },
+    {
+      "idx": 62,
+      "version": "7",
+      "when": 1798524430027,
+      "tag": "0062_notification_last_enabled",
+      "breakpoints": true
     }
   ]
 }

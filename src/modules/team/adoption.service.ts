@@ -22,6 +22,7 @@ import { users } from "../users/user.model.js";
 import { vendors } from "../vendors/vendor.model.js";
 import { whyLinks } from "../why/why.model.js";
 import { hubActivity } from "./team.model.js";
+import { can } from "../../shared/permissions.js";
 
 const TZ = "America/Chicago";
 const DAY = 864e5;
@@ -215,7 +216,7 @@ function trend(base: Base, ws: number, weeks: number) {
 }
 
 export async function scoreboard(actor: AuthUser, weekStart?: number) {
-  if (actor.role !== "admin") throw forbidden("The adoption scoreboard is for admins.");
+  if (!can(actor, "adoption.view")) throw forbidden("The adoption scoreboard is for admins.");
   const current = weekStartOf(Date.now());
   const ws = weekStart ? weekStartOf(weekStart + 3 * DAY) : current;
   const base = await loadBase(weekStartOf(ws - 6 * 7 * DAY));

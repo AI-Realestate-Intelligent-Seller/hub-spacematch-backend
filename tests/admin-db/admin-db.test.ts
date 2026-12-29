@@ -1,6 +1,7 @@
 // npm run test:admin-db — Kohda's database tool for admins, without a database: the one-statement check, what each
 // route accepts, the 200-row cap, preview always undone, and execute only with the row count shown on Confirm.
 import assert from "node:assert/strict";
+import { readdirSync, readFileSync } from "node:fs";
 import { test } from "node:test";
 import { execute, preview, query, type Runner } from "../../src/modules/admin-db/admin-db.service.js";
 import { statementKind } from "../../src/modules/admin-db/sql-guard.js";
@@ -79,4 +80,23 @@ test("execute commits only the row count shown on the Confirm card", async () =>
   const right = fake({ count: 3 });
   assert.deepEqual(await execute("delete from vendors where city = 'X'", 3, admin, right.runner), { rows: 3 });
   assert.equal(right.seen.committed, true);
+});
+
+test("every secret column in the migrations is closed to kohda_admin", () => {
+  const dir = new URL("../../src/db/migrations/", import.meta.url);
+  const files = readdirSync(dir).filter(f => f.endsWith(".sql")).sort().map(f => readFileSync(new URL(f, dir), "utf8"));
+  const closed = files.filter(s => s.includes("FROM kohda_admin")).join("\n");
+  const isSecret = (c: string) => /(^|_)(token|token_hash|secret|password|p256dh)$|^signin_key$/.test(c);
+  const open = new Set<string>();
+  for (const sql of files) {
+    const dropped = [...sql.matchAll(/DROP TABLE (?:IF EXISTS )?"(\w+)"/g)].map(m => m[1]!);
+    for (const [, table, body] of sql.matchAll(/CREATE TABLE (?:IF NOT EXISTS )?"(\w+)" \(([\s\S]*?)\n\)/g)) {
+      for (const [, col] of body!.matchAll(/^\s*"(\w+)"/gm)) if (isSecret(col!)) open.add(table!);
+    }
+    for (const [, table, col] of sql.matchAll(/ALTER TABLE "(\w+)" ADD COLUMN "(\w+)"/g)) if (isSecret(col!)) open.add(table!);
+    for (const t of dropped) open.delete(t);
+  }
+  assert.ok(open.has("doc_shares") && open.has("open_houses"));
+  const missing = [...open].filter(t => !new RegExp(`\\b${t}\\b`).test(closed));
+  assert.deepEqual(missing, [], "Revoke these from kohda_admin in the migration that adds them (see 0061).");
 });

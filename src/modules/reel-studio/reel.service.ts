@@ -17,6 +17,7 @@ import { driveClips } from "./reel-drive.js";
 import { musicLibrary, NO_EFFECTS } from "./reel-effects.js";
 import { acceptEditedEffects, cutJoins, editedEffectsSchema, effectPicksSchema, effectsForEditor } from "./reel-picks.js";
 import { type Clip, type Payment, type ReelOrder, type Revision, reelAssets, reelOrders } from "./reel.model.js";
+import { can } from "../../shared/permissions.js";
 
 export const REEL_RENDER = "reelStudio.render";
 export const REEL_NOTIFY = "reelStudio.notify";
@@ -30,7 +31,7 @@ const tiers: Record<"quick" | "signature", { price: number; maxClips: number; se
   signature: { price: 2500, maxClips: 10, seconds: null, revisions: 2, name: "Full length" },
 };
 const formats = ["instagram", "tiktok", "shorts", "fb_reel", "fb_feed", "square", "youtube"];
-export const staff = (actor: AuthUser) => actor.role === "admin" || actor.role === "ops";
+export const staff = (actor: AuthUser) => can(actor, "reels.manage");
 const canTest = (actor: AuthUser) => config.reelStudio.testPayments &&
   (staff(actor) || actor.role === "agent" || actor.role === "broker");
 const testOrder = sql`exists (select 1 from jsonb_array_elements(${reelOrders.payments}) p where p->>'test' = 'true')`;

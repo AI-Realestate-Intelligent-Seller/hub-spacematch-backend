@@ -16,6 +16,7 @@ import type { PlaceInput } from "./seller-list.validation.js";
 import { coversZip } from "./sources/cook-county.js";
 import * as mailRepo from "../mailers/mailer.repository.js";
 import * as mailOrders from "../mailers/mail-order.service.js";
+import { can } from "../../shared/permissions.js";
 
 export const JOB_BUILD = "sellerLists.build";
 export const MAX_ZIPS = 3;
@@ -33,7 +34,7 @@ export const STATUS_LABEL: Record<string, string> = {
   cancelled: "Cancelled",
 };
 
-const isStaff = (u: AuthUser) => u.role === "admin" || u.role === "ops";
+const isStaff = (u: AuthUser) => can(u, "seller_lists.manage");
 /** REEL_PAYMENT_CONFIRMERS confirm Zelle payments (as for Reels); with none set, admins do. */
 const canConfirm = (u: AuthUser) =>
   isStaff(u) && (config.reelStudio.confirmers.length ? config.reelStudio.confirmers.includes(u.email.toLowerCase()) : u.role === "admin");

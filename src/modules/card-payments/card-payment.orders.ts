@@ -20,12 +20,13 @@ import { reelOrders } from "../reel-studio/reel.model.js";
 import { REEL_RENDER } from "../reel-studio/reel.service.js";
 import * as listRepo from "../seller-lists/seller-list.repository.js";
 import type { CardKind } from "./card-payment.model.js";
+import { can } from "../../shared/permissions.js";
 
 export type Payable = { code: string; amount: number; label: string; agentEmail: string; agentName: string; backPath: string };
 export type Settled = { ok: true; next: string; lobCards: number } | { ok: false };
 
 const lower = (e: string) => e.trim().toLowerCase();
-const isStaff = (u: AuthUser) => u.role === "admin" || u.role === "ops";
+const isStaff = (u: AuthUser) => can(u, "card_payments.manage");
 const mayPay = (u: AuthUser, ...owners: (string | null | undefined)[]) => isStaff(u) || owners.some(o => o && lower(o) === lower(u.email));
 const street = (address: string) => address.split(",")[0]!.trim();
 const ZELLE_SENT = "You already told us you sent this by Zelle. It's being confirmed, so don't pay again.";

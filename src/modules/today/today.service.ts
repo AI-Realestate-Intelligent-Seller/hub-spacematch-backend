@@ -12,13 +12,14 @@ import { logger } from "../../utils/logger.js";
 import { listAssignableAgents } from "../users/user.service.js";
 import { buildToday, type TodayData } from "./today.lofty.js";
 import { loftyToday, type LoftyTodayRow } from "./today.model.js";
+import { can } from "../../shared/permissions.js";
 
 const REFRESH_COOLDOWN_MS = 10 * 60_000;
 const REFRESHING_SHOWN_MS = 5 * 60_000; // a refresh older than this is treated as dead
 const CRON_BUDGET_MS = 240_000;
 
 type Agent = { name: string; email: string };
-const isStaff = (u: AuthUser) => u.role === "admin" || u.role === "ops";
+const isStaff = (u: AuthUser) => can(u, "agents.act_for");
 
 /** Agents with a Lofty day: active agents and admins (ops and guests aren't agents). */
 async function rosterAgents(): Promise<Agent[]> {

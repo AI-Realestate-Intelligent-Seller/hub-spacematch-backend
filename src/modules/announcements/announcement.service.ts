@@ -4,11 +4,12 @@ import { config } from "../../config/index.js";
 import type { PushMessage } from "../../integrations/push/push.client.js";
 import type { AuthUser } from "../../types/auth.js";
 import { forbidden, notFound } from "../../utils/http-error.js";
-import { type Category, notify, notifyEveryone } from "../notifications/notification.service.js";
+import { type Category, notify, notifyEveryone, recordEnabled } from "../notifications/notification.service.js";
 import * as repo from "./announcement.repository.js";
 import type { PostInput } from "./announcement.validation.js";
+import { can } from "../../shared/permissions.js";
 
-const canPost = (u: AuthUser) => u.role === "admin" || u.role === "ops";
+const canPost = (u: AuthUser) => can(u, "announcements.post");
 
 export async function listAnnouncements(actor: AuthUser) {
   const rows = await repo.listRecent();
@@ -55,6 +56,7 @@ export async function remove(actor: AuthUser, id: string) {
 
 export async function subscribe(actor: AuthUser, s: { endpoint: string; p256dh: string; auth: string }) {
   await repo.upsertSubscription({ ...s, userEmail: actor.email.toLowerCase() });
+  await recordEnabled(actor.email);
   return { ok: true };
 }
 

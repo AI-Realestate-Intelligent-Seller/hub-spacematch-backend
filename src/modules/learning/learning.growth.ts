@@ -20,11 +20,12 @@ import { users } from "../users/user.model.js";
 import { GROWTH_ITEM_IDS, GROWTH_LEVELS, GROWTH_WEEKS } from "./growth.defs.js";
 import { type AutoState, applyCheck, computePlan, planStart } from "./growth.plan.js";
 import { type GrowthData, type GrowthHelpRequest, learningProgress, type LearningRow } from "./learning.model.js";
+import { can } from "../../shared/permissions.js";
 
 type Person = { name: string; email: string; phone: string | null; role: string; createdAt: Date };
 type GrowthRow = LearningRow & { data: GrowthData };
 
-const isStaff = (a: AuthUser) => a.role === "admin" || a.role === "ops";
+const isStaff = (a: AuthUser) => can(a, "learning.manage");
 const lc = (s: string) => s.trim().toLowerCase();
 const first = (name: string) => name.split(" ")[0] || name;
 const mailKey = (email: string) => `growthMail:${email}`;

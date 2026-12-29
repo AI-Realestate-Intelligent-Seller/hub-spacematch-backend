@@ -5,12 +5,12 @@
 //   POST /morning-reports/rebuild   → { date }    admin only; rebuilds today's report, no Slack DMs
 import { Router } from "express";
 import { z } from "zod";
-import { requireAuth, requireRole } from "../../middlewares/auth.js";
+import { requireAuth, requirePermission, requireRole } from "../../middlewares/auth.js";
 import { notFound } from "../../utils/http-error.js";
 import * as service from "./morning-report.service.js";
 
 export const morningReportRoutes = Router();
-morningReportRoutes.use(requireAuth, requireRole("admin", "ops"));
+morningReportRoutes.use(requireAuth, requirePermission("morning_report.view"));
 
 morningReportRoutes.get("/", async (req, res) => {
   const limit = z.coerce.number().int().min(1).max(90).default(30).parse(req.query.limit ?? undefined);

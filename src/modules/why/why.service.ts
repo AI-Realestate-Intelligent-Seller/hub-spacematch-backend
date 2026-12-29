@@ -16,6 +16,7 @@ import { getSetting, setSetting } from "../settings/setting.service.js";
 import { users, type UserRow } from "../users/user.model.js";
 import { quizForClient, WHY_QUIZ } from "./why.quiz.js";
 import { type WhyLink, whyLinks } from "./why.model.js";
+import { can } from "../../shared/permissions.js";
 
 export const PATHS = ["sell", "buy", "both"] as const;
 export const CHANNELS = ["text", "email", "copy", "qr", "present"] as const;
@@ -27,7 +28,7 @@ const tutKey = (email: string) => `${TUTORIAL}${email.toLowerCase()}`;
 type Tut = { at: string; name: string };
 const ALPHA = "abcdefghjkmnpqrstuvwxyz23456789";
 const newToken = () => Array.from({ length: 7 }, () => ALPHA[randomInt(ALPHA.length)]).join("");
-const isStaff = (a: AuthUser) => a.role === "admin" || a.role === "ops";
+const isStaff = (a: AuthUser) => can(a, "agents.act_for");
 export const agentSlug = (name: string) => name.toLowerCase().normalize("NFKD").replace(/[^a-z0-9]+/g, "-").replace(/(^-|-$)/g, "");
 const clean = (s: string | undefined, max = 200) => (s ?? "").replace(/[\u0000-\u001f]/g, " ").trim().slice(0, max);
 

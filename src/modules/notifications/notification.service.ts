@@ -7,14 +7,18 @@
 import { and, eq, inArray } from "drizzle-orm";
 import { config } from "../../config/index.js";
 import { getOrm } from "../../db/client.js";
+import { hubLink } from "../../integrations/email/layout.js";
+import { sendMail } from "../../integrations/email/mailer.js";
+import { notificationsReminderEmail } from "../../integrations/email/templates/notifications-reminder.js";
 import { type PushMessage, sendPush } from "../../integrations/push/push.client.js";
 import type { AuthUser } from "../../types/auth.js";
-import { badRequest, forbidden } from "../../utils/http-error.js";
+import { badRequest, forbidden, notFound } from "../../utils/http-error.js";
 import { newId } from "../../utils/id.js";
 import { logger } from "../../utils/logger.js";
 import { pushSubscriptions } from "../announcements/announcement.model.js";
 import * as users from "../users/user.repository.js";
 import { notificationPrefs } from "./notification.model.js";
+import { can } from "../../shared/permissions.js";
 
 export const CATEGORIES = {
   leads: { label: "New leads", description: "A new lead or form for you, a lead replied, an appointment was booked, someone opened your Why SpaceMatch page" },
@@ -30,7 +34,7 @@ const CATEGORY_IDS = Object.keys(CATEGORIES) as Category[];
 
 const db = () => getOrm();
 const lower = (e: string) => e.trim().toLowerCase();
-const isStaff = (u: AuthUser) => u.role === "admin" || u.role === "ops";
+const isStaff = (u: AuthUser) => can(u, "notifications.manage");
 
 async function mutedBy(emails: string[]): Promise<Map<string, Set<string>>> {
   if (!emails.length) return new Map();
@@ -121,13 +125,24 @@ export async function setCategory(actor: AuthUser, category: string, on: boolean
   return mine(actor);
 }
 
+/** Remembers when they last turned notifications on, for the admin panel (it outlives the device's row). */
+export async function recordEnabled(email: string) {
+  const lastEnabledAt = new Date();
+  await db().insert(notificationPrefs).values({ userEmail: lower(email), lastEnabledAt })
+    .onConflictDoUpdate({ target: notificationPrefs.userEmail, set: { lastEnabledAt } });
+}
+
 /** This browser/phone turned notifications on. The same device signing in as someone else moves to them. */
 export async function addDevice(actor: AuthUser, d: { endpoint: string; p256dh: string; auth: string; device?: string }) {
   const values = { userEmail: lower(actor.email), endpoint: d.endpoint, p256dh: d.p256dh, auth: d.auth, device: d.device?.slice(0, 80) ?? null };
+  // Turning on a device that is already on for them isn't a new "enabled".
+  const [already] = await db().select({ id: pushSubscriptions.id }).from(pushSubscriptions)
+    .where(and(eq(pushSubscriptions.endpoint, d.endpoint), eq(pushSubscriptions.userEmail, values.userEmail)));
   await db()
     .insert(pushSubscriptions)
     .values({ id: newId(), ...values })
     .onConflictDoUpdate({ target: pushSubscriptions.endpoint, set: { ...values, updatedAt: new Date() } });
+  if (!already) await recordEnabled(values.userEmail);
   return mine(actor);
 }
 
@@ -157,7 +172,7 @@ export async function overview(actor: AuthUser) {
     db().select().from(notificationPrefs),
     users.listUsers({ status: "active" }),
   ]);
-  const muted = new Map(prefs.map(p => [p.userEmail, p.muted]));
+  const saved = new Map(prefs.map(p => [p.userEmail, p]));
   const rows = people.map(u => {
     const mine = devices.filter(d => d.userEmail === lower(u.email));
     return {
@@ -167,7 +182,8 @@ export async function overview(actor: AuthUser) {
       devices: mine.length,
       deviceNames: mine.map(d => d.device ?? "Browser"),
       lastSentAt: mine.reduce<Date | null>((a, d) => (d.lastSentAt && (!a || d.lastSentAt > a) ? d.lastSentAt : a), null),
-      muted: muted.get(lower(u.email)) ?? [],
+      lastEnabledAt: saved.get(lower(u.email))?.lastEnabledAt ?? null,
+      muted: saved.get(lower(u.email))?.muted ?? [],
     };
   });
   return {
@@ -176,6 +192,18 @@ export async function overview(actor: AuthUser) {
     categories: CATEGORY_IDS.map(id => ({ id, label: CATEGORIES[id].label })),
     rows: rows.sort((a, b) => b.devices - a.devices || a.name.localeCompare(b.name)),
   };
+}
+
+/** Email someone who has notifications off, with a link to the setting. */
+export async function remind(actor: AuthUser, to: string): Promise<{ email: string; emailSent: boolean; emailError: string | null }> {
+  if (!isStaff(actor)) throw forbidden();
+  const user = await users.findUserByEmail(lower(to));
+  if (!user || user.status !== "active") throw notFound("No active account with that email.");
+  const [device] = await db().select({ id: pushSubscriptions.id }).from(pushSubscriptions).where(eq(pushSubscriptions.userEmail, lower(user.email))).limit(1);
+  if (device) throw badRequest(`${user.name} already has notifications on.`);
+  const r = await sendMail(notificationsReminderEmail({ to: user.email, name: user.name, settingsUrl: hubLink("/settings#notifications") }));
+  logger.info("notifications reminder", { by: actor.email, to: user.email, status: r.status });
+  return { email: user.email, emailSent: r.status === "sent", emailError: r.status === "failed" ? r.error : r.status === "logged" ? "Email sending is off on this server." : null };
 }
 
 /** Admin/ops: send a notification to everyone, a role, or one person. Mutes don't apply (it's direct). */

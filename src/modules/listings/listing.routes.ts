@@ -1,5 +1,5 @@
 import { Router } from "express";
-import { requireAuth, requireRole } from "../../middlewares/auth.js";
+import { requireAuth, requirePermission } from "../../middlewares/auth.js";
 import * as c from "./listing.controller.js";
 
 // ---------- Agent side: /api/v1/listings (signed in) ----------
@@ -10,10 +10,10 @@ listingRoutes.use(requireAuth);
 listingRoutes.get("/", c.list); //                                         GET    /listings?scope=mine|all|team
 listingRoutes.post("/", c.create); //                                      POST   /listings
 listingRoutes.get("/pick", c.pick); //                                     GET    /listings/pick
-listingRoutes.get("/agents", requireRole("admin", "ops"), c.agents); //    GET    /listings/agents
+listingRoutes.get("/agents", requirePermission("listings.manage"), c.agents); //    GET    /listings/agents
 listingRoutes.get("/team-choices", c.teamChoices); //                      GET    /listings/team-choices (who can co-list)
-listingRoutes.get("/showing-inbox", requireRole("admin", "ops"), c.inbox); //                     GET  /listings/showing-inbox
-listingRoutes.post("/showing-inbox/:inboxId/assign", requireRole("admin", "ops"), c.assignInbox); // POST /listings/showing-inbox/:inboxId/assign
+listingRoutes.get("/showing-inbox", requirePermission("listings.manage"), c.inbox); //                     GET  /listings/showing-inbox
+listingRoutes.post("/showing-inbox/:inboxId/assign", requirePermission("listings.manage"), c.assignInbox); // POST /listings/showing-inbox/:inboxId/assign
 listingRoutes.post("/zillow/forwarding-code", c.zillowForwardingCode); //  POST   /listings/zillow/forwarding-code
 listingRoutes.patch("/events/:eventId", c.setEventStatus); //              PATCH  /listings/events/:eventId
 listingRoutes.delete("/events/:eventId", c.removeEvent); //                DELETE /listings/events/:eventId
