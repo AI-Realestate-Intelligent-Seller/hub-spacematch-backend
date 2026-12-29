@@ -14,6 +14,7 @@ const LONG_ROUTES = [
   // Kohda's media: a song (ElevenLabs Music, up to 200 s), an image (OpenAI/Gemini), read-aloud (slower in Urdu), sandbox files, downloads
   /^\/api\/v1\/assistant\/(audio|images|speak|files|uploads\/[^/]+\/download)$/,
   /^\/api\/v1\/kohda-connect\/slack\/[^/]+\/welcome$/, // a Slack message to each person
+  /^\/api\/v1\/kohda-connect\/server\/slack-(event|action)$/, // a Coding desk step from Slack
   /^\/api\/v1\/coding\//, // Coding desk: talks to Anthropic and GitHub
 ];
 const LONG_TIMEOUT_MS = 300_000;

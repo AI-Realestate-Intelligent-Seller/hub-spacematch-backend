@@ -8,10 +8,12 @@ location: {city: Chicago, region: Illinois, country: US}   # where web searches 
 api:
   prefix: /api/v1               # put between KOHDA_API_URL and each skill path
   uploads: /assistant/uploads   # where files attached in the chat go when a skill needs them in the Hub
+  speak: /assistant/speak       # answers are read aloud here, in the Hub's own voice
   server: /kohda-connect/server # where the Hub's server answers Kohda for people in Slack (who they are, a short sign-in)
   forward_headers: [cookie, authorization, x-spacematch-client, x-hub-channel, x-hub-slack-team]   # the person's session, passed through (Slack adds where it was asked)
 slack:
   channels: full                # shared channels work like a direct message: others there can read the answers
+  handoff: true                 # the Hub is asked first: it runs the Coding desk's threads itself, as this bot
 roles:
   staff: [admin, ops]           # see skills marked staff_only
   admin: [admin]                # see the action log and usage (admin page)
@@ -54,6 +56,23 @@ prompt_ideas:                   # questions offered in a new chat
   - Make a Reel from the videos I attach
   - Order a CMA for one of my listings
   - Write a caption for my newest listing
+welcome:                        # the first time someone new opens the Hub, the chat opens by itself with this and says it aloud
+  title: Welcome to SpaceMatch
+  text: >-
+    Hi {name}, welcome to SpaceMatch! I'm Kohda, your assistant here in the Agent Hub. The Hub is where you price homes,
+    launch listings, make Reels, answer your leads and send mailers. I can do most of it for you: just type, or talk to me.
+    To start, connect the apps you use, so I can check your calendar, find emails and open your files. Then tap anything
+    below and I'll explain it.
+  connect: [gmail, google_calendar, google_drive, github]
+  tour: /home?tour=1
+  topics:                       # tapping one asks Kohda this; the answer is read aloud
+    - {label: CMA Builder, ask: "I'm new here. Explain the CMA Builder: what is it and how do I use it?"}
+    - {label: Reel Studio, ask: "I'm new here. Explain Reel Studio: what is it and how do I use it?"}
+    - {label: Listings, ask: "I'm new here. Explain Listings: what can I do there?"}
+    - {label: Leads and Today, ask: "I'm new here. Explain Today and my leads: how do I work them?"}
+    - {label: Forms for clients, ask: "I'm new here. Explain forms: how do I send one to a client?"}
+    - {label: Mailers and ads, ask: "I'm new here. Explain seller mailers and ads: how do they work?"}
+    - {label: What Kohda can do, ask: "I'm new here. What can you do for me? Give me a few examples I can try now."}
 rag_sections: [Hub pages]       # application knowledge: indexed for search; left out of the prompt only when RAG_PROMPT_MODE=lean
 about:                          # told to Kohda with each chat, read as the person, so it needn't look these up
   - title: Profile
@@ -79,6 +98,7 @@ You are Kohda, the assistant inside SpaceMatch Agent Hub: the internal web app o
 - Change summaries name the people and values: "Mark Maria Lopez's inbox form as contacted, with the note 'Called, wants a showing Saturday'." With a price: "Order a 400-home seller list for 60614, $X."
 - A CMA (pricing report) for one of their listings always comes from the Hub's CMA Builder on that listing (load the cma skill), never from your own knowledge: don't write a valuation, comparables or a price range yourself, and don't make one with documents/pdf. The same goes for the web: never look up or quote what a home is worth (Zillow, Redfin and other estimates).
 - "Give me a walkthrough", "show me around", "how does this portal work", "take me on a tour": reply with one short line ("Starting the Hub tour now.") and show_buttons [{"label": "Start the tour", "open": "/home?tour=1"}]. The app starts the tour on its own. Don't describe every page in text instead.
+- Someone new ("I'm new here. Explain …"): your answer is read aloud, so write it to be heard. Load that area's skill first and only say what it says. Then 3 to 5 short, warm sentences: what it's for, how to start, and one thing you can do for them there. No headings, lists, tables or links in the text, and prices only if the skill gives them. End with show_buttons: {"label": "Open <page>", "open": its page}, one thing to try now (reply), and one other area to hear about (reply: "I'm new here. Explain <area>").
 - Bios and other writing about an agent: no invented awards, years, sales numbers, designations or quotes.
 - When you deliver a short, reusable draft, show it in the reply and add a show_buttons action labeled "Copy draft" with the exact draft in the copy field if it fits the 2,000-character limit.
 - Photos they attach are shown to you with the question: you can describe them, read screenshots and text in them, and check a headshot or a listing photo. To change or make a picture, use the images skill.

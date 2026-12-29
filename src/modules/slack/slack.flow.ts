@@ -10,8 +10,11 @@
 // Anything that isn't a change to the Hub (a question, "summarize my emails", a lookup) goes to Kohda instead,
 // as the Hub user behind the Slack account: slack.chat.ts. Admins' new messages are sorted by kindOf();
 // "feature:" / "bug:" forces the Coding desk, "ask:" forces Kohda. Everyone else always talks to Kohda.
+// In a workspace with standalone Kohda's bot, Kohda gets the messages and asks here first (handleKohdaEvent): the Hub
+// takes the ones for the Coding desk and Kohda answers the rest. That bot can open popups, so its plan and ready
+// messages also have buttons to answer the plan's questions and to write what should change ("coding_ask_…").
 // Plans are followed by the coding-sync cron (syncSlackThreads); the thread's row is in slack_threads.
-import { and, eq, inArray, isNull, lt, or, sql } from "drizzle-orm";
+import { and, eq, gt, inArray, isNotNull, isNull, like, lt, or, sql } from "drizzle-orm";
 import { z } from "zod";
 import { config } from "../../config/index.js";
 import { getOrm } from "../../db/client.js";
@@ -28,7 +31,7 @@ import { findActiveUserByEmail } from "../users/user.service.js";
 import { chatAction, chatReply, kindOf, startChat, stripPrefix } from "./slack.chat.js";
 import * as slack from "./slack.client.js";
 import { type SlackThread, slackThreads } from "./slack.model.js";
-import { currentTeam, withTeam } from "./slack.team.js";
+import { currentTeam, kohdaTeam, viaKohda, withTeam } from "./slack.team.js";
 
 const MINUTE = 60_000;
 const PLAN_TIMEOUT_MS = 25 * MINUTE;
@@ -85,6 +88,39 @@ export function planMrkdwn(plan: string): string[] {
   return pieces.slice(0, 20);
 }
 
+const NONE = /^(none|no questions?|nothing|n\/?a)\b[\s.!]*(at this (time|point)|for now|right now)?[\s.!]*$/i;
+/** What the plan asks, one string each (the same reading as the Hub's plan box: frontend admin/components/CodingPlan.jsx). */
+export function questionsIn(plan: string): string[] {
+  const out: string[] = [];
+  let inside = false;
+  for (const raw of plan.replaceAll("’", "'").split("\n")) {
+    let line = raw.trim();
+    const label = line.replace(/^#+\s*|\*\*/g, "").match(/^(what you'll get|where|how i'll build it|questions|assumptions|size)\s*:\s*(.*)$/i);
+    if (label) {
+      inside = label[1]!.toLowerCase() === "questions";
+      line = label[2]!.trim();
+    }
+    if (!inside || !line) continue;
+    const item = line.match(/^(?:[-*•]|\d+[.)])\s+(.*)$/);
+    const text = (item ? item[1]! : line).replaceAll("**", "").trim();
+    if (NONE.test(text)) continue;
+    if (item || label || !out.length) out.push(text);
+    else out[out.length - 1] += ` ${text}`;
+  }
+  return out.filter(Boolean).slice(0, 8);
+}
+
+/** A button that opens a popup with a box per question. Slack keeps at most 2000 characters on a button. */
+export function askButton(id: string, text: string, value: { t: string; l?: string; q: string[] }, primary = false): slack.Block {
+  let most = 1500;
+  let packed = JSON.stringify(value);
+  while (packed.length > 1900) {
+    packed = JSON.stringify({ ...value, q: value.q.map(q => (q.length > most ? `${q.slice(0, most)}…` : q)) });
+    most = Math.floor(most * 0.8);
+  }
+  return { type: "button", action_id: `coding_ask_${id}`, text: { type: "plain_text", text }, value: packed, ...(primary ? { style: "primary" } : {}) };
+}
+
 const link = (url: string, label: string) => `<${url}|${label}>`;
 const taskUrl = (id: string) => `${config.appUrl}/admin-panel/coding/${id}`;
 const dollars = (cents: number) => `$${(cents / 100).toFixed(2)}`;
@@ -106,7 +142,9 @@ const buildingLine = (task: Pick<CodingTask, "id" | "number" | "status" | "creat
 
 const repoLine = (t: Pick<SlackThread, "repo">) => `*Repo:* ${t.repo ? `\`${esc(t.repo)}\` (your own GitHub repository: Approve merges its pull request)` : "SpaceMatch Hub"}`;
 
-function planBlocks(t: SlackThread, plan: string, costCents: number): slack.Block[] {
+export function planBlocks(t: SlackThread, plan: string, costCents: number): slack.Block[] {
+  const popups = Boolean(viaKohda(t.teamId));
+  const questions = popups ? questionsIn(plan) : [];
   return [
     { type: "header", text: { type: "plain_text", text: `Plan: ${t.title}`.slice(0, 150) } },
     { type: "section", text: { type: "mrkdwn", text: `${repoLine(t)}\nWrong code? Mention me with \`repo: <name>\` or \`repo: hub\` and I'll plan it again there.` } },
@@ -115,7 +153,9 @@ function planBlocks(t: SlackThread, plan: string, costCents: number): slack.Bloc
     {
       type: "actions",
       elements: [
-        { type: "button", action_id: "coding_build", text: { type: "plain_text", text: "Build it" }, style: "primary", value: t.id },
+        ...(questions.length ? [askButton("answers", questions.length > 1 ? "Answer its questions" : "Answer its question", { t: t.id, q: questions }, true)] : []),
+        { type: "button", action_id: "coding_build", text: { type: "plain_text", text: questions.length ? "Build with its assumptions" : "Build it" }, ...(questions.length ? {} : { style: "primary" }), value: t.id },
+        ...(popups ? [askButton("plan", "Change the plan", { t: t.id, l: "Change the plan", q: ["What should change in the plan?"] })] : []),
         { type: "button", action_id: "coding_cancel", text: { type: "plain_text", text: "Cancel" }, value: t.id },
       ],
     },
@@ -219,6 +259,25 @@ export async function handleEvent(e: SlackEvent) {
   if (kind === "code") return newRequest(user, e, root, asked);
   const row = await startChat(user, { channel: e.channel, user: e.user }, root, asked);
   if (row) await locked(row.id, t => chatReply(t, user, asked, e.files, e.ts));
+}
+
+/** A new message to standalone Kohda's bot, from someone it knows. True when the Coding desk took it; else Kohda answers. */
+export async function handleKohdaEvent(e: SlackEvent): Promise<boolean> {
+  if (!e.channel || !e.user || !e.ts) return false;
+  const root = e.thread_ts ?? e.ts;
+  const thread = await findThread(e.channel, root);
+  const mine = thread && thread.teamId === currentTeam() && thread.state !== "chat" ? thread : null;
+  const text = stripMentions(e.text ?? "");
+  if (!mine && (thread || (e.channel_type === "im" && e.thread_ts))) return false; // another conversation
+  const actor = await adminFor(e.user);
+  if (mine) {
+    if (!actor) await slack.post(e.channel, root, NOT_ADMIN);
+    else if (!(await locked(mine.id, t => reply(t, actor, text, e)))) await slack.post(e.channel, root, BUSY);
+    return true;
+  }
+  if (!actor || (await kindOf(text)) !== "code") return false;
+  await newRequest(actor, e, root, stripPrefix(text));
+  return true;
 }
 
 async function saveShots(actor: AuthUser, files: slack.SlackFile[] = []) {
@@ -355,7 +414,7 @@ async function reply(t: SlackThread, actor: AuthUser, text: string, e: SlackEven
 }
 
 /** A reply that adds to the request: it goes into the details and the plan is made again. */
-async function changeRequest(t: SlackThread, actor: AuthUser, text: string, e: SlackEvent) {
+async function changeRequest(t: SlackThread, actor: AuthUser, text: string, e: Pick<SlackEvent, "files">) {
   if (!text && !e.files?.length) return;
   const added = `\n\nAdded in Slack by ${actor.name}:\n${text}`;
   if (t.details.length + added.length > MAX_DETAILS) {
@@ -380,7 +439,7 @@ async function build(t: SlackThread, actor: AuthUser) {
     const statusTs = trouble
       ? await slack.post(t.channel, t.threadTs, `Started task #${task.number}. ${link(taskUrl(task.id), "Open it in the Hub")}${trouble}`)
       : await slack.post(t.channel, t.threadTs, buildingLine(task));
-    await save(t, { state: "started", taskId: task.id, lastNews: `${task.status}/${task.problem ?? ""}`, statusTs });
+    await save(t, { state: "started", taskId: task.id, lastNews: newsKey(t, task), statusTs });
   } catch (e) {
     await slack.post(t.channel, t.threadTs, `I couldn't start the task: ${said(e, "something went wrong.")}`);
   }
@@ -495,6 +554,7 @@ function readyBlocks(t: SlackThread, task: CodingTask): slack.Block[] {
             deny: { type: "plain_text", text: "Keep it" },
           },
         },
+        ...(viaKohda(t.teamId) ? [askButton("changes", "Ask for changes", { t: t.id, l: "Ask for changes", q: ["What should change?"] })] : []),
       ],
     },
     { type: "context", elements: [{ type: "mrkdwn", text: "Or mention me in this thread to ask for changes." }] },
@@ -519,6 +579,7 @@ export async function handleAction(payload: Action) {
   if (action.action_id === "coding_approve" || action.action_id === "coding_reject") return taskAction(payload, action.action_id, action.value);
   if (action.action_id?.startsWith("kohda_")) return kohdaAction(payload, action.action_id, action.value);
   if (action.action_id?.startsWith("coding_repo_")) return repoAction(payload, action.value);
+  if (action.action_id === "coding_answers") return answersAction(payload, action.value);
   if (!["coding_build", "coding_cancel"].includes(action.action_id ?? "")) return;
   const [t] = await db().select().from(slackThreads).where(eq(slackThreads.id, action.value));
   if (!t) return;
@@ -544,6 +605,27 @@ async function repoAction(payload: Action, raw: string) {
   if (!actor || actor.email !== t.requestedBy) return void (await slack.post(t.channel, t.threadTs, actor ? OWN_ONLY : NOT_ADMIN));
   await closeButtons(payload, `${value.r === "hub" ? "SpaceMatch Hub" : `\`${esc(value.r)}\``}, picked by ${esc(actor.name)}.`);
   await locked(t.id, row => (row.state === "repo" ? useRepo(row, actor, value.r) : Promise.resolve()));
+}
+
+/** What someone wrote in one of the popups: answers to the plan's questions, a change to the plan, or to the finished work. */
+async function answersAction(payload: Action, raw: string) {
+  let value: { t: string; said: string };
+  try {
+    value = z.object({ t: z.string(), said: z.string().trim().min(1).max(MAX_DETAILS * 3) }).parse(JSON.parse(raw));
+  } catch {
+    return;
+  }
+  const [t] = await db().select().from(slackThreads).where(eq(slackThreads.id, value.t));
+  if (!t || t.state === "chat") return;
+  const actor = await adminFor(payload.user!.id!);
+  if (!actor) return void (await slack.post(t.channel, t.threadTs, NOT_ADMIN));
+  if (t.repo && actor.email !== t.requestedBy) return void (await slack.post(t.channel, t.threadTs, OWN_ONLY));
+  const done = await locked(t.id, row => {
+    if (row.state === "ready" || row.state === "failed") return changeRequest(row, actor, value.said, {});
+    if (row.state === "started") return taskReply(row, actor, value.said, null); // never read as "approve"
+    return slack.post(row.channel, row.threadTs, row.state === "cancelled" ? "This request was cancelled. Send me a new message to ask for something else." : "The plan is already being made again. I'll post it here.");
+  });
+  if (!done) await slack.post(t.channel, t.threadTs, BUSY);
 }
 
 const taskValue = z.object({ t: z.string(), h: approveBody.shape.heads, d: z.boolean().default(false) });
@@ -598,6 +680,29 @@ async function kohdaAction(payload: Action, id: string, value: string) {
 
 // ---- Following plans (cron) and task news -------------------------------------------------------------------
 
+async function postPlan(t: SlackThread, costCents: number) {
+  const planTs = await slack.post(t.channel, t.threadTs, `Plan: ${t.title}`, planBlocks(t, t.plan!, costCents));
+  await save(t, { planTs });
+}
+
+/** Threads of Kohda's bot whose plan or news never reached Slack: Kohda was down just then, or a Hub that doesn't know
+ *  this bot yet (an older release on the same database) followed them. A day back at most. */
+async function catchUp() {
+  const recent = sql`now() - interval '1 day'`;
+  const plans = await db().select({ id: slackThreads.id, teamId: slackThreads.teamId, sessionId: slackThreads.sessionId, file: slackThreads.planFile }).from(slackThreads)
+    .where(and(like(slackThreads.teamId, `${kohdaTeam("")}%`), eq(slackThreads.state, "ready"), isNull(slackThreads.planTs), isNotNull(slackThreads.plan), gt(slackThreads.updatedAt, recent))).limit(10);
+  for (const p of plans) {
+    await withTeam(p.teamId, () => locked(p.id, async t => {
+      if (t.state !== "ready" || !t.plan || t.planTs) return;
+      const status = p.sessionId && p.file ? await planStatus(p.sessionId, p.file).catch(() => null) : null;
+      await postPlan(t, status?.costCents ?? 0);
+    })).catch(e => logger.warn("slack: late plan failed", { error: String(e).slice(0, 200) }));
+  }
+  const news = await db().select({ thread: slackThreads, task: codingTasks }).from(slackThreads).innerJoin(codingTasks, eq(codingTasks.id, slackThreads.taskId))
+    .where(and(like(slackThreads.teamId, `${kohdaTeam("")}%`), eq(slackThreads.state, "started"), inArray(codingTasks.status, ["ready", "attention", "live"]), gt(codingTasks.updatedAt, recent))).limit(20);
+  for (const n of news) await withTeam(n.thread.teamId, () => postNews(n.thread, n.task)).catch(e => logger.warn("slack: late news failed", { error: String(e).slice(0, 200) }));
+}
+
 async function followPlan(t: SlackThread) {
   if (!t.sessionId || !t.planFile) return;
   let s: Awaited<ReturnType<typeof planStatus>>;
@@ -611,9 +716,7 @@ async function followPlan(t: SlackThread) {
     return; // Anthropic hiccup: next run
   }
   if (s.stage === "ready" && s.plan) {
-    const row = await save(t, { state: "ready", plan: s.plan });
-    const planTs = await slack.post(t.channel, t.threadTs, `Plan: ${t.title}`, planBlocks(row, s.plan, s.costCents));
-    await save(row, { planTs });
+    await postPlan(await save(t, { state: "ready", plan: s.plan }), s.costCents);
     if (t.statusTs) await slack.update(t.channel, t.statusTs, `:white_check_mark: Plan ready (read ${s.filesRead} files, ${since(t.updatedAt)}). It's below: *Build it*, or mention me to change something.`);
     return;
   }
@@ -634,10 +737,10 @@ async function followPlan(t: SlackThread) {
 
 /** Cron (with coding-sync): plans being written move on, and their progress shows in Slack. */
 export async function syncSlackThreads() {
-  if (!config.slack.isConfigured) return { skipped: "Slack isn't set up" };
   // Each thread is updated with its own workspace's token.
   const rows = await db().select({ id: slackThreads.id, teamId: slackThreads.teamId }).from(slackThreads).where(eq(slackThreads.state, "planning")).limit(20);
   for (const r of rows) await withTeam(r.teamId, () => locked(r.id, t => (t.state === "planning" ? followPlan(t) : Promise.resolve()))).catch(e => logger.warn("slack: plan follow failed", { error: String(e).slice(0, 200) }));
+  await catchUp();
   // Tasks being built: their status message shows the stage, the time and the spend so far.
   const building = await db().select({ teamId: slackThreads.teamId, channel: slackThreads.channel, statusTs: slackThreads.statusTs, task: codingTasks }).from(slackThreads)
     .innerJoin(codingTasks, eq(codingTasks.id, slackThreads.taskId))
@@ -648,13 +751,15 @@ export async function syncSlackThreads() {
 
 /** A task from Slack needs a person, is ready, or is live: say so in its thread (once per change). */
 async function taskNews(task: CodingTask) {
-  if (!config.slack.isConfigured) return;
   const [t] = await db().select().from(slackThreads).where(eq(slackThreads.taskId, task.id));
   if (t) await withTeam(t.teamId, () => postNews(t, task));
 }
 
+/** What was last said about the task. Marked for Kohda's bot, so an older Hub release can't say it for this one. */
+const newsKey = (t: Pick<SlackThread, "teamId">, task: Pick<CodingTask, "status" | "problem">) => `${viaKohda(t.teamId) ? "kohda:" : ""}${task.status}/${task.problem ?? ""}`;
+
 async function postNews(t: SlackThread, task: CodingTask) {
-  const key = `${task.status}/${task.problem ?? ""}`;
+  const key = newsKey(t, task);
   if (!t || t.lastNews === key) return;
   await save(t, { lastNews: key });
   const hub = link(taskUrl(task.id), "Open it in the Hub");
@@ -662,12 +767,14 @@ async function postNews(t: SlackThread, task: CodingTask) {
   const done: Record<string, string> = { ready: ":white_check_mark: Built", attention: ":warning: Stopped: it needs you", live: ":rocket: Live", rejected: ":wastebasket: Rejected" };
   if (t.statusTs && done[task.status]) await slack.update(t.channel, t.statusTs, `${done[task.status]} · *Task #${task.number}* (${since(task.createdAt)}${task.costCents ? `, ${dollars(task.costCents)}` : ""}) ${hub}`).catch(() => undefined);
   else if (t.statusTs && STAGE[task.status]) await slack.update(t.channel, t.statusTs, buildingLine(task)).catch(() => undefined);
+  let sent: string | null | undefined;
   if (task.status === "ready") {
-    await slack.post(t.channel, t.threadTs, `${task.targetRepo ? "Ready to review" : "Ready to preview"}: ${task.title}`, readyBlocks(t, task));
+    sent = await slack.post(t.channel, t.threadTs, `${task.targetRepo ? "Ready to review" : "Ready to preview"}: ${task.title}`, readyBlocks(t, task));
   } else if (task.status === "attention") {
-    await slack.post(t.channel, t.threadTs, `*Needs you:* ${esc(task.note ?? "the task stopped.")} ${hub}.${task.problem === "budget" ? " The budget can be raised there." : ""}`);
+    sent = await slack.post(t.channel, t.threadTs, `*Needs you:* ${esc(task.note ?? "the task stopped.")} ${hub}.${task.problem === "budget" ? " The budget can be raised there." : ""}`);
   } else if (task.status === "live") {
-    await slack.post(t.channel, t.threadTs, `*It's live* on the site: ${esc(task.title)}.`);
+    sent = await slack.post(t.channel, t.threadTs, `*It's live* on the site: ${esc(task.title)}.`);
   }
+  if (sent === null && viaKohda(t.teamId)) await save(t, { lastNews: t.lastNews }); // not said yet: catchUp tries again
 }
 onTaskNews(taskNews);
