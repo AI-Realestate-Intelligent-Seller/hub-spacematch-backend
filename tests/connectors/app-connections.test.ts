@@ -1,12 +1,14 @@
 // Canva, Zenlist and Giraffe360 connections (Settings › App connections): the parts that need no database or network.
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
+import { readdirSync, readFileSync } from "node:fs";
 import { afterEach, test } from "node:test";
 import { config } from "../../src/config/index.js";
 import { checkState, pkceFor, signState } from "../../src/modules/app-connections/app-connection.oauth.js";
 import { accountFromProfile } from "../../src/modules/app-connections/partner-oauth.client.js";
 import { authorizeUrl as canvaAuthorizeUrl, exchangeCode as canvaExchange } from "../../src/modules/canva/canva.client.js";
 import * as canva from "../../src/modules/canva/canva.service.js";
+import { undoOf } from "../../src/modules/coding/coding.migrations.js";
 import * as giraffe360 from "../../src/modules/giraffe360/giraffe360.service.js";
 import { zenlistClient } from "../../src/modules/zenlist/zenlist.client.js";
 import * as zenlist from "../../src/modules/zenlist/zenlist.service.js";
@@ -100,4 +102,13 @@ test("partner profile: name and email from common shapes, a plain label otherwis
   assert.deepEqual(accountFromProfile("Zenlist", { data: { id: 7, first_name: "Jane", last_name: "Doe", email: "j@x.com" } }), { accountId: "7", accountLabel: "Jane Doe · j@x.com" });
   assert.deepEqual(accountFromProfile("Giraffe360", { name: "Jane" }), { accountId: undefined, accountLabel: "Jane" });
   assert.deepEqual(accountFromProfile("Giraffe360", null), { accountId: undefined, accountLabel: "Giraffe360 account" });
+});
+
+test("app connections: the database change only adds (Approve's own check) and stores no tokens", () => {
+  const dir = new URL("../../src/db/migrations/", import.meta.url);
+  const file = readdirSync(dir).find(f => f.endsWith("_connected_apps.sql"));
+  assert.ok(file);
+  const sql = readFileSync(new URL(file, dir), "utf8");
+  assert.deepEqual(undoOf({ name: file, when: 0, sql }), ['DROP TABLE IF EXISTS "connected_apps"']);
+  assert.doesNotMatch(sql.replace(/^--.*$/gm, ""), /\b(REVOKE|GRANT|DROP)\b|token|secret/i);
 });

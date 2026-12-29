@@ -1,6 +1,10 @@
 // The connect / status / disconnect flow shared by the OAuth apps in Settings › App connections (Canva, Zenlist,
 // Giraffe360). Each app's own service passes its client (approval page, tokens, who the account is); this keeps
-// the signed state, PKCE, sealed tokens and the oauth_app_connections row the same for all of them.
+// the signed state, PKCE, sealed tokens and the stored connection the same for all of them.
+//
+// Storage: connected_apps holds what Settings shows; the sealed tokens go in Better Auth's accounts table
+// (providerId "oauth-app:<app>", one row per person and app), which Kohda's database tool can't open (0047).
+// Nothing else reads those rows: the Hub's sign-in only uses providerId "credential".
 //
 // PKCE: the code verifier is derived from the signed state with AUTH_SECRET, so nothing is stored between the
 // approval page and the callback, and the verifier itself never leaves the server.
@@ -13,6 +17,7 @@ import { badRequest, serviceUnavailable } from "../../utils/http-error.js";
 import { newId } from "../../utils/id.js";
 import { logger } from "../../utils/logger.js";
 import { open, seal } from "../../utils/secret-box.js";
+import { accounts } from "../auth/auth.model.js";
 import { type AppConnection, type AppConnectionProvider, appConnections } from "./app-connection.model.js";
 
 const STATE_TTL_MS = 10 * 60_000;
@@ -80,11 +85,19 @@ export function oauthConnection(client: OAuthAppClient) {
   const { provider, name } = client;
   const access = `${provider}-access-token`;
   const refresh = `${provider}-refresh-token`;
+  const providerId = `oauth-app:${provider}`;
+  const tokenRowId = (userId: string) => `${providerId}:${userId}`;
   const ready = () => client.isConfigured() && Boolean(config.auth.secret);
 
   async function connectionOf(userId: string): Promise<AppConnection | null> {
     const [row] = await db().select().from(appConnections)
       .where(and(eq(appConnections.provider, provider), eq(appConnections.userId, userId))).limit(1);
+    return row ?? null;
+  }
+
+  async function tokensOf(userId: string) {
+    const [row] = await db().select().from(accounts)
+      .where(and(eq(accounts.id, tokenRowId(userId)), eq(accounts.providerId, providerId), eq(accounts.userId, userId))).limit(1);
     return row ?? null;
   }
 
@@ -100,7 +113,7 @@ export function oauthConnection(client: OAuthAppClient) {
   const sealTokens = (t: OAuthTokens) => ({
     accessToken: seal(t.accessToken, access),
     refreshToken: t.refreshToken ? seal(t.refreshToken, refresh) : null,
-    expiresAt: t.expiresAt ?? null,
+    accessTokenExpiresAt: t.expiresAt ?? null,
     scope: t.scope ?? "",
   });
 
@@ -128,7 +141,6 @@ export function oauthConnection(client: OAuthAppClient) {
       const account = await client.account(tokens.accessToken);
       const values = {
         email: actor.email.toLowerCase(),
-        ...sealTokens(tokens),
         accountId: account.accountId ?? null,
         accountLabel: account.accountLabel.slice(0, 160) || name,
         needsReconnect: false,
@@ -136,8 +148,13 @@ export function oauthConnection(client: OAuthAppClient) {
         lastErrorAt: null,
         connectedAt: new Date(),
       };
-      await db().insert(appConnections).values({ id: newId(), provider, userId: actor.id, ...values })
-        .onConflictDoUpdate({ target: [appConnections.provider, appConnections.userId], set: values });
+      const secret = { accountId: account.accountId || actor.id, ...sealTokens(tokens) };
+      await db().transaction(async tx => {
+        await tx.insert(appConnections).values({ id: newId(), provider, userId: actor.id, ...values })
+          .onConflictDoUpdate({ target: [appConnections.provider, appConnections.userId], set: values });
+        await tx.insert(accounts).values({ id: tokenRowId(actor.id), providerId, userId: actor.id, ...secret })
+          .onConflictDoUpdate({ target: accounts.id, set: secret });
+      });
       logger.info(`${provider}: connected`, { user: actor.email });
       return back("connected");
     } catch (e) {
@@ -148,39 +165,45 @@ export function oauthConnection(client: OAuthAppClient) {
 
   /** Ends the Hub's access at the app (best effort) and forgets the tokens. */
   async function disconnect(actor: AuthUser) {
-    const c = await connectionOf(actor.id);
-    if (c) {
-      if (client.revoke && client.isConfigured()) {
-        try {
-          await client.revoke(c.refreshToken ? open(c.refreshToken, refresh) : open(c.accessToken, access));
-        } catch (e) {
-          logger.warn(`${provider}: revoke failed`, { user: actor.email, error: String(e).slice(0, 200) });
-        }
+    const [c, tokens] = await Promise.all([connectionOf(actor.id), tokensOf(actor.id)]);
+    if (tokens?.accessToken && client.revoke && client.isConfigured()) {
+      try {
+        await client.revoke(tokens.refreshToken ? open(tokens.refreshToken, refresh) : open(tokens.accessToken, access));
+      } catch (e) {
+        logger.warn(`${provider}: revoke failed`, { user: actor.email, error: String(e).slice(0, 200) });
       }
-      await db().delete(appConnections).where(eq(appConnections.id, c.id));
     }
+    await db().transaction(async tx => {
+      if (tokens) await tx.delete(accounts).where(eq(accounts.id, tokens.id));
+      if (c) await tx.delete(appConnections).where(eq(appConnections.id, c.id));
+    });
     return { configured: ready(), connection: null };
+  }
+
+  async function markReconnect(c: AppConnection) {
+    await db().update(appConnections)
+      .set({ needsReconnect: true, lastError: `${name} ended the Hub's access. Connect again.`, lastErrorAt: new Date() })
+      .where(eq(appConnections.id, c.id));
   }
 
   /** A valid access token for this person (refreshed 5 minutes before it expires), or null if not connected. */
   async function accessTokenFor(userId: string): Promise<string | null> {
-    const c = await connectionOf(userId);
-    if (!c || c.needsReconnect) return null;
-    if (!c.expiresAt || c.expiresAt.getTime() - Date.now() > 5 * 60_000 || !c.refreshToken || !client.refreshTokens) {
-      return open(c.accessToken, access);
+    const [c, tokens] = await Promise.all([connectionOf(userId), tokensOf(userId)]);
+    if (!c || c.needsReconnect || !tokens?.accessToken) return null;
+    const expiresAt = tokens.accessTokenExpiresAt;
+    if (!expiresAt || expiresAt.getTime() - Date.now() > 5 * 60_000 || !tokens.refreshToken || !client.refreshTokens) {
+      return open(tokens.accessToken, access);
     }
     try {
-      const fresh = await client.refreshTokens(open(c.refreshToken, refresh));
+      const fresh = await client.refreshTokens(open(tokens.refreshToken, refresh));
       const sealed = sealTokens(fresh);
-      await db().update(appConnections)
-        .set({ ...sealed, refreshToken: sealed.refreshToken ?? c.refreshToken })
-        .where(eq(appConnections.id, c.id));
+      await db().update(accounts)
+        .set({ ...sealed, refreshToken: sealed.refreshToken ?? tokens.refreshToken })
+        .where(eq(accounts.id, tokens.id));
       return fresh.accessToken;
     } catch (e) {
       if (e instanceof OAuthAppError && e.isAuth) {
-        await db().update(appConnections)
-          .set({ needsReconnect: true, lastError: `${name} ended the Hub's access. Connect again.`, lastErrorAt: new Date() })
-          .where(eq(appConnections.id, c.id));
+        await markReconnect(c);
         return null;
       }
       throw e;
