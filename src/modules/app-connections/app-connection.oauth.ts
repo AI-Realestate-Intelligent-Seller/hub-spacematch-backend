@@ -1,6 +1,6 @@
 // The connect / status / disconnect flow shared by the OAuth apps in Settings › App connections (Canva, Zenlist,
 // Giraffe360). Each app's own service passes its client (approval page, tokens, who the account is); this keeps
-// the signed state, PKCE, sealed tokens and the app_connections row the same for all of them.
+// the signed state, PKCE, sealed tokens and the oauth_app_connections row the same for all of them.
 //
 // PKCE: the code verifier is derived from the signed state with AUTH_SECRET, so nothing is stored between the
 // approval page and the callback, and the verifier itself never leaves the server.

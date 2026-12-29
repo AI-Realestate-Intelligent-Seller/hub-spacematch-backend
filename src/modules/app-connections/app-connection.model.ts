@@ -5,8 +5,9 @@ import { users } from "../users/user.model.js";
 
 export type AppConnectionProvider = "canva" | "zenlist" | "giraffe360";
 
+// Named oauth_app_connections: an early test copy of this feature left an "app_connections" table on the preview database.
 export const appConnections = pgTable(
-  "app_connections",
+  "oauth_app_connections",
   {
     id: text().primaryKey(),
     provider: text().$type<AppConnectionProvider>().notNull(),
@@ -27,7 +28,7 @@ export const appConnections = pgTable(
       .defaultNow()
       .$onUpdate(() => new Date()),
   },
-  t => [uniqueIndex("app_connections_provider_user_idx").on(t.provider, t.userId)],
+  t => [uniqueIndex("oauth_app_connections_provider_user_idx").on(t.provider, t.userId)],
 ).enableRLS();
 
 export type AppConnection = typeof appConnections.$inferSelect;

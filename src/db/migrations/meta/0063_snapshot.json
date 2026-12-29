@@ -1,5 +1,5 @@
 {
-  "id": "e2a97daf-5bcb-4cc2-acc1-2de288635249",
+  "id": "fc90818a-ae03-426c-b22d-4a335f1e3bba",
   "prevId": "085f47c3-378d-4b9d-84b8-c29f01aa95a4",
   "version": "7",
   "dialect": "postgresql",
@@ -421,8 +421,8 @@
       "checkConstraints": {},
       "isRLSEnabled": true
     },
-    "public.app_connections": {
-      "name": "app_connections",
+    "public.oauth_app_connections": {
+      "name": "oauth_app_connections",
       "schema": "",
       "columns": {
         "id": {
@@ -521,8 +521,8 @@
         }
       },
       "indexes": {
-        "app_connections_provider_user_idx": {
-          "name": "app_connections_provider_user_idx",
+        "oauth_app_connections_provider_user_idx": {
+          "name": "oauth_app_connections_provider_user_idx",
           "columns": [
             {
               "expression": "provider",
@@ -544,9 +544,9 @@
         }
       },
       "foreignKeys": {
-        "app_connections_user_id_users_id_fk": {
-          "name": "app_connections_user_id_users_id_fk",
-          "tableFrom": "app_connections",
+        "oauth_app_connections_user_id_users_id_fk": {
+          "name": "oauth_app_connections_user_id_users_id_fk",
+          "tableFrom": "oauth_app_connections",
           "tableTo": "users",
           "columnsFrom": [
             "user_id"

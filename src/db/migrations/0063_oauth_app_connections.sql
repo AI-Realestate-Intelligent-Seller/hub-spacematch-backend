@@ -1,4 +1,4 @@
-CREATE TABLE "app_connections" (
+CREATE TABLE "oauth_app_connections" (
 	"id" text PRIMARY KEY NOT NULL,
 	"provider" text NOT NULL,
 	"user_id" text NOT NULL,
@@ -16,8 +16,8 @@ CREATE TABLE "app_connections" (
 	"updated_at" timestamp with time zone DEFAULT now() NOT NULL
 );
 --> statement-breakpoint
-ALTER TABLE "app_connections" ENABLE ROW LEVEL SECURITY;--> statement-breakpoint
-ALTER TABLE "app_connections" ADD CONSTRAINT "app_connections_user_id_users_id_fk" FOREIGN KEY ("user_id") REFERENCES "public"."users"("id") ON DELETE cascade ON UPDATE no action;--> statement-breakpoint
-CREATE UNIQUE INDEX "app_connections_provider_user_idx" ON "app_connections" USING btree ("provider","user_id");--> statement-breakpoint
+ALTER TABLE "oauth_app_connections" ENABLE ROW LEVEL SECURITY;--> statement-breakpoint
+ALTER TABLE "oauth_app_connections" ADD CONSTRAINT "oauth_app_connections_user_id_users_id_fk" FOREIGN KEY ("user_id") REFERENCES "public"."users"("id") ON DELETE cascade ON UPDATE no action;--> statement-breakpoint
+CREATE UNIQUE INDEX "oauth_app_connections_provider_user_idx" ON "oauth_app_connections" USING btree ("provider","user_id");--> statement-breakpoint
 -- Kohda's database tool (kohda_admin, 0047) never sees Canva / Zenlist / Giraffe360 tokens.
-REVOKE ALL ON "app_connections" FROM kohda_admin;
+REVOKE ALL ON "oauth_app_connections" FROM kohda_admin;
