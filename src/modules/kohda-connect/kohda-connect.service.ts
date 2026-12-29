@@ -223,6 +223,30 @@ export async function removeSlack(actor: AuthUser, team: string) {
   return slack();
 }
 
+// ---- Settings › App connections › Slack: each person's own account. Kohda keeps the access and uses it as them.
+
+const MY_SLACK = "/settings?app=slack"; // Kohda adds &slack=connected · cancelled · other-team · expired · failed
+const asPerson = (user: AuthUser): kohda.Person => ({ id: user.id, email: user.email.toLowerCase(), name: user.name, role: user.role });
+
+/** `on`: Kohda is connected to the Hub and switched on for them. `workspaces`: the ones an admin added, by name. */
+export async function mySlack(user: AuthUser) {
+  const [c, audience] = await Promise.all([connection(), audienceNow()]);
+  if (!c || !maySee(audience, user)) return { on: false, available: false, workspaces: [], connection: null };
+  return { on: true, ...(await kohda.ownSlack(c.panelId, open(c.secret, PURPOSE), asPerson(user))) };
+}
+
+export async function connectMySlack(user: AuthUser) {
+  const [c, audience] = await Promise.all([connected(), audienceNow()]);
+  if (!maySee(audience, user)) throw forbidden("Kohda isn't switched on for you yet. Ask an admin.");
+  return kohda.startOwnSlack(c.panelId, open(c.secret, PURPOSE), { ...asPerson(user), back: MY_SLACK });
+}
+
+export async function disconnectMySlack(user: AuthUser) {
+  const c = await connected();
+  await kohda.endOwnSlack(c.panelId, open(c.secret, PURPOSE), asPerson(user));
+  return mySlack(user);
+}
+
 // The Hub's own messages in Slack (Coding desk threads, the morning report) go out as this bot too: slack/slack.team.ts.
 let teams: { panelId: string; ids: string[]; until: number } | null = null;
 

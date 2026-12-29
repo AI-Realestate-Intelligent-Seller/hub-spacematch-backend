@@ -55,6 +55,9 @@ export async function stopSeries(req: Request, res: Response) {
 export async function cancelMailing(req: Request, res: Response) {
   res.json(await service.cancelMailing(actor(req), id(req)));
 }
+export async function mailNow(req: Request, res: Response) {
+  res.json(await service.mailNow(actor(req), id(req)));
+}
 export async function retryDrop(req: Request, res: Response) {
   res.json(await service.retryDrop(actor(req), id(req)));
 }

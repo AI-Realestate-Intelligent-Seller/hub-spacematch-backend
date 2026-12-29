@@ -16,6 +16,16 @@ export function lobKey(kind: "proof" | "send"): string | undefined {
   return kind === "proof" ? config.lob.testKey : config.lob.mode === "live" ? config.lob.secretKey : config.lob.testKey;
 }
 
+/** Whether Lob knows this secret key (a free lookup that changes nothing): null = yes. */
+export async function checkLobKey(key: string): Promise<null | "refused" | "unreachable"> {
+  try {
+    const r = await fetch("https://api.lob.com/v1/postcards?limit=1", { headers: { Authorization: `Basic ${Buffer.from(`${key}:`).toString("base64")}` }, signal: AbortSignal.timeout(15_000) });
+    return r.ok ? null : r.status === 401 || r.status === 403 ? "refused" : "unreachable";
+  } catch {
+    return "unreachable";
+  }
+}
+
 function friendly(msg: string, code?: string) {
   if (code === "payment_method_unverified" || /payment method/i.test(msg))
     return "Lob can't mail yet: the Lob account needs a verified card or bank account (Lob dashboard → Settings → Billing).";

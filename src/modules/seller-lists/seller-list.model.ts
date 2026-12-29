@@ -23,6 +23,7 @@ export type MailDrop = {
   campaignIds: string[];
   cards: number; // homes + the agent's copies
   copies: number;
+  account?: "own"; // mailed from the agent's own Lob: Lob bills them, so cardAmount is 0
   listAmount: number; // the list price, on drop 1 only
   cardAmount: number;
   amount: number;

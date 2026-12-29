@@ -44,7 +44,7 @@ async function listPayable(actor: AuthUser, id: string): Promise<Payable> {
   const area = o.buildings?.length ? `${o.buildings.length} buildings` : `ZIP ${o.zips.join(", ")}`;
   return {
     code: p.code, amount: p.amount, agentEmail: o.agentEmail, agentName: o.agentName, backPath: "/seller-lists?tab=mine",
-    label: d ? `${d.cards} postcards, printed and mailed (${area})` : `Seller list (${area})`,
+    label: d && d.account !== "own" ? `${d.cards} postcards, printed and mailed (${area})` : `Seller list (${area})`,
   };
 }
 
@@ -53,6 +53,7 @@ async function listSettle(id: string, code: string, by: string): Promise<Settled
   if (!o?.payment || o.payment.code !== code || (o.payment.status !== "awaiting" && o.payment.status !== "sent")) return { ok: false };
   await listRepo.update(id, { payment: { ...o.payment, status: "confirmed", confirmedAt: new Date().toISOString(), confirmedBy: by, method: "card", note: undefined } });
   const started = o.mail ? await mailOrders.startDrop(id, "paid", by) : false;
+  if (o.mail && !started) await mailOrders.tellAgentToMail(id); // on their own Lob account, they start it themselves
   const cards = o.mail?.drops.find(x => x.code === code)?.cards ?? 0;
   return { ok: true, next: started ? `Lob started mailing the ${cards} cards` : "List marked paid", lobCards: started ? cards : 0 };
 }

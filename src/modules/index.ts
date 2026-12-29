@@ -43,6 +43,7 @@ import { brokerRoutes } from "./broker/broker.routes.js";
 import { newLeadsRoutes } from "./new-leads/new-leads.routes.js";
 import { growthScoreRoutes } from "./growth-score/growth-score.routes.js";
 import { fubRoutes } from "./fub/fub.routes.js";
+import { lobConnectionRoutes } from "./lob-connections/lob-connection.routes.js";
 import { dotloopRoutes } from "./dotloop/dotloop.routes.js";
 import { githubRoutes } from "./github/github.routes.js";
 import { calendarRoutes } from "./calendar/calendar.routes.js";
@@ -121,6 +122,7 @@ export function moduleRoutes(): Router {
   router.use("/connect-links", connectLinkRoutes); // one-time links that start connecting an app (from Slack too)
   router.use("/slack-connect", slackConnectRoutes); // admins: "Add to Slack" workspaces
   router.use("/card-payments", cardPaymentRoutes); // Pay by card (Stripe Checkout); the webhook is in app.ts
+  router.use("/lob-connection", lobConnectionRoutes); // the person's own Lob account (their postcards are billed there)
   router.use("/fub", fubRoutes); // the agent's own Follow Up Boss (copies Hub leads into it)
   router.use("/assistant", assistantRoutes); // Kohda, the Hub assistant (kohda/ service when KOHDA_URL is set)
   router.use("/kohda-connect", kohdaConnectRoutes); // standalone Kohda: connect, send skills, who gets its chat

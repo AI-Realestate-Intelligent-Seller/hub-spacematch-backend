@@ -58,23 +58,27 @@ export async function notifyDrop(o: SellerListOrder, d: MailDrop, campaigns: Mai
         ["ZIPs", zips],
         ...cardRows,
         ...(d.listAmount ? [["List", money(d.listAmount)] as [string, string]] : []),
-        ["Cards", `${d.cards} × ${money(CARD_PRICE)} = ${money(d.cardAmount)}${d.copies ? ` (incl. ${d.copies === 1 ? "1 copy" : `${d.copies} copies`} mailed to you)` : ""}`],
-        ["Total", money(d.amount)],
-        ["Zelle memo", d.code],
+        ["Cards", d.account === "own" ? `${d.cards}, billed by Lob to your account` : `${d.cards} × ${money(CARD_PRICE)} = ${money(d.cardAmount)}${d.copies ? ` (incl. ${d.copies === 1 ? "1 copy" : `${d.copies} copies`} mailed to you)` : ""}`],
+        ...(d.amount ? [["Total", money(d.amount)], ["Zelle memo", d.code]] as [string, string][] : []),
       ];
-      const how = own
+      const go = d.account === "own" && (d.amount <= 0 || (o.payment?.code === d.code && ["confirmed", "waived"].includes(o.payment.status)));
+      const how = go
+        ? "They go out from your own Lob account, and Lob bills you for them. Tap “Mail it now” in the Hub when you're ready."
+        : d.account === "own"
+        ? `First Zelle <b>${money(d.amount)}</b> for the list${zelle ? ` to <b>${esc(zelle)}</b>` : ""} with memo <b>${esc(d.code)}</b> and tap “I sent it” in the Hub. Then you mail the cards from your own Lob account.`
+        : own
         ? "Tap “Mail it now” in the Hub when you're ready."
         : `To mail them, Zelle <b>${money(d.amount)}</b>${zelle ? ` to <b>${esc(zelle)}</b>` : ""} with memo <b>${esc(d.code)}</b>, then tap “I sent it” in the Hub. Lob prints and mails them as soon as the payment is confirmed.`;
       await send(
         o.agentEmail,
-        `Your ${d.cards} postcards are ready${d.n > 1 ? ` (card ${d.n})` : ""}: ${money(d.amount)} to mail`,
+        `Your ${d.cards} postcards are ready${d.n > 1 ? ` (card ${d.n})` : ""}${go ? "" : `: ${money(d.amount)} to ${d.account === "own" ? "pay for the list" : "mail"}`}`,
         d.n > 1 ? `Card ${d.n} for ZIP ${zips} is ready` : "Your postcards are ready",
         p(`${d.n > 1 ? "The next card in your series is built for the same homes (minus anyone who replied). " : ""}Each home gets its own card with your photo and its own QR code. ${how}`) + imgs,
         rows,
         mine,
         "mail-order:ready",
       );
-      await pushToEmail(o.agentEmail, { title: "Your postcards are ready", body: `${d.cards} cards · ${money(d.amount)} · ZIP ${zips}`, url: "/seller-lists?tab=mine" }, "orders").catch(() => null);
+      await pushToEmail(o.agentEmail, { title: "Your postcards are ready", body: `${d.cards} cards${go ? "" : ` · ${money(d.amount)}`} · ZIP ${zips}`, url: "/seller-lists?tab=mine" }, "orders").catch(() => null);
       return;
     }
     const test = campaigns.some(c => c.lobMode !== "live");
@@ -95,7 +99,7 @@ export async function notifyDrop(o: SellerListOrder, d: MailDrop, campaigns: Mai
       return;
     }
     const body = p(
-      `${esc(d.error ?? "Something went wrong.")} ${(d.sent ?? 0) ? `${d.sent} cards were already accepted and will mail.` : "Nothing was mailed and nobody was charged for unmailed cards."} Staff can tap Retry in the Hub once it's fixed.`,
+      `${esc(d.error ?? "Something went wrong.")} ${(d.sent ?? 0) ? `${d.sent} cards were already accepted and will mail.` : "Nothing was mailed and nobody was charged for unmailed cards."} ${d.account === "own" ? "You" : "Staff"} can tap Retry in the Hub once it's fixed.`,
     );
     for (const t of to)
       await send(t, `Mailing stopped · ${o.agentName} · ${o.code}`, `Mailing stopped: card ${d.n} for ZIP ${zips}`, body, [["Agent", o.agentName], ["Order", o.code], ...cardRows], { href: hubLink("/seller-lists?tab=orders"), label: "Open orders" }, "mail-order:failed");

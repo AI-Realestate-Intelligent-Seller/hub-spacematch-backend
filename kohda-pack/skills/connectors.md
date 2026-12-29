@@ -1,7 +1,7 @@
 ---
 name: connectors
 title: App connections
-description: The person's connected apps - Google Drive (videos), Google Calendar (see the calendar skill), dotloop (transactions), Follow Up Boss (CRM copy of Hub leads), Gmail for seller emails, and Stripe card payments (staff), and an admin's own GitHub (for Coding desk tasks in their repositories). Check what's connected, start a connection, turn sync on or off, sync now, disconnect, read dotloop loops.
+description: The person's connected apps - Google Drive (videos), Google Calendar (see the calendar skill), dotloop (transactions), Follow Up Boss (CRM copy of Hub leads), Lob (their own account for mailing postcards), Slack (their own account), Gmail for seller emails, and Stripe card payments (staff), and an admin's own GitHub (for Coding desk tasks in their repositories). Check what's connected, start a connection, turn sync on or off, sync now, disconnect, read dotloop loops.
 endpoints:
   - GET /drive/me
   - POST /connect-links
@@ -18,6 +18,8 @@ endpoints:
   - GET /fub/me
   - PATCH /fub/me
   - DELETE /fub/me
+  - GET /lob-connection
+  - DELETE /lob-connection
   - GET /google-mail
   - GET /listings/pick
   - GET /card-payments/info
@@ -25,7 +27,7 @@ endpoints:
   - GET /github/reach
   - DELETE /github
 ---
-All connections are managed on App connections (/settings?app=connections). Signing in to another service (Google, dotloop) and pasting API keys (Follow Up Boss) happen there, in the person's own browser: never ask for a key or password in the chat. You can check status, start a connection by giving them the link, switch sync on or off, sync now, and disconnect (with Confirm).
+All connections are managed on App connections (/settings?app=connections). Signing in to another service (Google, dotloop) and pasting API keys (Follow Up Boss, Lob) happen there, in the person's own browser: never ask for a key or password in the chat. You can check status, start a connection by giving them the link, switch sync on or off, sync now, and disconnect (with Confirm).
 
 Lofty is connected by the office for everyone and is read-only in the Hub; there is nothing to connect.
 
@@ -51,6 +53,16 @@ Lofty is connected by the office for everyone and is read-only in the Hub; there
 - To connect: they paste their own FUB API key at /settings?app=follow-up-boss. Never take the key in the chat.
 - PATCH /fub/me {"enabled": true|false} → pause or resume copying leads.
 - DELETE /fub/me → disconnect (removes the saved key).
+
+## Lob (their own account for postcards)
+Each person can connect their own Lob account. Their Seller lists mailings and postcards then go out from it: Lob bills them directly, and the Hub charges nothing for the cards (a list that isn't free is still paid). Without one, the office's Lob mails them at the Hub's price per card, as usual. Mailings already built keep the account they were built with.
+- GET /lob-connection → {connection: {mode, testHint, liveHint, connectedAt} | null}: null = not connected. mode "test" = only test runs, nothing is printed: they need to add their live key.
+- To connect: they paste their Lob secret keys at /settings?app=lob. Never take a key in the chat.
+- When their cards are ready, only they can start them: Seller lists › My lists › Mail it now (/seller-lists?tab=mine). You can't.
+- DELETE /lob-connection → disconnect (removes the saved keys). A mailing already going out stops: say so in the summary.
+
+## Slack (their own account)
+They connect their own Slack at /settings?app=slack, in the Slack workspace an admin connected. You can then search and read their Slack as them, and post as them after Confirm. If no admin connected a workspace yet, the row says so.
 
 ## Gmail for seller emails
 - GET /google-mail → {configured, email}: the Gmail account their weekly seller emails are sent from (email null = not connected). It's one Gmail for all their listings.

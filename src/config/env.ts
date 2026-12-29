@@ -132,6 +132,8 @@ const EnvSchema = z.object({
   // LOB_TEST_SECRET_KEY too once LOB_SECRET_KEY is the live one.
   LOB_SECRET_KEY: optionalString,
   LOB_TEST_SECRET_KEY: optionalString,
+  // People's own Lob accounts (Settings › App connections). "false" = only test runs, also with their live key.
+  LOB_OWN_ACCOUNTS_LIVE: z.enum(["true", "false"]).default("true"),
   // Seller lists from Cook County public records: optional free app token (raises the data portal's rate limit).
   COOK_COUNTY_APP_TOKEN: optionalString,
   // Google AI Studio key for Gemini (https://aistudio.google.com/apikey).

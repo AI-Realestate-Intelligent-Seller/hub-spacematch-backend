@@ -112,11 +112,33 @@ export const platformVoiceBody = z.object({
   consent: z.literal(true, { error: "Confirm that the speaker agreed to their voice being used for read aloud." }),
 });
 
+/** ElevenLabs gives no speech once the month's credits are used, in any voice: say so, instead of the browser's voice
+ *  taking over with no reason given. Null = fine, or it couldn't be checked. */
+async function creditProblem(): Promise<string | null> {
+  const k = config.voiceFill.elevenLabsKey;
+  if (!k) return null;
+  try {
+    const res = await fetch("https://api.elevenlabs.io/v1/user/subscription", { headers: { "xi-api-key": k }, signal: AbortSignal.timeout(8_000) });
+    if (!res.ok) return null;
+    return outOfCredits(await res.json());
+  } catch {
+    return null;
+  }
+}
+
+export function outOfCredits(s: { character_count?: number; character_limit?: number; next_character_count_reset_unix?: number | null }): string | null {
+  if (!s.character_limit || (s.character_count ?? 0) < s.character_limit) return null;
+  const at = s.next_character_count_reset_unix;
+  const day = at ? new Date(at * 1000).toLocaleDateString("en-US", { timeZone: "America/Chicago", month: "long", day: "numeric" }) : null;
+  return `The ElevenLabs account has used all its credits${day ? ` until ${day}` : ""}, so read aloud falls back to each device's own voice for everyone. Add credits at ElevenLabs to bring this voice back sooner.`;
+}
+
 /** What the Read-aloud voice section shows. */
 export async function platformVoice() {
-  const rec = await getPlatformVoice();
+  const [rec, credits] = await Promise.all([getPlatformVoice(), creditProblem()]);
   const provider = config.reelStudio.cloneProvider;
   return {
+    problem: rec?.provider === "fish" ? null : credits,
     available: !!provider, provider,
     voice: rec ? { status: rec.status, name: rec.name, error: rec.error, updatedAt: rec.updatedAt, ready: rec.status === "ready", provider: rec.provider ?? "elevenlabs" } : null,
   };

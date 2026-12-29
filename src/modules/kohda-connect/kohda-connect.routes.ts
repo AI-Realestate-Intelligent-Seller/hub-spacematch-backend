@@ -2,6 +2,8 @@
 // Anyone signed in:
 //   GET    /chat       → { chat: "hub" } or { chat: "standalone", panelId, script }   which chat this person gets
 //   GET    /token      → { token }   who is signed in, for Kohda (10 minutes); 403 when the new chat isn't on for them
+//   GET    /my-slack   → { on, available, workspaces, connection }   their own Slack account (Settings › App connections)
+//   POST   /my-slack   → { url }   Slack's Allow page, which leads back to Settings · DELETE /my-slack   disconnect
 // Admins (Admin › Kohda):
 //   GET    /           → { configured, audience, connection, project, problem, skills }
 //   GET    /activity   → { connected, rows, usage }   what people had Kohda change, and what they used (30 days)
@@ -27,6 +29,9 @@ kohdaConnectRoutes.use(requireAuth, (_req, res, next) => {
 
 kohdaConnectRoutes.get("/chat", async (req, res) => { res.json(await service.chatFor(req.user!, Boolean(req.viewAs))); });
 kohdaConnectRoutes.get("/token", async (req, res) => { res.json(await service.tokenFor(req.user!, Boolean(req.viewAs))); });
+kohdaConnectRoutes.get("/my-slack", async (req, res) => { res.json(await service.mySlack(req.user!)); });
+kohdaConnectRoutes.post("/my-slack", async (req, res) => { res.json(await service.connectMySlack(req.user!)); });
+kohdaConnectRoutes.delete("/my-slack", async (req, res) => { res.json(await service.disconnectMySlack(req.user!)); });
 
 kohdaConnectRoutes.use(requireRole("admin"));
 kohdaConnectRoutes.get("/", async (_req, res) => { res.json(await service.status()); });

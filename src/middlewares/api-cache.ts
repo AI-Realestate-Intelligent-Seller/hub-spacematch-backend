@@ -33,6 +33,7 @@ const NEVER: RegExp[] = [
   /^\/slack-connect(\/|$)/, // Slack workspaces: connect, callback, always current
   /^\/github(\/|$)/, // admins' GitHub connections: OAuth hand-off, always current
   /^\/(calendar|connect-links)(\/|$)/, // Google Calendar (live events, OAuth hand-off) and one-time connect links
+  /^\/lob-connection(\/|$)/, // the person's own Lob account: always current
   /^\/card-payments(\/|$)/, // payment state must always be current
   /^\/coding(\/|$)/, // Coding desk: live progress
   /^\/assistant(\/|$)/, // Jarvis conversations and usage: always current
@@ -95,6 +96,7 @@ const AFFECTS: Record<string, readonly string[]> = {
   desk: ["today"],
   mailers: ["seller-lists"],
   "seller-lists": ["mailers"],
+  "lob-connection": ["mailers", "seller-lists"], // whose Lob mails the cards, and who is billed
   drive: ["reel-studio"],
   "tool-setup": ["team", "growth-score"],
   "growth-score": ["learning"], // saved profile links auto-check 90-day plan tasks

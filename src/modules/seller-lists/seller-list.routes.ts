@@ -23,4 +23,5 @@ sellerListRoutes.get("/:id/mailer-csv", c.mailerCsv);
 sellerListRoutes.get("/:id/mail", c.mail); //              GET  "Mail it for me": drops, cards, proofs
 sellerListRoutes.post("/:id/stop-series", c.stopSeries); // POST
 sellerListRoutes.post("/:id/cancel-mailing", c.cancelMailing); // POST before paying for card 1
-sellerListRoutes.post("/:id/retry-drop", c.retryDrop); //  POST payment confirmers
+sellerListRoutes.post("/:id/mail-now", c.mailNow); //      POST the agent, from their own Lob account
+sellerListRoutes.post("/:id/retry-drop", c.retryDrop); //  POST payment confirmers, or the agent on their own Lob account

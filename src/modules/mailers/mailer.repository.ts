@@ -112,12 +112,12 @@ export async function recordScan(h: MailHousehold): Promise<void> {
   });
 }
 
-/** Live cards sent this month (Lob's free plan allows 500 a month). */
+/** Live cards sent this month from the office's Lob (Lob's free plan allows 500 a month). */
 export async function liveCardsThisMonth(): Promise<number> {
   const [row] = await getOrm()
     .select({ n: sql<number>`coalesce(sum(${mailCampaigns.lobSent} + case when ${mailCampaigns.copyLobId} is not null then 1 else 0 end), 0)::int` })
     .from(mailCampaigns)
-    .where(and(eq(mailCampaigns.lobMode, "live"), sql`${mailCampaigns.lobApprovedAt} >= date_trunc('month', now(), 'America/Chicago')`));
+    .where(and(eq(mailCampaigns.lobMode, "live"), isNull(mailCampaigns.lobAccount), sql`${mailCampaigns.lobApprovedAt} >= date_trunc('month', now(), 'America/Chicago')`));
   return row?.n ?? 0;
 }
 

@@ -34,6 +34,7 @@ export const mailCampaigns = pgTable(
     lobProofUrl: text(),
     lobProofThumbs: jsonb().$type<string[]>(),
     lobError: text(),
+    lobAccount: text().$type<"own">(), // the agent's own Lob account (lob_connections); null = the office's
     lobMode: text().$type<"test" | "live">(),
     lobRun: integer().notNull().default(0),
     lobSent: integer().notNull().default(0),

@@ -7,6 +7,7 @@ import type { AuthUser } from "../../types/auth.js";
 import { badRequest, conflict, forbidden, notFound } from "../../utils/http-error.js";
 import { wakeWorker } from "../cma-builder/worker-wake.js";
 import { enqueueUnique } from "../jobs/job.service.js";
+import { ownLob } from "../lob-connections/lob-connection.service.js";
 import { getSetting, setSetting } from "../settings/setting.service.js";
 import { findActiveUserByEmail, listAssignableAgents } from "../users/user.service.js";
 import { areaOf, money, notify } from "./seller-list.mail.js";
@@ -100,7 +101,7 @@ async function view(o: SellerListOrder, open?: Pick<SellerListOrder, "id">[]) {
 /** GET /seller-lists/config */
 export async function getConfig(actor: AuthUser, as?: string) {
   const who = await subject(actor, as);
-  const mine = await repo.listByAgent(who.email, 200);
+  const [mine, own] = await Promise.all([repo.listByAgent(who.email, 200), ownLob(who.email)]);
   return {
     isStaff: isStaff(actor),
     canConfirm: canConfirm(actor),
@@ -116,7 +117,8 @@ export async function getConfig(actor: AuthUser, as?: string) {
     mailTops: mailOrders.MAIL_TOPS,
     seriesDrops: mailOrders.SERIES_DROPS,
     gapDays: mailOrders.SERIES_GAP_DAYS,
-    lob: { configured: !!config.lob.testKey, mode: config.lob.mode },
+    // own: the agent's own Lob account mails the cards and Lob bills them, so the Hub charges only the list.
+    lob: { configured: !!config.lob.testKey || !!own, mode: own?.mode ?? config.lob.mode, own: !!own },
     maxZips: MAX_ZIPS,
     maxBuildings: MAX_BUILDINGS,
     source: SOURCE_LABEL,
@@ -164,7 +166,7 @@ export async function place(actor: AuthUser, a: PlaceInput) {
   const zips = buildings ? [...new Set(buildings.map(b => b.zip))] : cleanZips(a.zips);
   if (!buildings && a.years === 0) throw badRequest("Pick how long they've owned the home.");
   if (a.mail) {
-    if (!config.lob.testKey) throw badRequest("Mailing isn't set up yet (Lob). Order just the list for now.");
+    if (!config.lob.testKey && !(await ownLob(who.email))) throw badRequest("Mailing isn't set up yet (Lob). Order just the list for now.");
     if (!buildings && !mailOrders.MAIL_TOPS.includes(a.top)) throw badRequest("Pick how many homes to mail per ZIP (200, 400 or 800).");
     if (!(await mailRepo.getCopyAddress(who.email))) throw badRequest("Add the address where your own copy of each card should go.");
   }
@@ -264,7 +266,7 @@ export async function confirmPayment(actor: AuthUser, id: string, received: bool
         },
   });
   if (!received) await notify(row!, "rejected");
-  else if (row!.mail) await mailOrders.startDrop(id, "paid", actor.name || actor.email); // Lob mails the ready cards
+  else if (row!.mail && !(await mailOrders.startDrop(id, "paid", actor.name || actor.email))) await mailOrders.tellAgentToMail(id); // Lob mails the ready cards
   return view((await repo.findById(id))!);
 }
 
@@ -275,7 +277,7 @@ export async function waive(actor: AuthUser, id: string) {
   if (!o?.payment || o.payment.status === "confirmed" || o.payment.status === "waived") throw conflict("Nothing to waive.");
   const row = await repo.update(id, { payment: { ...o.payment, status: "waived", confirmedAt: new Date().toISOString(), confirmedBy: actor.email } });
   // "Mail it for me": waiving (or a confirmer's own "Mail it now") starts the Lob mailing too.
-  if (row!.mail) await mailOrders.startDrop(id, "waived", actor.name || actor.email);
+  if (row!.mail && !(await mailOrders.startDrop(id, "waived", actor.name || actor.email))) await mailOrders.tellAgentToMail(id);
   return view((await repo.findById(id))!);
 }
 
@@ -318,9 +320,22 @@ export async function cancelMailing(actor: AuthUser, id: string) {
   return view((await repo.findById(id))!);
 }
 
-/** POST /seller-lists/:id/retry-drop (payment confirmers) */
+/** POST /seller-lists/:id/mail-now: the agent mails the ready cards from their own Lob account. Nobody else can: Lob bills them. */
+export async function mailNow(actor: AuthUser, id: string) {
+  const o = await own(actor, id);
+  if (o.agentEmail !== actor.email.toLowerCase()) throw forbidden("Only the agent can mail from their own Lob account.");
+  const started = await mailOrders.mailNow(o, actor.name || actor.email).catch(e => {
+    throw conflict(String((e as Error).message ?? e));
+  });
+  if (!started) throw conflict("These cards are already on their way.");
+  return view((await repo.findById(id))!);
+}
+
+/** POST /seller-lists/:id/retry-drop (payment confirmers, and the agent when it's their own Lob account) */
 export async function retryDrop(actor: AuthUser, id: string) {
-  if (!canConfirm(actor)) throw forbidden("Only the payment confirmers can retry a mailing.");
+  const o = await own(actor, id);
+  const theirs = o.agentEmail === actor.email.toLowerCase() && o.mail?.drops.some(d => d.status === "failed" && d.account === "own");
+  if (!theirs && !canConfirm(actor)) throw forbidden("Only the payment confirmers can retry a mailing.");
   const message = await mailOrders.retryDrop(id, actor.name || actor.email).catch(e => {
     throw badRequest(String((e as Error).message ?? e));
   });

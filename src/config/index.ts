@@ -350,7 +350,7 @@ export const config = {
   lob: (() => {
     const secret = env.LOB_SECRET_KEY;
     const live = !!secret?.startsWith("live_");
-    return { secretKey: secret, testKey: env.LOB_TEST_SECRET_KEY ?? (secret && !live ? secret : undefined), mode: (live ? "live" : "test") as "live" | "test" };
+    return { secretKey: secret, testKey: env.LOB_TEST_SECRET_KEY ?? (secret && !live ? secret : undefined), mode: (live ? "live" : "test") as "live" | "test", ownLive: env.LOB_OWN_ACCOUNTS_LIVE === "true" };
   })(),
 
   /** Seller lists ("Mail the neighbors"): owner records from county open data. */

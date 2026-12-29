@@ -86,6 +86,13 @@ export const welcomeSlack = (panelId: string, secret: string, team: string) =>
   call<{ sent: number }>("POST", `${app(panelId)}/slack/${encodeURIComponent(team)}/welcome`, { secret, timeoutMs: 120_000 }); // one message a person
 export const removeSlack = (panelId: string, secret: string, team: string) => call<{ removed: boolean }>("DELETE", `${app(panelId)}/slack/${encodeURIComponent(team)}`, { secret });
 
+/** One of the Hub's people and their own Slack account, in a Slack workspace an admin added Kohda to. */
+export type Person = { id: string; email: string; name: string; role: string };
+export type OwnSlack = { available: boolean; workspaces: string[]; connection: { account: string; connectedAt: string; reconnect: boolean } | null };
+export const ownSlack = (panelId: string, secret: string, body: Person) => call<OwnSlack>("POST", `${app(panelId)}/slack/person/status`, { secret, body });
+export const startOwnSlack = (panelId: string, secret: string, body: Person & { back: string }) => call<{ url: string }>("POST", `${app(panelId)}/slack/person/start`, { secret, body });
+export const endOwnSlack = (panelId: string, secret: string, body: Person) => call<OwnSlack>("POST", `${app(panelId)}/slack/person/disconnect`, { secret, body });
+
 /** One Slack call as Kohda's bot. The answer is Slack's own ({ ok, error, … }). Kohda allows only a few methods. */
 export const slackCall = (panelId: string, secret: string, team: string, body: { method: string; body: unknown; form: boolean }) =>
   call<Record<string, unknown> & { ok: boolean; error?: string }>("POST", `${app(panelId)}/slack/${encodeURIComponent(team)}/call`, { secret, body, timeoutMs: 15_000 });

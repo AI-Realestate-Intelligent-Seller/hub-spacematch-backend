@@ -40,7 +40,7 @@
     "test:reels": "node --import tsx --test tests/reels/*.test.ts",
     "test:zillow": "tsx --test tests/listings/zillow.test.ts",
     "test:showingtime": "tsx --test tests/listings/showingtime.test.ts",
-    "test:seller-lists": "tsx --test tests/seller-lists/*.test.ts",
+    "test:seller-lists": "tsx --test tests/seller-lists/*.test.ts tests/lob-connections/*.test.ts",
     "morning-report": "node --import tsx src/cli/morning-report.ts",
     "test:morning-report": "tsx --test tests/morning-report/*.test.ts",
     "test:calendar": "tsx --test tests/calendar/*.test.ts",

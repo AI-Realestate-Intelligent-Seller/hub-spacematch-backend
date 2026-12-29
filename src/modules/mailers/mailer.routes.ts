@@ -4,12 +4,12 @@ import { Router } from "express";
 import { z } from "zod";
 import { config } from "../../config/index.js";
 import { getOrm } from "../../db/client.js";
-import { lobKey } from "../../integrations/lob/lob.client.js";
 import { requireAuth } from "../../middlewares/auth.js";
 import type { AuthUser } from "../../types/auth.js";
 import { badRequest, conflict, forbidden, notFound, serviceUnavailable } from "../../utils/http-error.js";
 import { wakeWorker } from "../cma-builder/worker-wake.js";
 import { enqueue } from "../jobs/job.service.js";
+import { lobFor, ownLob } from "../lob-connections/lob-connection.service.js";
 import { findActiveUserByEmail } from "../users/user.service.js";
 import { CARD_PRICE } from "./mail-order.mail.js";
 import { cardsAmount, JOB_PROOF, JOB_SEND, lobMonth } from "./mail-order.service.js";
@@ -70,8 +70,9 @@ mailersRoutes.get("/", async (req, res) => {
 });
 
 mailersRoutes.get("/lob", async (req, res) => {
-  const m = await lobMonth();
-  res.json({ ...m, canConfirm: canConfirm(req.user!), price: CARD_PRICE, monthCards: m.cards, zelleTo: config.reelStudio.recipient ?? "" });
+  const [m, own] = await Promise.all([lobMonth(), ownLob(req.user!.email)]);
+  // own: this person's own Lob account. A new proof of their mailing then uses it, and Lob bills them.
+  res.json({ ...m, own, email: req.user!.email.toLowerCase(), canConfirm: canConfirm(req.user!), price: CARD_PRICE, monthCards: m.cards, zelleTo: config.reelStudio.recipient ?? "" });
 });
 
 mailersRoutes.post("/", async (req, res) => {
@@ -140,13 +141,17 @@ mailersRoutes.post("/:id/actions", async (req, res) => {
         await save({ status: "print_requested", note: a.note });
         await queue("mail.campaign-notify", { reason: "print" });
         break;
-      case "proof":
-        if (!lobKey("proof")) throw serviceUnavailable("Lob test proofs are unavailable.");
+      case "proof": {
+        // Each new proof ties the mailing to the agent's own Lob account if they have one, else to the office's.
+        const lobAccount = (await ownLob(c.agentEmail)) ? ("own" as const) : null;
+        if (!(await lobFor({ ...c, lobAccount }, "proof")).key) throw serviceUnavailable("Lob test proofs are unavailable.");
         if (!c.households || c.status !== "draft" || (c.lobStatus && c.lobStatus !== "proof")) throw conflict("This mailing is not ready for a proof.");
-        await save({ lobStatus: "proofing", lobError: null });
+        await save({ lobStatus: "proofing", lobAccount, lobError: null });
         await queue(JOB_PROOF);
         break;
+      }
       case "request":
+        if (c.lobAccount === "own") throw conflict("There's nothing to pay to the office: Lob bills your own account. Tap “Mail it now”.");
         if (!config.reelStudio.recipient || !config.reelStudio.confirmers.length) throw serviceUnavailable("Mailing payments are unavailable.");
         if (c.lobStatus !== "proof" || c.status !== "draft" || !(await repo.getCopyAddress(c.agentEmail))) throw conflict("Review the proof and add your copy address first.");
         await save({ lobStatus: "requested", lobMemo: `MAIL-${c.id.slice(-8).toUpperCase()}`, lobAmount: cardsAmount(c.households + 1) });
@@ -157,15 +162,17 @@ mailersRoutes.post("/:id/actions", async (req, res) => {
         await save({ lobStatus: "proof", lobMemo: null, lobAmount: null });
         break;
       case "approve": {
-        if (!canConfirm(u)) throw forbidden();
-        if (!lobKey("send")) throw serviceUnavailable("Lob mailing is unavailable.");
-        if (c.status !== "draft" || !(c.lobStatus === "requested" || c.lobStatus === "failed" || (c.lobStatus === "proof" && a.payment === "waived"))) throw conflict("This mailing cannot be sent now.");
+        const own = c.lobAccount === "own"; // Lob bills the agent, so only they say go
+        if (own ? u.email.toLowerCase() !== c.agentEmail.toLowerCase() : !canConfirm(u)) throw forbidden();
+        const lob = await lobFor(c, "send");
+        if (!lob.key) throw own ? conflict(lob.missing) : serviceUnavailable("Lob mailing is unavailable.");
+        if (c.status !== "draft" || !(c.lobStatus === "requested" || c.lobStatus === "failed" || (c.lobStatus === "proof" && (own || a.payment === "waived")))) throw conflict("This mailing cannot be sent now.");
         if (!(await repo.getCopyAddress(c.agentEmail))) throw conflict("Add the agent's copy address before mailing.");
         if (c.lobStatus === "failed") {
           await tx.update(mailHouseholds).set({ lobError: null }).where(and(eq(mailHouseholds.campaignId, id), sql`${mailHouseholds.lobId} is null`));
         }
         const run = c.lobRun + 1;
-        await save({ lobStatus: "sending", lobRun: run, lobMode: config.lob.mode, lobApprovedAt: new Date(), lobApprovedBy: u.email, lobPayment: c.lobPayment ?? a.payment, lobAmount: c.lobAmount ?? cardsAmount(c.households + 1), lobError: null, lobFailed: 0, copyError: null });
+        await save({ lobStatus: "sending", lobRun: run, lobMode: lob.mode, lobApprovedAt: new Date(), lobApprovedBy: u.email, lobPayment: own ? "waived" : c.lobPayment ?? a.payment, lobAmount: own ? 0 : c.lobAmount ?? cardsAmount(c.households + 1), lobError: null, lobFailed: 0, copyError: null });
         await queue(JOB_SEND, { run });
         break;
       }

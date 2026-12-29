@@ -3,14 +3,17 @@
 //   list built (seller-list.build) → startFirstDrop: one campaign per suggested card, one QR code per home
 //   → mail.proof: a free Lob TEST render of each card → afterProof: drop "ready", ONE Zelle (list + cards × $1.16)
 //   → agent taps "I sent it" → staff tap Received (or Waive / "Mail it now") → startDrop → mail.send in batches
+//   An agent with their own Lob account (lob-connections): their keys, Lob bills them, the Hub charges only the list, and
+//   only they start the mailing ("Mail it now").
 //   → afterSend: one email for the drop; a series builds the next card for the same homes 4 weeks later (3 drops).
 // Was convex/mailOrders.ts + lob.ts + lobSend.ts.
 import { config } from "../../config/index.js";
-import { createPostcard, type LobResult, lobKey } from "../../integrations/lob/lob.client.js";
+import { createPostcard, type LobResult } from "../../integrations/lob/lob.client.js";
 import { signedDownloadUrl } from "../../integrations/storage/storage.client.js";
 import { logger } from "../../utils/logger.js";
 import { wakeWorker } from "../cma-builder/worker-wake.js";
 import { enqueue } from "../jobs/job.service.js";
+import { lobFor, ownLob } from "../lob-connections/lob-connection.service.js";
 import type { ListedHome } from "../seller-lists/seller-list.rank.js";
 import type { MailDrop, OrderMail, SellerListOrder } from "../seller-lists/seller-list.model.js";
 import * as orders from "../seller-lists/seller-list.repository.js";
@@ -102,6 +105,8 @@ export async function startFirstDrop(orderId: string, homes: ListedHome[]) {
 async function buildFromGroups(o: SellerListOrder, n: number, groups: Map<string, repo.HomeInput[]>) {
   const total = [...groups.values()].reduce((s, h) => s + h.length, 0);
   if (!total) return failDrop(o.id, n, n === 1 ? "No mailable homes came back on this list." : "Every home already replied or was refused by Lob.");
+  const account = (await ownLob(o.agentEmail)) ? ("own" as const) : undefined;
+  const price = (n: number) => (account ? 0 : cardsAmount(n));
   const ids: string[] = [];
   for (const [design, homes] of groups) {
     if (!homes.length) continue;
@@ -123,13 +128,13 @@ async function buildFromGroups(o: SellerListOrder, n: number, groups: Map<string
   let cards = 0;
   for (const c of cs) {
     cards += c.households + copy;
-    await repo.updateCampaign(c.id, { lobStatus: "proofing", lobError: null, lobAmount: cardsAmount(c.households + copy) });
+    await repo.updateCampaign(c.id, { lobStatus: "proofing", lobError: null, lobAccount: account ?? null, lobAmount: price(c.households + copy) });
   }
-  const cardAmount = cardsAmount(cards);
+  const cardAmount = price(cards);
   await orders.lockedUpdate(o.id, cur => {
     const d = cur.mail?.drops.find(x => x.n === n);
     if (!d) return { result: null };
-    return { patch: { mail: withDrop(cur, n, { status: "proofing", campaignIds: ids, cards, copies: copy * cs.length, cardAmount, amount: cents(d.listAmount + cardAmount), error: undefined }) }, result: null };
+    return { patch: { mail: withDrop(cur, n, { status: "proofing", campaignIds: ids, cards, copies: copy * cs.length, account, cardAmount, amount: cents(d.listAmount + cardAmount), error: undefined }) }, result: null };
   });
   for (const c of cs) await enqueue(JOB_PROOF, { campaignId: c.id });
   await wakeWorker("mail proofs");
@@ -241,9 +246,9 @@ export async function runBuildDrop(orderId: string, n: number) {
 export async function runProof(campaignId: string) {
   const c = await repo.getCampaign(campaignId);
   if (!c || c.lobStatus !== "proofing") return;
-  const key = lobKey("proof");
+  const { key, missing } = await lobFor(c, "proof");
   let patch: Partial<MailCampaign>;
-  if (!key) patch = { lobStatus: null, lobError: "Lob isn't set up yet (LOB_SECRET_KEY)." };
+  if (!key) patch = { lobStatus: null, lobError: missing };
   else {
     try {
       const { buildCard } = await import("./mailer.cards.js");
@@ -284,7 +289,7 @@ export async function afterProof(orderId: string) {
     if (!d) return { result: null }; // another proof job already moved it on
     if (failed) return { patch: { mail: withDrop(o, d.n, { status: "failed", error: failed.lobError ?? "Lob couldn't make a proof." }) }, result: "failed" as const };
     return {
-      patch: { mail: withDrop(o, d.n, { status: "ready", readyAt: at }), payment: { code: d.code, amount: d.amount, status: "awaiting" as const, createdAt: at } },
+      patch: { mail: withDrop(o, d.n, { status: "ready", readyAt: at }), ...(d.amount > 0 ? { payment: { code: d.code, amount: d.amount, status: "awaiting" as const, createdAt: at } } : {}) },
       result: "ready" as const,
     };
   });
@@ -296,21 +301,23 @@ export async function afterProof(orderId: string) {
 
 // ---------- Mailing ----------
 
-/** Payment confirmed or waived: Lob mails every card of the ready drop. Returns false when nothing was waiting. */
-export async function startDrop(orderId: string, payment: "paid" | "waived", by: string): Promise<boolean> {
+/** Payment confirmed or waived: Lob mails every card of the ready drop. Returns false when nothing was waiting, or when
+ *  the cards go out on the agent's own Lob account: then the agent starts them (`byAgent`), not a payment. */
+export async function startDrop(orderId: string, payment: "paid" | "waived", by: string, byAgent = false): Promise<boolean> {
   const at = nowIso();
   const d = await orders.lockedUpdate(orderId, o => {
     const drop = o.mail?.drops.find(x => (x.status === "ready" || x.status === "failed") && x.campaignIds.length);
-    if (!drop) return { result: null };
+    if (!drop || (drop.account === "own" && !byAgent)) return { result: null };
     return { patch: { mail: withDrop(o, drop.n, { status: "mailing", approvedAt: at, payment: drop.payment ?? payment, error: undefined }) }, result: drop };
   });
   if (!d) return false;
   let started = 0;
   for (const c of await repo.getCampaigns(d.campaignIds)) {
+    const { mode } = await lobFor(c, "send");
     if (c.lobStatus === "sending" || c.lobStatus === "sent") continue;
     if (c.lobStatus === "failed") await repo.clearRefused(c.id);
     const run = c.lobRun + 1;
-    await repo.updateCampaign(c.id, { lobStatus: "sending", lobApprovedAt: new Date(), lobApprovedBy: by, lobMode: config.lob.mode, lobRun: run, lobError: null, lobFailed: 0, copyError: null });
+    await repo.updateCampaign(c.id, { lobStatus: "sending", lobApprovedAt: new Date(), lobApprovedBy: by, lobMode: mode, lobRun: run, lobError: null, lobFailed: 0, copyError: null });
     await enqueue(JOB_SEND, { campaignId: c.id, run });
     started++;
   }
@@ -323,8 +330,9 @@ export async function startDrop(orderId: string, payment: "paid" | "waived", by:
 export async function runSend(campaignId: string, run: number) {
   const c = await repo.getCampaign(campaignId);
   if (!c || c.lobStatus !== "sending" || c.lobRun !== run) return;
-  const key = lobKey("send");
-  if (!key) return finishCampaign(c.id, run, "The Lob key isn't set in the Hub.");
+  const { key, mode, missing } = await lobFor(c, "send");
+  if (!key) return finishCampaign(c.id, run, missing);
+  if (c.lobAccount === "own" && mode !== c.lobMode) return finishCampaign(c.id, run, "The agent's Lob keys changed while the cards were going out. Check them in Settings, then retry.");
   const { buildCard, agentSlug } = await import("./mailer.cards.js");
   const agent = await agentFor(c.agentEmail, c.agentName);
   const { rows } = await repo.pendingHomes(c.id, BATCH);
@@ -454,7 +462,9 @@ export async function forOrder(o: SellerListOrder) {
       })),
     })),
   );
-  return { mode: o.mail.mode, stopped: !!o.mail.stopped, drops, own: isOwnOrder(o), price: CARD_PRICE, seriesDrops: SERIES_DROPS, gapDays: SERIES_GAP_DAYS };
+  // The agent's own account: is it live, or only test runs?
+  const lob = drops.some(d => d.account === "own") ? await ownLob(o.agentEmail) : null;
+  return { ownLob: lob, mode: o.mail.mode, stopped: !!o.mail.stopped, drops, own: isOwnOrder(o), price: CARD_PRICE, seriesDrops: SERIES_DROPS, gapDays: SERIES_GAP_DAYS };
 }
 
 /** Stop future cards of a series (and drop a later card that's still waiting for payment). */
@@ -484,6 +494,25 @@ export async function cancelMailing(orderId: string) {
   });
 }
 
+/** "Mail it now", by the agent, on their own Lob account (Lob bills them). A list that isn't free is paid first. */
+export async function mailNow(o: SellerListOrder, by: string): Promise<boolean> {
+  const d = o.mail?.drops.find(x => x.status === "ready" && x.account === "own");
+  if (!d) throw new Error("No cards are waiting to be mailed from your Lob account.");
+  if (!settled(o, d)) throw new Error("Pay for the list first, then mail the cards.");
+  return startDrop(o.id, d.amount > 0 && o.payment?.status === "confirmed" ? "paid" : "waived", by, true);
+}
+
+/** Nothing (more) to pay to the office for this drop. */
+export const settled = (o: Pick<SellerListOrder, "payment">, d: Pick<MailDrop, "amount" | "code">) =>
+  d.amount <= 0 || (o.payment?.code === d.code && ["confirmed", "waived"].includes(o.payment.status));
+
+/** The list is paid (or waived), and the cards wait for the agent's own "Mail it now": tell them. */
+export async function tellAgentToMail(orderId: string) {
+  const o = await orders.findById(orderId);
+  const d = o?.mail?.drops.find(x => x.status === "ready" && x.account === "own");
+  if (o && d && settled(o, d)) await notifyDrop(o, d, await repo.getCampaigns(d.campaignIds), "ready", isOwnOrder(o));
+}
+
 /** Staff: retry a drop that stopped (a failed build, a failed proof, or Lob stopping the mailing). */
 export async function retryDrop(orderId: string, by: string): Promise<string> {
   const o = await orders.findById(orderId);
@@ -505,7 +534,7 @@ export async function retryDrop(orderId: string, by: string): Promise<string> {
     await wakeWorker("mail proofs");
     return "Making the proofs again";
   }
-  await startDrop(orderId, d.payment ?? "paid", by);
+  await startDrop(orderId, d.payment ?? "paid", by, true); // the agent agreed to it when it was first sent
   return "Mailing again";
 }
 
