@@ -18,9 +18,10 @@ import * as access from "../users/access-link.service.js";
 import { users as accounts, type UserRow } from "../users/user.model.js";
 import * as users from "../users/user.repository.js";
 import { buildDashboard } from "./broker.stats.js";
+import { can } from "../../shared/permissions.js";
 
 const DAY = 86_400_000;
-const isStaff = (u: AuthUser) => u.role === "admin" || u.role === "ops";
+const isStaff = (u: AuthUser) => can(u, "brokers.view");
 
 /** The broker whose brokerage this request is about. */
 async function brokerFor(actor: AuthUser, brokerId?: string): Promise<UserRow> {

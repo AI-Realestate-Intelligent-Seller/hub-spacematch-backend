@@ -10,6 +10,7 @@ import { logger } from "../../utils/logger.js";
 import * as repo from "./user.repository.js";
 import { endViewsOf } from "./view-as.service.js";
 import type { InvitationRow, UserRow } from "./user.model.js";
+import { canManageRole, permissionsFor } from "../../shared/permissions.js";
 
 /** Fields any signed-in user may see about themselves (and admins about anyone). */
 export function toPublicUser(u: UserRow) {
@@ -18,6 +19,7 @@ export function toPublicUser(u: UserRow) {
     email: u.email,
     name: u.name,
     role: u.role,
+    permissions: permissionsFor(u.role), // what the Hub and admin panel show them
     status: u.status,
     emailVerified: u.emailVerified,
     phone: u.phone,
@@ -244,6 +246,11 @@ export async function findActiveUserByEmail(email: string): Promise<Pick<UserRow
   return u && u.status === "active" ? { id: u.id, email: u.email, name: u.name, phone: u.phone, role: u.role } : undefined;
 }
 
+/** The active users among these email addresses. */
+export async function findActiveUsersByEmails(emails: string[]): Promise<AuthUser[]> {
+  return (await repo.findUsersByEmails(emails)).filter(u => u.status === "active").map(u => ({ id: u.id, email: u.email, name: u.name, role: u.role }));
+}
+
 /** Report-facing fields from the active listing agent's roster profile. */
 export async function findReportAgentProfile(email: string) {
   const user = await repo.findUserByEmail(email);
@@ -326,8 +333,11 @@ export async function adminUpdateUser(
     if ((patch.role ?? target.role) !== "agent") throw badRequest("Only agents can be put under a broker.");
     await activeBroker(patch.brokerId);
   }
-  if (target.id === actor.id && ((patch.role && patch.role !== "admin") || patch.status === "removed")) {
-    throw badRequest("You can't remove yourself or take away your own admin role.");
+  if (!canManageRole(actor, target.role) || (patch.role && !canManageRole(actor, patch.role))) {
+    throw forbidden("Only admins can manage accounts with this role.");
+  }
+  if (target.id === actor.id && ((patch.role && patch.role !== target.role) || patch.status === "removed")) {
+    throw badRequest("You can't remove yourself or change your own role.");
   }
 
   const update: Parameters<typeof repo.updateUser>[1] = { ...patch };

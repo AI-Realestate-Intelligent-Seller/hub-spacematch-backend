@@ -2,7 +2,7 @@
 // requests go straight to the database (X-Cache: BYPASS) and nothing else changes.
 //
 // Reads (GET): each path is matched against RULES. A match names a scope (a group of related data)
-// and a TTL. Signed-in responses are cached per user (id + role in the key), so one person never
+// and a TTL. Signed-in responses are cached per user (id, role and permissions in the key), so one person never
 // sees another's data; the lookup runs inside requireAuth, after the session check. Public rules
 // (no sign-in) are cached once for everyone. Every response says X-Cache: HIT, MISS or BYPASS.
 //
@@ -16,6 +16,7 @@
 // views, and anything that isn't JSON.
 import type { NextFunction, Request, RequestHandler, Response } from "express";
 import { cacheGet, cacheSet, invalidateCache } from "../integrations/cache/redis-cache.js";
+import { permissionsFor } from "../shared/permissions.js";
 import { redisConfigured } from "../integrations/cache/redis.js";
 
 type Policy = { scope: string; ttl: number; audience: "user" | "public" };
@@ -36,6 +37,7 @@ const NEVER: RegExp[] = [
   /^\/card-payments(\/|$)/, // payment state must always be current
   /^\/coding(\/|$)/, // Coding desk: live progress
   /^\/assistant(\/|$)/, // Jarvis conversations and usage: always current
+  /^\/kohda-connect(\/|$)/, // standalone Kohda: sign-in tokens, OAuth-style hand-off
 ];
 
 /** No sign-in: one cached copy per URL (token links only read; their opens are separate POSTs). */
@@ -114,7 +116,7 @@ const PUBLIC_RESOURCE: Record<string, string> = { reviews: "reviews", appointmen
 /** Writes that change nothing a cached page shows (beacons, push sign-ups). */
 const NO_INVALIDATE = [
   /^\/team\/activity$/, /^\/announcements\/push-subscriptions$/, /^\/public\/why\/[^/]+\/ping$/, /^\/public\/why\/ping$/,
-  /^\/portal\/[^/]+\/seen$/, /^\/assistant(\/|$)/, /^\/coding(\/|$)/,
+  /^\/portal\/[^/]+\/seen$/, /^\/assistant(\/|$)/, /^\/coding(\/|$)/, /^\/kohda-connect(\/|$)/,
 ];
 
 const normalise = (path: string) => path.toLowerCase().replace(/\/+$/, "") || "/";
@@ -151,7 +153,7 @@ function bypassed(req: Request) {
 const identity = (req: Request, policy: Policy) => JSON.stringify([
   req.originalUrl,
   req.get("x-spacematch-client") === "admin" ? "admin" : "hub",
-  ...(policy.audience === "user" && req.user ? [req.user.id, req.user.role, req.user.email] : []),
+  ...(policy.audience === "user" && req.user ? [req.user.id, req.user.role, req.user.email, permissionsFor(req.user.role).join()] : []),
 ]);
 
 /** Look up the cache for this request. Returns true when the cached response was sent. */

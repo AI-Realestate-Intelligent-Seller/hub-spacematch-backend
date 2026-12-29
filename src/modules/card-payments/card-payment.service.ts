@@ -24,6 +24,7 @@ import { notify } from "../notifications/notification.service.js";
 import { getSetting, setSetting } from "../settings/setting.service.js";
 import { type CardKind, type CardPayment, cardPayments } from "./card-payment.model.js";
 import { PAYABLE, SETTLE } from "./card-payment.orders.js";
+import { can } from "../../shared/permissions.js";
 
 export const CARD_FEE_PCT = 3;
 export const JOB_CARD_CHECK = "cardPay.check";
@@ -35,7 +36,7 @@ const BY = "Card (Stripe)";
 const SESSION_MIN = 35; // Stripe's minimum is 30
 const db = () => getOrm();
 const lower = (e: string) => e.trim().toLowerCase();
-const isStaff = (u: AuthUser) => u.role === "admin" || u.role === "ops";
+const isStaff = (u: AuthUser) => can(u, "card_payments.manage");
 const dollars = (c: number) => Math.round(c) / 100;
 const money = (c: number) => `$${dollars(c).toLocaleString("en-US", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
 

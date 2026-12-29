@@ -82,6 +82,10 @@ const EnvSchema = z.object({
   // Kohda: the assistant as its own FastAPI service (kohda/). When both are set, /assistant/* goes to Kohda.
   KOHDA_URL: optionalString,
   KOHDA_SERVICE_KEY: optionalString,
+  // Standalone Kohda's web address (its API is under /api there): Admin › Kohda › Onboard. In development it defaults to
+  // http://localhost:5174.
+  KOHDA_APP_URL: optionalUrl,
+  KOHDA_CONNECT_KEY: z.string().trim().min(32).optional(),
   // Coding desk (coding module, admins only): the AI works in Anthropic's cloud, the backend writes to GitHub.
   // Agent + environment ids come from `npm run coding:setup`.
   CODING_ANTHROPIC_API_KEY: optionalString,

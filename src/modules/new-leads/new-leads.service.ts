@@ -20,12 +20,13 @@ import { trackedLeads, type HistoryItem, type TrackedLeadRow } from "./new-leads
 import { autoCma, cmaCards, orderCma as startCma } from "./new-leads.cma.js";
 import { CALL_RESULTS, type Comm, isSellerSide, nextStep, wantsValue } from "./new-leads.rules.js";
 import { readLofty, type SyncedLead, WINDOW_DAYS } from "./new-leads.sync.js";
+import { can } from "../../shared/permissions.js";
 
 const DAY = 864e5;
 const META_KEY = "newLeads:sync";
 type SyncMeta = { at: number; ok: boolean; error?: string; leads?: number };
 
-export const canNewLeads = (u: AuthUser) => u.role === "admin" || u.role === "ops";
+export const canNewLeads = (u: AuthUser) => can(u, "new_leads.manage");
 function staffOnly(u: AuthUser) {
   if (!canNewLeads(u)) throw forbidden("New Leads is for Michael, Cristina, Anthony and the developers only.");
 }

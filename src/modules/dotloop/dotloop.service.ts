@@ -31,6 +31,7 @@ import { logger } from "../../utils/logger.js";
 import { open, seal } from "../../utils/secret-box.js";
 import { enqueue } from "../jobs/job.service.js";
 import { type DotloopConnection, type DotloopOpenTask, dotloopConnections, dotloopLoops } from "./dotloop.model.js";
+import { can } from "../../shared/permissions.js";
 
 export const JOB_DOTLOOP_SYNC = "dotloop.sync";
 const ACCESS = "dotloop-access-token";
@@ -44,7 +45,7 @@ const CLOSED = /SOLD|LEASED|ARCHIVED|WITHDRAWN|EXPIRED|CANCEL|TERMINATED/i;
 
 const db = () => getOrm();
 const emailOf = (u: AuthUser) => u.email.toLowerCase();
-const isStaff = (u: AuthUser) => u.role === "admin" || u.role === "ops";
+const isStaff = (u: AuthUser) => can(u, "agents.act_for");
 
 function requireConfigured() {
   if (!config.dotloop.isConfigured || !config.auth.secret) {

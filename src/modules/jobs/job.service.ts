@@ -1,5 +1,6 @@
 // Enqueue background work. Other modules call these; they never touch the jobs table.
 import { invalidateAllCache } from "../../integrations/cache/redis-cache.js";
+import { loadPermissions } from "../settings/permissions.service.js";
 import * as repo from "./job.repository.js";
 export { latestReportJob, saveReportJobResult } from "./job.repository.js";
 
@@ -17,6 +18,7 @@ export async function enqueueUnique(kind: string, payload: Record<string, unknow
 /** Takes one due job of these kinds (marked running), for long-running workers with their own loop. */
 export async function claimOne(kinds: string[]) {
   const job = (await repo.claimDue(kinds, 1))[0];
+  if (job) await loadPermissions();
   if (job) await invalidateAllCache(); // "queued" → "running" shows on polled pages
   return job;
 }
@@ -52,6 +54,7 @@ export type JobHandler = (payload: Record<string, unknown>) => Promise<void>;
  */
 export async function runDueJobs(handlers: Record<string, JobHandler>, budgetMs = 50_000, maxAttempts = 5) {
   const started = Date.now();
+  await loadPermissions();
   let done = 0;
   let failed = 0;
   while (Date.now() - started < budgetMs) {

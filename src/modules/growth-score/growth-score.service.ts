@@ -19,6 +19,7 @@ import { listAssignableAgents } from "../users/user.service.js";
 import { checkInstagram, checkLinks, checkLofty, checkYouTube, type TodayCounts } from "./growth-score.checks.js";
 import { igHandle, PROFILES, type ProfileKey, type Score, type Signals, score, ytHandle } from "./growth-score.defs.js";
 import { growthPresence, type GrowthPresenceRow } from "./growth-score.model.js";
+import { can } from "../../shared/permissions.js";
 
 const DAY = 864e5;
 const RECHECK_COOLDOWN_MS = 10 * 60_000;
@@ -27,7 +28,7 @@ const GBP_KEY = "growth:gbp";
 type GbpState = { all: { id: string; title: string; reviewUri?: string }[]; unmatched: { id: string; title: string }[]; invites: number };
 
 type Agent = { name: string; email: string };
-const isStaff = (u: AuthUser) => u.role === "admin" || u.role === "ops";
+const isStaff = (u: AuthUser) => can(u, "growth.manage");
 const ms = (d: Date | null | undefined) => d?.getTime() ?? null;
 const monthKey = (t: number) => new Date(t).toLocaleDateString("en-CA", { timeZone: "America/Chicago" }).slice(0, 7);
 const clean = (s: string | undefined, max: number) => (s ?? "").trim().slice(0, max);

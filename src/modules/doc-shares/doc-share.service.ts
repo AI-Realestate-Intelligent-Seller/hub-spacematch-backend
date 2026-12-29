@@ -8,6 +8,7 @@ import { badRequest, notFound, serviceUnavailable } from "../../utils/http-error
 import { newId, randomString } from "../../utils/id.js";
 import { findUserByEmail } from "../users/user.repository.js";
 import { type DocShareRow, docShares } from "./doc-share.model.js";
+import { can } from "../../shared/permissions.js";
 
 /** Client-facing names (the internal "Appointment Deck" reads as "Listing Presentation"). */
 export const DOC_KINDS: Record<string, string> = {
@@ -21,7 +22,7 @@ export const MAX_DOCS = 5;
 const MAX_PDF_BYTES = 40 * 1024 * 1024;
 const TOKEN_LENGTH = 12;
 
-const isStaff = (u: AuthUser) => u.role === "admin" || u.role === "ops";
+const isStaff = (u: AuthUser) => can(u, "agents.act_for");
 const uploadPrefix = (u: AuthUser) => `doc-shares/${u.id}/`;
 const lower = (s: string) => s.trim().toLowerCase();
 

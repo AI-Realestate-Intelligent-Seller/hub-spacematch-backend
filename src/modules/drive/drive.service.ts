@@ -22,6 +22,7 @@ import { folderAccess, underBroker } from "./drive.folders.js";
 import * as users from "../users/user.repository.js";
 import * as repo from "./drive.repository.js";
 import type { DriveConnection } from "./drive.model.js";
+import { can } from "../../shared/permissions.js";
 
 export const JOB_IMPORT = "drive.import";
 export const JOB_FROM_CHAT = "drive.from-chat";
@@ -31,7 +32,7 @@ const MAX_UPLOAD = 10 * 1024 ** 3; // 10 GB per video
 type Root = { folderId: string; name: string; ownerEmail: string; sharedWithServiceAccount?: string };
 
 const isAdmin = (u: AuthUser) => u.role === "admin";
-const isStaff = (u: AuthUser) => u.role === "admin" || u.role === "ops";
+const isStaff = (u: AuthUser) => can(u, "agents.act_for");
 const folderUrl = (id: string) => `https://drive.google.com/drive/folders/${id}`;
 
 function needConfigured() {

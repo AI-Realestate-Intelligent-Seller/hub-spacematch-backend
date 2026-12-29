@@ -10,8 +10,9 @@ import { findListingById } from "../listings/listing.repository.js";
 import type { OpenHouseRow } from "./open-house.model.js";
 import * as repo from "./open-house.repository.js";
 import { type AddOpenHouseInput, chicagoDate } from "./open-house.validation.js";
+import { can } from "../../shared/permissions.js";
 
-const isStaff = (u: AuthUser) => u.role === "admin" || u.role === "ops";
+const isStaff = (u: AuthUser) => can(u, "listings.manage");
 const emailOf = (u: AuthUser) => u.email.toLowerCase();
 const nameOf = (u: AuthUser) => u.name || u.email;
 

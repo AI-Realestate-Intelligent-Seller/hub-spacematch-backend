@@ -432,8 +432,22 @@
     {
       "idx": 61,
       "version": "7",
-      "when": 1798472156417,
-      "tag": "0061_app_connections",
+      "when": 1798437461486,
+      "tag": "0061_kohda_admin_secrets",
+      "breakpoints": true
+    },
+    {
+      "idx": 62,
+      "version": "7",
+      "when": 1798524430027,
+      "tag": "0062_notification_last_enabled",
+      "breakpoints": true
+    },
+    {
+      "idx": 63,
+      "version": "7",
+      "when": 1798544273136,
+      "tag": "0063_app_connections",
       "breakpoints": true
     }
   ]

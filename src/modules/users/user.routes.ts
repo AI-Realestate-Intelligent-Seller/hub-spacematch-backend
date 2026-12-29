@@ -1,6 +1,6 @@
 import express, { Router } from "express";
 import { z } from "zod";
-import { requireAuth, requireRole } from "../../middlewares/auth.js";
+import { requireAuth, requirePermission, requireRole } from "../../middlewares/auth.js";
 import * as c from "./user.controller.js";
 import { rosterHeadshot } from "./user.service.js";
 
@@ -38,12 +38,12 @@ userRoutes.get("/brokers", c.listBrokers); //                GET  /api/v1/users/
 userRoutes.post("/me/delete-request", c.requestDeletion); // POST /api/v1/users/me/delete-request { reason? } (revokes access now)
 
 // Admin: team roster and invitations
-userRoutes.get("/invitations", requireRole("admin"), c.listInvitations); //            GET    /api/v1/users/invitations
-userRoutes.post("/invitations", requireRole("admin"), c.inviteUser); //                POST   /api/v1/users/invitations
-userRoutes.post("/invitations/:email/resend", requireRole("admin"), c.resendInvitation); // POST /api/v1/users/invitations/:email/resend
-userRoutes.delete("/invitations/:email", requireRole("admin"), c.revokeInvitation); // DELETE /api/v1/users/invitations/:email
-userRoutes.get("/", requireRole("admin", "ops"), c.listUsers); //                        GET    /api/v1/users?role=&status=
+userRoutes.get("/invitations", requirePermission("users.manage"), c.listInvitations); //            GET    /api/v1/users/invitations
+userRoutes.post("/invitations", requirePermission("users.manage"), c.inviteUser); //                POST   /api/v1/users/invitations
+userRoutes.post("/invitations/:email/resend", requirePermission("users.manage"), c.resendInvitation); // POST /api/v1/users/invitations/:email/resend
+userRoutes.delete("/invitations/:email", requirePermission("users.manage"), c.revokeInvitation); // DELETE /api/v1/users/invitations/:email
+userRoutes.get("/", requirePermission("users.manage", "team.manage"), c.listUsers); //                        GET    /api/v1/users?role=&status=
 userRoutes.delete("/:id", requireRole("admin"), c.deleteUser); //                     DELETE /api/v1/users/:id { confirmEmail } (permanent)
 userRoutes.post("/:id/view-as", requireRole("admin"), c.startViewAs); //               POST   /api/v1/users/:id/view-as (read-only, one tab)
 userRoutes.get("/:id/view-as", requireRole("admin"), c.viewAsHistory); //              GET    /api/v1/users/:id/view-as (who viewed it)
-userRoutes.patch("/:id", requireRole("admin"), c.adminUpdateUser); //                  PATCH  /api/v1/users/:id
+userRoutes.patch("/:id", requirePermission("users.manage"), c.adminUpdateUser); //                  PATCH  /api/v1/users/:id

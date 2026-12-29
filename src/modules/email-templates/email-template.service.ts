@@ -7,12 +7,13 @@ import { listStaffEmails } from "../users/user.service.js";
 import { mailOwner, mailReviewers } from "./email-template.mail.js";
 import * as repo from "./email-template.repository.js";
 import type { SaveTemplateInput } from "./email-template.validation.js";
+import { can } from "../../shared/permissions.js";
 
 const RATE_KEY = "emails:rate";
 const DEFAULT_RATE = { ratePct: 7.24, source: "Freddie Mac 30-year average", asOf: "2026-10-29" };
 type Rate = typeof DEFAULT_RATE;
 
-const canReview = (u: AuthUser) => u.role === "admin" || u.role === "ops";
+const canReview = (u: AuthUser) => can(u, "email_templates.review");
 const emailOf = (u: AuthUser) => u.email.toLowerCase();
 
 export async function overview(actor: AuthUser, section?: "library" | "mine" | "review" | "rate") {

@@ -9,7 +9,7 @@
 //   GET    /dotloop/connections  staff: who is connected and how their sync is doing
 import { Router } from "express";
 import { z } from "zod";
-import { requireAuth, requireRole } from "../../middlewares/auth.js";
+import { requireAuth, requirePermission } from "../../middlewares/auth.js";
 import * as service from "./dotloop.service.js";
 
 export const dotloopRoutes = Router();
@@ -33,6 +33,6 @@ dotloopRoutes.get("/loops", async (req, res) => {
   const q = z.object({ agent: z.email().max(200).optional(), all: z.enum(["1", "true"]).optional() }).parse(req.query);
   res.json(await service.loops(req.user!, { agent: q.agent, all: !!q.all }));
 });
-dotloopRoutes.get("/connections", requireRole("admin", "ops"), async (req, res) => {
+dotloopRoutes.get("/connections", requirePermission("agents.act_for"), async (req, res) => {
   res.json(await service.connectionsOverview(req.user!));
 });

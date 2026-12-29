@@ -8,8 +8,9 @@ import { mailNewRequest, mailStatusChange } from "./help.mail.js";
 import * as repo from "./help.repository.js";
 import { getSetting, setSetting } from "../settings/setting.service.js";
 import type { CreateHelpInput } from "./help.validation.js";
+import { can } from "../../shared/permissions.js";
 
-const isStaff = (u: AuthUser) => u.role === "admin" || u.role === "ops";
+const isStaff = (u: AuthUser) => can(u, "help.manage");
 const emailOf = (u: AuthUser) => u.email.toLowerCase();
 
 export async function createRequest(actor: AuthUser, input: CreateHelpInput) {

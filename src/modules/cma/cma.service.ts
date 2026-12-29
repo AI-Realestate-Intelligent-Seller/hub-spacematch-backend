@@ -17,8 +17,9 @@ import { mailApprovalNeeded, notifyAgentStatus } from "./cma.mail.js";
 import type { CmaAttachment, CmaRequestRow } from "./cma.model.js";
 import * as repo from "./cma.repository.js";
 import { MAX_UPLOAD_BYTES, type RequestInput } from "./cma.validation.js";
+import { can } from "../../shared/permissions.js";
 
-const isAdmin = (u: AuthUser) => u.role === "admin";
+const isAdmin = (u: AuthUser) => can(u, "cma.manage");
 const emailOf = (u: AuthUser) => u.email.toLowerCase();
 const uploadPrefix = (u: AuthUser) => `cma-uploads/${u.id}/`;
 

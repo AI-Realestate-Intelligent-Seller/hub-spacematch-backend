@@ -20,6 +20,7 @@ import { getAuth } from "../auth/auth.js";
 import { accounts } from "../auth/auth.model.js";
 import type { InvitationRow } from "./user.model.js";
 import * as repo from "./user.repository.js";
+import { canManageRole } from "../../shared/permissions.js";
 
 const TTL: Record<AccessLinkPurpose, { ms: number; label: string }> = {
   invite: { ms: 7 * 24 * 3600e3, label: "7 days" },
@@ -69,7 +70,7 @@ export async function invite(
   const email = input.email.trim().toLowerCase();
   const domain = await checkEmailDomain(email); // Settings › Login domains
   if (!domain.ok) throw badRequest(domain.message);
-  if (input.role === "admin" && actor.role !== "admin") throw forbidden("Only admins can invite admins.");
+  if (!canManageRole(actor, input.role)) throw forbidden("Only admins can invite someone with this role.");
   const existing = await repo.findUserByEmail(email);
   if (existing?.status === "removed") throw badRequest(`${existing.name} was removed. Restore them on Team roster instead.`);
   if (existing && (await hasPassword(existing.id))) {
@@ -94,6 +95,7 @@ export async function resendInvitation(actor: AuthUser, email: string): Promise<
   const row = (await repo.listInvitations()).find(i => i.email === email.toLowerCase());
   if (!row || row.revokedAt) throw notFound("Invitation not found.");
   if (row.acceptedAt) throw conflict("They already joined the Hub.");
+  if (!canManageRole(actor, row.role)) throw forbidden("Only admins can invite someone with this role.");
   return sendAccessLink({ email: row.email, purpose: "invite", by: actor, name: row.name });
 }
 

@@ -7,8 +7,9 @@ import { mailStaff } from "./commission-building.mail.js";
 import type { CommissionBuildingRow } from "./commission-building.model.js";
 import * as repo from "./commission-building.repository.js";
 import { type AddBuildingInput, CONFIRM_HOW, type UpdateBuildingInput, VERIFY_HOW } from "./commission-building.validation.js";
+import { can } from "../../shared/permissions.js";
 
-const canVerify = (u: AuthUser) => u.role === "admin" || u.role === "ops";
+const canVerify = (u: AuthUser) => can(u, "rentals.manage");
 const emailOf = (u: AuthUser) => u.email.toLowerCase();
 const nameOf = (u: AuthUser) => u.name || u.email;
 

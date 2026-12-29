@@ -18,6 +18,7 @@ import { sendMail } from "../../integrations/email/mailer.js";
 import { openHouses } from "../open-houses/open-house.model.js";
 import { newCheckCode, openHouseBySigninKey } from "../open-houses/open-house.service.js";
 import { inboxRow as loftyInboxRow, inboxRows as loftyInboxRows, LOFTY_INBOX_PREFIX } from "../new-leads/new-leads.service.js";
+import { can } from "../../shared/permissions.js";
 
 const id = z.string().min(1).max(120);
 const token = z.string().min(1).max(1000);
@@ -39,7 +40,7 @@ const submission = z.object({
   via: z.enum(["qr", "kiosk"]).optional(),
 });
 const update = z.object({ status: z.enum(["new", "contacted", "done"]), notes: z.string().trim().max(2000).optional() });
-const isStaff = (actor: AuthUser) => actor.role === "admin" || actor.role === "ops";
+const isStaff = (actor: AuthUser) => can(actor, "forms.team");
 const slug = (name: string) => name.toLowerCase().normalize("NFKD").replace(/[^a-z0-9]+/g, "-").replace(/(^-|-$)/g, "");
 
 function sign(data: string) {
@@ -114,7 +115,7 @@ function rowView(row: FormSubmission) {
 function visible(actor: AuthUser, mine = false) {
   const owned = eq(submissions.agentEmail, actor.email.toLowerCase());
   if (mine || !isStaff(actor)) return owned;
-  return actor.role === "admin" ? undefined : or(owned, isNull(submissions.agentEmail), or(eq(submissions.audience, "team"), eq(submissions.audience, "agent")));
+  return can(actor, "forms.all") ? undefined : or(owned, isNull(submissions.agentEmail), or(eq(submissions.audience, "team"), eq(submissions.audience, "agent")));
 }
 
 export const formRoutes = Router();
@@ -337,7 +338,7 @@ formRoutes.get("/inbox", async (req, res) => {
   const merged = [...rows.map(rowView), ...lofty.filter(l => !status || status === "all" || l.status === status)]
     .sort((a, b) => b._creationTime - a._creationTime);
   res.setHeader("Cache-Control", "no-store");
-  res.json({ rows: merged, ...(status ? { counts } : {}), me: { isAdmin: actor.role === "admin", isOps: actor.role === "ops" } });
+  res.json({ rows: merged, ...(status ? { counts } : {}), me: { isAdmin: isStaff(actor) && can(actor, "forms.all"), isOps: isStaff(actor) && !can(actor, "forms.all") } });
 });
 formRoutes.get("/inbox/:id", async (req, res) => {
   const rowId = id.parse(req.params.id);

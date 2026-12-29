@@ -17,8 +17,9 @@ import { findActiveUser, findActiveUserByEmail } from "../users/user.service.js"
 import { notifyAgentStatus } from "./cma.mail.js";
 import type { CmaRequestRow } from "./cma.model.js";
 import * as repo from "./cma.repository.js";
+import { can } from "../../shared/permissions.js";
 
-const isAdmin = (u: AuthUser) => u.role === "admin" || u.role === "ops";
+const isAdmin = (u: AuthUser) => can(u, "cma.manage") || can(u, "cma.run");
 const MAX_INSTRUCTIONS = 2000;
 
 const RESIDENTIAL_TYPE: Record<string, PropertyType> = { "Single-family": "single_family", Townhome: "townhome", Condo: "condo", "2–4 unit": "multi_2_4" };

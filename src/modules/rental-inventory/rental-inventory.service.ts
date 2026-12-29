@@ -13,8 +13,9 @@ import type { RentalSourceRow } from "./rental-inventory.model.js";
 import { parseNema } from "./rental-inventory.parser.js";
 import * as repo from "./rental-inventory.repository.js";
 import type { SourceInput } from "./rental-inventory.validation.js";
+import { can } from "../../shared/permissions.js";
 
-const isStaff = (u: AuthUser) => u.role === "admin" || u.role === "ops";
+const isStaff = (u: AuthUser) => can(u, "rentals.manage");
 const canAdd = (u: AuthUser) => isStaff(u) || u.role === "agent";
 const canEdit = (u: AuthUser, row: RentalSourceRow) => canAdd(u) && (isStaff(u) || row.addedByUserId === u.id);
 const ms = (d: Date | null) => d?.getTime() ?? null;

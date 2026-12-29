@@ -8,8 +8,9 @@ import { users } from "../users/user.model.js";
 import { GROWTH_ITEM_IDS } from "./growth.defs.js";
 import { type AcademyData, type GrowthData, learningProgress, type LearningRow } from "./learning.model.js";
 import { PASS_MARK, TRACK_IDS, TRAINING_MODULE_IDS, TRAINING_TRACKS } from "./training.defs.js";
+import { can } from "../../shared/permissions.js";
 
-const isStaff = (a: AuthUser) => a.role === "admin" || a.role === "ops";
+const isStaff = (a: AuthUser) => can(a, "learning.manage");
 const ownEmail = (a: AuthUser) => a.email.toLowerCase();
 
 async function load<T extends AcademyData | GrowthData>(email: string, program: "academy" | "growth") {

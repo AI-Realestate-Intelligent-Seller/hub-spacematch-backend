@@ -15,8 +15,9 @@ import { checkEmailDomain } from "../settings/login-domains.service.js";
 import { hasPassword, sendAccessLink } from "../users/access-link.service.js";
 import { users, type UserRow } from "../users/user.model.js";
 import * as userRepo from "../users/user.repository.js";
+import { can, canManageRole } from "../../shared/permissions.js";
 
-const isStaff = (a: AuthUser) => a.role === "admin" || a.role === "ops";
+const isStaff = (a: AuthUser) => can(a, "team.manage");
 const mustStaff = (a: AuthUser) => { if (!isStaff(a)) throw forbidden("Only admins and ops can change the team roster."); };
 const clean = (s: string | undefined, max: number) => (s ?? "").trim().replace(/[ \t]+\n/g, "\n").slice(0, max);
 const errOf = (e: unknown) => (e instanceof Error ? e.message : String(e)).slice(0, 300);
@@ -97,7 +98,7 @@ export async function saveAgent(actor: AuthUser, a: RosterInput) {
   const profile = { name, phone, title: clean(a.title, 80) || null, licenseNo: clean(a.lic, 40) || null, ...(a.bio !== undefined ? { bio: clean(a.bio, 1500) || null } : {}) };
 
   if (!a.isNew) {
-    if (existing!.role === "admin" && actor.role !== "admin") throw forbidden("Only admins can edit an admin.");
+    if (!canManageRole(actor, existing!.role)) throw forbidden("Only admins can edit this account.");
     await userRepo.updateUser(existing!.id, profile);
     return { invited: false, emailSent: false, link: null, emailError: null, loginError: null };
   }
@@ -130,6 +131,7 @@ export async function removeAgent(actor: AuthUser, email: string) {
   const user = await userRepo.findUserByEmail(email.toLowerCase());
   if (!user || user.status !== "active") throw notFound("That agent isn't on the team.");
   if (user.role === "admin") throw badRequest("Admins can't be removed here.");
+  if (!canManageRole(actor, user.role)) throw forbidden("Only admins can remove this account.");
   if (user.email === actor.email.toLowerCase()) throw badRequest("You can't remove yourself.");
   await userRepo.updateUser(user.id, { status: "removed", removedAt: new Date() });
   await userRepo.deleteSessionsForUser(user.id); // signed out everywhere; sign-in is blocked while removed
@@ -141,6 +143,7 @@ export async function restoreAgent(actor: AuthUser, email: string) {
   mustStaff(actor);
   const user = await userRepo.findUserByEmail(email.toLowerCase());
   if (!user || user.status !== "removed") throw badRequest("Not a former member.");
+  if (!canManageRole(actor, user.role)) throw forbidden("Only admins can restore this account.");
   const back = (await userRepo.updateUser(user.id, { status: "active", removedAt: null }))!;
   const { created: _c, ...sent } = await emailLink(actor, back);
   return { name: back.name, email: back.email, ...sent };
@@ -173,7 +176,7 @@ export async function resetLogin(actor: AuthUser, email: string) {
   const user = await userRepo.findUserByEmail(email.toLowerCase());
   if (!user) throw notFound("No Hub account for that email. Add them on Team roster first.");
   if (user.status === "removed") throw badRequest("Former team member: no Hub access.");
-  if (user.role === "admin" && actor.role !== "admin") throw forbidden("Only admins can reset an admin's password.");
+  if (!canManageRole(actor, user.role)) throw forbidden("Only admins can reset this account's password.");
   const had = await hasPassword(user.id);
   const sent = await sendAccessLink({ email: user.email, purpose: had ? "reset" : "invite", by: actor, name: user.name });
   return { email: user.email, name: user.name, created: !had, ...sent };

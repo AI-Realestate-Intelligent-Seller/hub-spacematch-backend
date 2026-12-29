@@ -12,10 +12,11 @@ import { findActiveUserByEmail, listEmailsByRoles } from "../users/user.service.
 import { mailDecision, mailNewOrder, TIER_NAME } from "./ad-order.mail.js";
 import type { AdOrderRow } from "./ad-order.model.js";
 import * as repo from "./ad-order.repository.js";
+import { can } from "../../shared/permissions.js";
 
 const PRICING_KEY = "adkit:pricing";
 const BILLABLE = ["approved", "live", "done"];
-const isAdmin = (u: AuthUser) => u.role === "admin";
+const isAdmin = (u: AuthUser) => can(u, "ad_orders.manage");
 const emailOf = (u: AuthUser) => u.email.toLowerCase();
 
 export async function getPricing(): Promise<AdPricing> {

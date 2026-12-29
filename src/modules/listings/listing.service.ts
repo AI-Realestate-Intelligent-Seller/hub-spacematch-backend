@@ -30,10 +30,11 @@ import type {
   UpdateListingInput,
   UpdateSuggestionInput,
 } from "./listing.validation.js";
+import { can } from "../../shared/permissions.js";
 
 // ---------- Helpers ----------
 
-const isStaff = (u: AuthUser) => u.role === "admin" || u.role === "ops";
+const isStaff = (u: AuthUser) => can(u, "listings.manage");
 const me = (u: AuthUser) => ({ email: u.email, staff: isStaff(u) });
 const newToken = () => randomString(24);
 

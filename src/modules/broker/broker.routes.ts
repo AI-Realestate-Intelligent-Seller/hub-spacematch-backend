@@ -9,7 +9,9 @@
 //   PATCH  /broker/brokerage { brokerageName?, brokeragePhone? }
 import { Router } from "express";
 import { z } from "zod";
-import { requireAuth, requireRole } from "../../middlewares/auth.js";
+import { requireAuth } from "../../middlewares/auth.js";
+import { can } from "../../shared/permissions.js";
+import { forbidden } from "../../utils/http-error.js";
 import * as service from "./broker.service.js";
 
 const id = z.string().min(1).max(64);
@@ -17,7 +19,10 @@ const brokerId = z.object({ brokerId: id.optional() });
 const text = (max: number) => z.string().trim().max(max);
 
 export const brokerRoutes = Router();
-brokerRoutes.use(requireAuth, requireRole("broker", "admin", "ops"));
+brokerRoutes.use(requireAuth, (req, _res, next) => {
+  if (req.user!.role !== "broker" && !can(req.user!, "brokers.view")) throw forbidden();
+  next();
+});
 
 brokerRoutes.get("/overview", async (req, res) => {
   res.json(await service.overview(req.user!, brokerId.parse(req.query).brokerId));

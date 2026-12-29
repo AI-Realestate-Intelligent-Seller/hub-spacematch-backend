@@ -1,9 +1,10 @@
 import { productionKeyWriter, providerVariables } from "../../config/env.js";
 import { saveProviderKey } from "../api-keys/vercel.service.js";
 import { Router } from "express";
-import { requireAuth, requireRole } from "../../middlewares/auth.js";
+import { requireAuth, requirePermission, requireRole } from "../../middlewares/auth.js";
 import { getApiKeys } from "../api-keys/api-keys.service.js";
 import { getLoginDomains, loginDomainsInput, saveLoginDomains } from "./login-domains.service.js";
+import { editableRole, listPermissions, rolePermissionsInput, saveRolePermissions } from "./permissions.service.js";
 import { cmaLimitsInput, getCmaLimits, saveCmaLimits } from "../cma/cma-limits.js";
 import * as cmaService from "../cma/cma.service.js";
 import * as cmaBuilderService from "../cma-builder/cma-builder.service.js";
@@ -17,23 +18,34 @@ publicLoginDomainRoutes.get("/", async (_req, res) => {
 
 export const settingRoutes = Router();
 
-settingRoutes.use(requireAuth, requireRole("admin"));
+settingRoutes.use(requireAuth);
 
-settingRoutes.get("/login-domains", async (_req, res) => {
+// Admin › Permissions: what each role may do.
+settingRoutes.get("/permissions", requireRole("admin"), async (_req, res) => {
+  res.set("Cache-Control", "no-store").json(await listPermissions());
+});
+
+settingRoutes.put("/permissions/:role", requireRole("admin"), async (req, res) => {
+  const role = editableRole.parse(req.params.role);
+  const { permissions } = rolePermissionsInput.parse(req.body);
+  res.set("Cache-Control", "no-store").json(await saveRolePermissions(role, permissions, req.user!.email));
+});
+
+settingRoutes.get("/login-domains", requirePermission("settings.login_domains"), async (_req, res) => {
   res.set("Cache-Control", "no-store").json({ domains: await getLoginDomains() });
 });
 
-settingRoutes.put("/login-domains", async (req, res) => {
+settingRoutes.put("/login-domains", requirePermission("settings.login_domains"), async (req, res) => {
   const { domains } = loginDomainsInput.parse(req.body);
   res.set("Cache-Control", "no-store").json({ domains: await saveLoginDomains(domains, req.user!.email) });
 });
 
 // Admin › Listings › CMA limits: monthly limits on or off (unlimited) and the numbers.
-settingRoutes.get("/cma-limits", async (_req, res) => {
+settingRoutes.get("/cma-limits", requirePermission("cma.manage"), async (_req, res) => {
   res.set("Cache-Control", "no-store").json(await getCmaLimits());
 });
 
-settingRoutes.put("/cma-limits", async (req, res) => {
+settingRoutes.put("/cma-limits", requirePermission("cma.manage"), async (req, res) => {
   const next = cmaLimitsInput.parse(req.body);
   const before = await getCmaLimits();
   const saved = await saveCmaLimits(next, req.user!.email);
@@ -47,14 +59,14 @@ settingRoutes.put("/cma-limits", async (req, res) => {
 
 // Admin › Settings › API keys: the AI keys in use (configuration status only), usage, plans and billing links.
 // ?fresh=1 skips the 5-minute cache (the page's Refresh button).
-settingRoutes.get("/api-keys", async (req, res) => {
+settingRoutes.get("/api-keys", requireRole("admin"), async (req, res) => {
   res.set("Cache-Control", "no-store").json({
     ...await getApiKeys(req, { fresh: req.query.fresh === "1" }),
     keyVariables: productionKeyWriter ? providerVariables : null,
   });
 });
 
-settingRoutes.put("/api-keys", async (req, res) => {
+settingRoutes.put("/api-keys", requireRole("admin"), async (req, res) => {
   res.set("Cache-Control", "no-store");
   if (!req.is("application/json")) return res.sendStatus(415);
   const result = await saveProviderKey(req.body, productionKeyWriter);

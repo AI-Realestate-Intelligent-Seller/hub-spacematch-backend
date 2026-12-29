@@ -15,6 +15,7 @@ import { CARD_PRICE } from "./mail-order.mail.js";
 import { cardsAmount, JOB_PROOF, JOB_SEND, lobMonth } from "./mail-order.service.js";
 import { mailCampaigns, mailHouseholds, type MailCampaign, type MailHousehold } from "./mailer.model.js";
 import * as repo from "./mailer.repository.js";
+import { can } from "../../shared/permissions.js";
 
 const designs = ["staging", "value", "launch", "team", "buyers", "netsheet", "market", "spring"] as const;
 const status = z.enum(["draft", "print_requested", "mailed"]);
@@ -38,7 +39,7 @@ const action = z.discriminatedUnion("action", [
   z.object({ action: z.literal("approve"), payment: z.enum(["paid", "waived"]) }),
 ]);
 
-const isStaff = (u: AuthUser) => u.role === "admin" || u.role === "ops";
+const isStaff = (u: AuthUser) => can(u, "mailers.manage");
 const canConfirm = (u: AuthUser) => config.reelStudio.confirmers.includes(u.email.toLowerCase());
 const own = (u: AuthUser) => or(eq(mailCampaigns.agentEmail, u.email.toLowerCase()), eq(mailCampaigns.createdByEmail, u.email.toLowerCase()));
 const allowed = (u: AuthUser, id: string) => and(eq(mailCampaigns.id, id), isStaff(u) ? undefined : own(u));

@@ -7,8 +7,9 @@ import { getSetting } from "../settings/setting.service.js";
 import { findActiveUserByEmail, listStaffEmails } from "../users/user.service.js";
 import * as repo from "./market-me.repository.js";
 import type { SettingsInput, StatsInput } from "./market-me.validation.js";
+import { can } from "../../shared/permissions.js";
 
-const isStaff = (u: AuthUser) => u.role === "admin" || u.role === "ops";
+const isStaff = (u: AuthUser) => can(u, "agents.act_for");
 const emailOf = (u: AuthUser) => u.email.toLowerCase();
 /** Link-friendly agent name, e.g. "Jane Doe" → "jane-doe" (business card /c/:slug, agent photos). */
 export const agentSlug = (name: string) => name.toLowerCase().normalize("NFKD").replace(/[^a-z0-9]+/g, "-").replace(/(^-|-$)/g, "");

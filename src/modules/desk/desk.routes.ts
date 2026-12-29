@@ -3,21 +3,23 @@ import { and, desc, eq, inArray, sql } from "drizzle-orm";
 import { Router } from "express";
 import { z } from "zod";
 import { getOrm } from "../../db/client.js";
-import { requireAuth, requireRole } from "../../middlewares/auth.js";
+import { requireAuth, requirePermission, requireRole } from "../../middlewares/auth.js";
 import type { AuthUser } from "../../types/auth.js";
 import { badRequest, conflict, forbidden, notFound } from "../../utils/http-error.js";
 import { newId } from "../../utils/id.js";
 import { chicagoDaytime } from "../../shared/chicago.js";
 import { enqueue } from "../jobs/job.service.js";
 import { findActiveUserByEmail, listAssignableAgents } from "../users/user.service.js";
-import { deskAgents, deskLeads, type Hours, type LeadData, type Stage } from "./desk.model.js";
+import { leadChanges } from "./desk.changes.js";
+import { deskAgents, deskLeads, type FieldChange, type Hours, type LeadData, type Stage } from "./desk.model.js";
+import { can } from "../../shared/permissions.js";
 
 const DAY = 864e5;
 const DEFAULT_HOURS: Hours = { sun: null, mon: [540, 1140], tue: [540, 1140], wed: [540, 1140], thu: [540, 1140], fri: [540, 1140], sat: [540, 1140] };
 const DEFAULT_PROFILE = { languages: [], areas: "", specialties: [], active: true };
 const OPEN = ["booked", "accepted"] as const;
 const isOpen = (stage: Stage) => stage === "booked" || stage === "accepted";
-const staff = (u: AuthUser) => u.role === "admin" || u.role === "ops";
+const staff = (u: AuthUser) => can(u, "desk.manage");
 const id = z.string().min(1).max(120);
 const token = z.string().regex(/^(?:[a-z0-9]{24}|[a-f0-9]{32})$/);
 const lead = z.object({
@@ -44,7 +46,8 @@ const profile = z.object({
 
 type Row = typeof deskLeads.$inferSelect;
 const present = (r: Row) => ({ ...r.data, id: r.id, stage: r.stage, agentEmail: r.agentEmail, createdAt: r.createdAt });
-const log = (data: LeadData, by: string, text: string) => [...data.history, { at: Date.now(), by, text }].slice(-60);
+const log = (data: LeadData, by: string, text: string, changes?: FieldChange[]) =>
+  [...data.history, { at: Date.now(), by, text, ...(changes ? { changes } : {}) }].slice(-60);
 const profileView = (p?: { hours?: Hours; languages: string[]; areas: string; specialties: string[]; active: boolean }) =>
   ({ ...DEFAULT_PROFILE, ...p, hours: p?.hours ?? DEFAULT_HOURS, hoursSet: !!p?.hours });
 
@@ -158,7 +161,7 @@ publicDeskRoutes.post("/:token/outcome", async (req, res) => {
   res.json({ ok: true });
 });
 
-deskRoutes.use(requireRole("admin", "ops"));
+deskRoutes.use(requirePermission("desk.manage"));
 deskRoutes.get("/board", async (req, res) => {
   const u = req.user!;
   const db = getOrm();
@@ -171,7 +174,7 @@ deskRoutes.get("/board", async (req, res) => {
     const dates = rows.filter(r => r.agentEmail === a.email).flatMap(r => r.data.bookedAt ?? []);
     return { ...a, ...profileView(prefs.get(a.email)), lastBookedAt: Math.max(0, ...dates), booked30: dates.filter(date => date > Date.now() - 30 * DAY).length };
   });
-  res.json({ me: { email: u.email, name: u.name, isAdmin: u.role === "admin" }, rows: rows.map(present), agents });
+  res.json({ me: { email: u.email, name: u.name, isAdmin: can(u, "desk.delete") }, rows: rows.map(present), agents });
 });
 deskRoutes.put("/agents/:email", async (req, res) => {
   const email = z.email().parse(req.params.email).toLowerCase();
@@ -193,7 +196,10 @@ deskRoutes.patch("/leads/:id", async (req, res) => {
   await getOrm().transaction(async tx => {
     const [row] = await tx.select().from(deskLeads).where(eq(deskLeads.id, id.parse(req.params.id))).for("update");
     if (!row) throw notFound("Lead not found.");
-    await tx.update(deskLeads).set({ data: { ...row.data, ...a, rawText: a.rawText ?? row.data.rawText, history: log(row.data, req.user!.name, "Edited details") } }).where(eq(deskLeads.id, row.id));
+    const next = { ...row.data, ...a, rawText: a.rawText ?? row.data.rawText };
+    const changes = leadChanges(row.data, next);
+    if (!changes.length) return; // saved without changing anything: nothing to log
+    await tx.update(deskLeads).set({ data: { ...next, history: log(row.data, req.user!.name, "Edited details", changes) } }).where(eq(deskLeads.id, row.id));
   });
   res.json({ ok: true });
 });
@@ -237,7 +243,7 @@ deskRoutes.post("/leads/:id/outcome", async (req, res) => {
 deskRoutes.post("/leads/:id/state", async (req, res) => {
   const { action, reason } = z.object({ action: z.enum(["cancel", "close", "reopen", "remove"]), reason: z.string().trim().max(300).optional() }).parse(req.body);
   const u = req.user!;
-  if (action === "remove" && u.role !== "admin") throw forbidden();
+  if (action === "remove" && !can(u, "desk.delete")) throw forbidden();
   await getOrm().transaction(async tx => {
     const [row] = await tx.select().from(deskLeads).where(eq(deskLeads.id, id.parse(req.params.id))).for("update");
     if (!row) throw notFound("Lead not found.");

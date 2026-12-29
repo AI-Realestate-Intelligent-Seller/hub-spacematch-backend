@@ -5,8 +5,9 @@ import { forbidden, notFound } from "../../utils/http-error.js";
 import type { VendorRow } from "./vendor.model.js";
 import * as repo from "./vendor.repository.js";
 import type { VendorInput } from "./vendor.validation.js";
+import { can } from "../../shared/permissions.js";
 
-const isAdmin = (u: AuthUser) => u.role === "admin";
+const isAdmin = (u: AuthUser) => can(u, "vendors.manage");
 const viewer = (u: AuthUser) => ({ email: u.email.toLowerCase(), name: u.name || u.email, isAdmin: isAdmin(u) });
 
 const canSee = (v: VendorRow, u: AuthUser) => {

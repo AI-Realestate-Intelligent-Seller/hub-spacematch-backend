@@ -36,6 +36,7 @@ import { reportExportKey, type ReportFormat } from "./report-export.js";
 import { wakeWorker } from "./worker-wake.js";
 import { firecrawlConfigured } from "../../integrations/firecrawl/firecrawl.client.js";
 import { comparableListing, fetchComparableDetails, savedComparableDetails } from "./comparable-details.js";
+import { can } from "../../shared/permissions.js";
 
 /** The rental comparables source (providers/rentals.provider.ts) and what a lease CMA may use. */
 export const RENTALS = "rentals";
@@ -115,7 +116,7 @@ async function withoutFixtureAnalysis(report: CmaReportRow): Promise<CmaReportRo
 // ---------- Providers, defaults and status ----------
 
 export async function listRequests(actor: AuthUser) {
-  const rows = await repo.listRequestSummaries(actor.role === "admin" ? undefined : actor.email.toLowerCase());
+  const rows = await repo.listRequestSummaries(can(actor, "cma.manage") ? undefined : actor.email.toLowerCase());
   return rows.map(row => ({ ...row, providerLabel: providerById(row.provider)?.label ?? row.provider }));
 }
 
@@ -823,7 +824,7 @@ export async function retry(actor: AuthUser, reportId: string) {
 
 /** Admin approves (collection starts) or declines (cancelled, doesn't count) a CMA over the monthly limit. */
 export async function decideApproval(actor: AuthUser, reportId: string, approve: boolean) {
-  if (actor.role !== "admin") throw forbidden("Only admins can approve extra CMAs.");
+  if (!can(actor, "cma.manage")) throw forbidden("Only admins can approve extra CMAs.");
   const report = await repo.findReport(reportId);
   if (!report) throw notFound("CMA not found.");
   if (report.status !== "approval") throw conflict("Nothing to approve.");

@@ -1,5 +1,6 @@
 import type { UserRow } from "../users/user.model.js";
 import { buildReport, type ReportInput } from "./morning-report.build.js";
+import { can } from "../../shared/permissions.js";
 
 export type Member = Pick<UserRow, "id" | "email" | "name" | "role" | "status" | "brokerId" | "brokerStatus">;
 export type OwnedInput = ReportInput & {
@@ -14,7 +15,7 @@ export function audience(roster: Member[]) {
 // a display name for forms, desk leads or listings, even for unassigned records.
 export function personalReport(input: OwnedInput, member: Member, roster: Member[]) {
   if (!audience([member]).length) throw new Error("Ineligible report recipient.");
-  if (member.role === "admin" || member.role === "ops") return buildReport(input);
+  if (can(member, "morning_report.view")) return buildReport(input);
   const broker = member.role === "broker";
   const emails = new Set([member.email]);
   if (broker) {

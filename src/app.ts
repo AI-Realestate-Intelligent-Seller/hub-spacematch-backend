@@ -13,6 +13,7 @@ import { requestTimeout } from "./middlewares/request-timeout.js";
 import { authHandler } from "./modules/auth/auth.routes.js";
 import { moduleRoutes } from "./modules/index.js";
 import { cardWebhookRoute } from "./modules/card-payments/card-payment.routes.js";
+import { kohdaServerRoutes } from "./modules/kohda-connect/kohda-connect.server.js";
 import { slackRoutes } from "./modules/slack/slack.routes.js";
 import { deskPreviewRoutes } from "./modules/coding/coding.preview.js";
 
@@ -56,6 +57,8 @@ export function createApp(): Express {
   app.use("/api/v1/card-payments/webhook", cardWebhookRoute);
   // Slack signs the exact bytes too (events and button clicks).
   app.use("/api/v1/slack", slackRoutes);
+  // So does Kohda's server, for people chatting in Slack.
+  app.use("/api/v1/kohda-connect/server", kohdaServerRoutes);
   // Coding desk previews only: the one-click sign-in (coding.preview.ts). Not cached; 404 outside previews.
   app.use("/api/v1/desk-preview", deskPreviewRoutes);
 
