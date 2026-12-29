@@ -299,7 +299,14 @@ export const config = {
     musicKey: env.ELEVEN_LABS_MUSIC_KEY,
     musicModel: env.ELEVEN_LABS_MUSIC_MODEL,
   },
-  kohda: { url: env.KOHDA_URL?.replace(/\/+$/, ""), serviceKey: env.KOHDA_SERVICE_KEY },
+  kohda: {
+    url: env.KOHDA_URL?.replace(/\/+$/, ""),
+    serviceKey: env.KOHDA_SERVICE_KEY,
+    /** Standalone Kohda (modules/kohda-connect). */
+    appUrl: (env.KOHDA_APP_URL ?? (env.NODE_ENV === "production" ? undefined : "http://localhost:5174"))?.replace(/\/+$/, ""),
+    /** The same as Kohda's KOHDA_APP_CONNECT_KEY: the Hub connects from here, with nothing to approve in Kohda. */
+    connectKey: env.KOHDA_CONNECT_KEY,
+  },
 
   /** Coding desk (coding module): coding tasks for the AI, admins only. */
   coding: {

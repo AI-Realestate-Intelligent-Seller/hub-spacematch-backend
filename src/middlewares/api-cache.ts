@@ -36,6 +36,7 @@ const NEVER: RegExp[] = [
   /^\/card-payments(\/|$)/, // payment state must always be current
   /^\/coding(\/|$)/, // Coding desk: live progress
   /^\/assistant(\/|$)/, // Jarvis conversations and usage: always current
+  /^\/kohda-connect(\/|$)/, // standalone Kohda: sign-in tokens, OAuth-style hand-off
 ];
 
 /** No sign-in: one cached copy per URL (token links only read; their opens are separate POSTs). */
@@ -113,7 +114,7 @@ const PUBLIC_RESOURCE: Record<string, string> = { reviews: "reviews", appointmen
 /** Writes that change nothing a cached page shows (beacons, push sign-ups). */
 const NO_INVALIDATE = [
   /^\/team\/activity$/, /^\/announcements\/push-subscriptions$/, /^\/public\/why\/[^/]+\/ping$/, /^\/public\/why\/ping$/,
-  /^\/portal\/[^/]+\/seen$/, /^\/assistant(\/|$)/, /^\/coding(\/|$)/,
+  /^\/portal\/[^/]+\/seen$/, /^\/assistant(\/|$)/, /^\/coding(\/|$)/, /^\/kohda-connect(\/|$)/,
 ];
 
 const normalise = (path: string) => path.toLowerCase().replace(/\/+$/, "") || "/";

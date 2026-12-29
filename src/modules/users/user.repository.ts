@@ -1,5 +1,5 @@
 // All database queries for users, invitations and access links. Only the users module services call this file.
-import { and, asc, eq, isNull, type SQL } from "drizzle-orm";
+import { and, asc, eq, inArray, isNull, type SQL } from "drizzle-orm";
 import { getOrm } from "../../db/client.js";
 import { forgetUserSessions } from "../../integrations/cache/auth-cache.js";
 import { accounts, sessions } from "../auth/auth.model.js";
@@ -16,6 +16,10 @@ export async function findUserById(id: string): Promise<UserRow | undefined> {
 export async function findUserByEmail(email: string): Promise<UserRow | undefined> {
   const [row] = await getOrm().select().from(users).where(eq(users.email, email.toLowerCase())).limit(1);
   return row;
+}
+
+export async function findUsersByEmails(emails: string[]): Promise<UserRow[]> {
+  return emails.length ? getOrm().select().from(users).where(inArray(users.email, emails.map(e => e.toLowerCase()))) : [];
 }
 
 export async function listUsers(filter: { role?: Role; status?: Status }): Promise<UserRow[]> {
