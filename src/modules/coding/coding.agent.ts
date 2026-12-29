@@ -225,14 +225,14 @@ export const planFileName = (at = Date.now()) => `plan-${Math.floor(at / 1000)}.
 export function planRequest(task: string, file: string, again: boolean) {
   return [
     again
-      ? "The admin changed the request. Read whatever else you need and write a new plan for the request below."
+      ? "The admin changed the request or answered your questions (don't ask those again). Read whatever else you need and write a new plan for the request below."
       : "PLANNING ONLY. Before anything is built, the admin wants to approve a plan.",
     "Don't change any file in the repositories and don't run submit.py. Read the code you need to understand the request: the pages, API routes and tables it touches.",
     `Then write the plan with your file tool to ${OUTPUTS}/${file}. It is for the admin, who isn't a developer: plain, short language, no code. Use these labels, each on its own line, with lines starting with "- " under each:`,
     "What you'll get: what the admin will see and be able to do when it's done.",
     "Where: the pages or screens that change, by the names the admin sees.",
     "How I'll build it: 3 to 6 short steps. Page and feature names are fine, file names aren't.",
-    "Questions: only what you really can't decide from the code; otherwise write \"- None\".",
+    "Questions: only what you really can't decide from the code; otherwise write \"- None\". One question a line, each clear on its own: the admin answers each in its own box.",
     "Assumptions: what you'll assume if nobody answers.",
     "Size: small, medium or large; say if it changes the database, needs a new setting, or touches sign-in or payments.",
     "Keep it under 300 words. When the file is written, reply only \"Plan ready.\"",
