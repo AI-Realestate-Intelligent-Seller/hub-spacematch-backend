@@ -10,6 +10,8 @@ api:
   uploads: /assistant/uploads   # where files attached in the chat go when a skill needs them in the Hub
   server: /kohda-connect/server # where the Hub's server answers Kohda for people in Slack (who they are, a short sign-in)
   forward_headers: [cookie, authorization, x-spacematch-client, x-hub-channel, x-hub-slack-team]   # the person's session, passed through (Slack adds where it was asked)
+slack:
+  channels: full                # shared channels work like a direct message: others there can read the answers
 roles:
   staff: [admin, ops]           # see skills marked staff_only
   admin: [admin]                # see the action log and usage (admin page)
