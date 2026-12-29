@@ -10,6 +10,20 @@ function splitList(value: string): string[] {
     .filter(Boolean);
 }
 
+/** A partner's OAuth app (Zenlist, Giraffe360): on once client id, secret, authorize and token URLs are set. */
+function partnerOAuth(c: {
+  clientId?: string; clientSecret?: string; authUrl?: string; tokenUrl?: string; revokeUrl?: string;
+  apiUrl?: string; profilePath?: string; scopes: string; redirectUri?: string;
+}) {
+  return {
+    ...c,
+    apiUrl: c.apiUrl?.replace(/\/+$/, ""),
+    get isConfigured(): boolean {
+      return Boolean(this.clientId && this.clientSecret && this.authUrl && this.tokenUrl);
+    },
+  };
+}
+
 const anthropicKey = env.ANTHROPICS_API_KEY ?? env.ANTHROPIC_API_KEY;
 const openaiKey = env.REEL_PLANNER_KEY ?? env.OPENAI_API_KEY ?? env.OPENAI_KEY;
 /** The reel edit planner in use: REEL_PLANNER when its key is set, else Anthropic, else OpenAI. */
@@ -167,6 +181,39 @@ export const config = {
       return Boolean(env.DOTLOOP_CLIENT_ID && env.DOTLOOP_CLIENT_SECRET);
     },
   },
+  canva: {
+    clientId: env.CANVA_CLIENT_ID,
+    clientSecret: env.CANVA_CLIENT_SECRET,
+    redirectUri: env.CANVA_REDIRECT_URI,
+    scopes: env.CANVA_SCOPES,
+    authUrl: env.CANVA_AUTH_URL,
+    apiUrl: env.CANVA_API_URL.replace(/\/+$/, ""),
+    get isConfigured() {
+      return Boolean(this.clientId && this.clientSecret);
+    },
+  },
+  zenlist: partnerOAuth({
+    clientId: env.ZENLIST_CLIENT_ID,
+    clientSecret: env.ZENLIST_CLIENT_SECRET,
+    authUrl: env.ZENLIST_AUTH_URL,
+    tokenUrl: env.ZENLIST_TOKEN_URL,
+    revokeUrl: env.ZENLIST_REVOKE_URL,
+    apiUrl: env.ZENLIST_API_URL,
+    profilePath: env.ZENLIST_PROFILE_PATH,
+    scopes: env.ZENLIST_SCOPES,
+    redirectUri: env.ZENLIST_REDIRECT_URI,
+  }),
+  giraffe360: partnerOAuth({
+    clientId: env.GIRAFFE360_CLIENT_ID,
+    clientSecret: env.GIRAFFE360_CLIENT_SECRET,
+    authUrl: env.GIRAFFE360_AUTH_URL,
+    tokenUrl: env.GIRAFFE360_TOKEN_URL,
+    revokeUrl: env.GIRAFFE360_REVOKE_URL,
+    apiUrl: env.GIRAFFE360_API_URL,
+    profilePath: env.GIRAFFE360_PROFILE_PATH,
+    scopes: env.GIRAFFE360_SCOPES,
+    redirectUri: env.GIRAFFE360_REDIRECT_URI,
+  }),
   github: {
     clientId: env.GITHUB_OAUTH_CLIENT_ID,
     clientSecret: env.GITHUB_OAUTH_CLIENT_SECRET,

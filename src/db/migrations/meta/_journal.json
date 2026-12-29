@@ -442,6 +442,13 @@
       "when": 1798524430027,
       "tag": "0062_notification_last_enabled",
       "breakpoints": true
+    },
+    {
+      "idx": 63,
+      "version": "7",
+      "when": 1798549920756,
+      "tag": "0063_connected_apps",
+      "breakpoints": true
     }
   ]
 }
