@@ -19,6 +19,7 @@
 //   DELETE /           disconnect
 import { Router } from "express";
 import { requireAuth, requireRole } from "../../middlewares/auth.js";
+import { shareIfNeeded } from "../lob-connections/lob-connection.kohda.js";
 import * as service from "./kohda-connect.service.js";
 
 export const kohdaConnectRoutes = Router();
@@ -28,7 +29,11 @@ kohdaConnectRoutes.use(requireAuth, (_req, res, next) => {
 });
 
 kohdaConnectRoutes.get("/chat", async (req, res) => { res.json(await service.chatFor(req.user!, Boolean(req.viewAs))); });
-kohdaConnectRoutes.get("/token", async (req, res) => { res.json(await service.tokenFor(req.user!, Boolean(req.viewAs))); });
+kohdaConnectRoutes.get("/token", async (req, res) => {
+  const token = await service.tokenFor(req.user!, Boolean(req.viewAs)); // 403 when the chat isn't on for them
+  await shareIfNeeded(req.user!);
+  res.json(token);
+});
 kohdaConnectRoutes.get("/my-slack", async (req, res) => { res.json(await service.mySlack(req.user!)); });
 kohdaConnectRoutes.post("/my-slack", async (req, res) => { res.json(await service.connectMySlack(req.user!)); });
 kohdaConnectRoutes.delete("/my-slack", async (req, res) => { res.json(await service.disconnectMySlack(req.user!)); });

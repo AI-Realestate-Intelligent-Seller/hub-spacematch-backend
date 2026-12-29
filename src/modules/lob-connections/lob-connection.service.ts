@@ -13,7 +13,7 @@ import { open, seal } from "../../utils/secret-box.js";
 import type { MailCampaign } from "../mailers/mailer.model.js";
 import { lobConnections, type LobConnection } from "./lob-connection.model.js";
 
-const PURPOSE = "lob-api-key";
+export const PURPOSE = "lob-api-key";
 const hint = (key: string) => `••••${key.slice(-4)}`;
 type Mode = "test" | "live";
 type Keyed = Pick<MailCampaign, "lobAccount" | "agentEmail">;

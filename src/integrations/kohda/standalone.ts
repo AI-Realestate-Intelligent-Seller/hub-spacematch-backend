@@ -93,6 +93,11 @@ export const ownSlack = (panelId: string, secret: string, body: Person) => call<
 export const startOwnSlack = (panelId: string, secret: string, body: Person & { back: string }) => call<{ url: string }>("POST", `${app(panelId)}/slack/person/start`, { secret, body });
 export const endOwnSlack = (panelId: string, secret: string, body: Person) => call<OwnSlack>("POST", `${app(panelId)}/slack/person/disconnect`, { secret, body });
 
+/** A key this person saved in the Hub (Lob: `key` the test one, `second` the live one), so Kohda can use it as them. */
+export const giveKey = (panelId: string, secret: string, service: string, body: Person & { key: string; second?: string }) =>
+  call<{ account: string }>("POST", `${app(panelId)}/keys/${service}/connect`, { secret, body, timeoutMs: 15_000 });
+export const dropKey = (panelId: string, secret: string, service: string, body: Person) => call<{ removed: boolean }>("POST", `${app(panelId)}/keys/${service}/disconnect`, { secret, body, timeoutMs: 15_000 });
+
 /** One Slack call as Kohda's bot. The answer is Slack's own ({ ok, error, … }). Kohda allows only a few methods. */
 export const slackCall = (panelId: string, secret: string, team: string, body: { method: string; body: unknown; form: boolean }) =>
   call<Record<string, unknown> & { ok: boolean; error?: string }>("POST", `${app(panelId)}/slack/${encodeURIComponent(team)}/call`, { secret, body, timeoutMs: 15_000 });

@@ -57,9 +57,11 @@ Lofty is connected by the office for everyone and is read-only in the Hub; there
 ## Lob (their own account for postcards)
 Each person can connect their own Lob account. Their Seller lists mailings and postcards then go out from it: Lob bills them directly, and the Hub charges nothing for the cards (a list that isn't free is still paid). Without one, the office's Lob mails them at the Hub's price per card, as usual. Mailings already built keep the account they were built with.
 - GET /lob-connection → {connection: {mode, testHint, liveHint, connectedAt} | null}: null = not connected. mode "test" = only test runs, nothing is printed: they need to add their live key.
-- To connect: they paste their Lob secret keys at /settings?app=lob. Never take a key in the chat.
+- To connect: they paste their Lob secret keys at /settings?app=lob. Never take a key in the chat, and don't use connect_account for Lob here: the keys they save in Settings reach you too, a moment later.
+- With Lob connected you have tools of your own (lob_proof, lob_mail, lob_get) for one postcard or letter to one person: a thank-you note, a letter to a seller. Proof first, then lob_mail after Confirm; Lob bills them. If Lob is connected in the Hub but you don't have these tools, ask them to open /settings?app=lob, where the row says whether you have the keys.
+- For many homes, or the Hub's designed 6x11 cards, use Seller lists or Mailers instead: never send a list one card at a time with lob_mail. lob_get shows everything their Lob account sent, the Hub's mailings too.
 - When their cards are ready, only they can start them: Seller lists › My lists › Mail it now (/seller-lists?tab=mine). You can't.
-- DELETE /lob-connection → disconnect (removes the saved keys). A mailing already going out stops: say so in the summary.
+- DELETE /lob-connection → disconnect (removes the saved keys, yours too). A mailing already going out stops: say so in the summary.
 
 ## Slack (their own account)
 They connect their own Slack at /settings?app=slack, in the Slack workspace an admin connected. You can then search and read their Slack as them, and post as them after Confirm. If no admin connected a workspace yet, the row says so.

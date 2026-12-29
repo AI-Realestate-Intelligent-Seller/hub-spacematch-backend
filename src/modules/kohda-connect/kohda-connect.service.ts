@@ -247,6 +247,22 @@ export async function disconnectMySlack(user: AuthUser) {
   return mySlack(user);
 }
 
+// ---- A key they saved in Settings (Lob), for Kohda too: lob-connections/lob-connection.kohda.ts
+
+/** The project that may have this person's keys, or null: Kohda isn't connected, or not on for them. */
+export async function panelFor(user: AuthUser): Promise<string | null> {
+  const [c, audience] = await Promise.all([connection(), audienceNow()]);
+  return c && maySee(audience, user) ? c.panelId : null;
+}
+export async function handKey(user: AuthUser, service: "lob", keys: { key: string; second?: string }) {
+  const c = await connected();
+  await kohda.giveKey(c.panelId, open(c.secret, PURPOSE), service, { ...asPerson(user), ...keys });
+}
+export async function forgetKey(user: AuthUser, service: "lob") {
+  const c = await connected();
+  await kohda.dropKey(c.panelId, open(c.secret, PURPOSE), service, asPerson(user));
+}
+
 // The Hub's own messages in Slack (Coding desk threads, the morning report) go out as this bot too: slack/slack.team.ts.
 let teams: { panelId: string; ids: string[]; until: number } | null = null;
 

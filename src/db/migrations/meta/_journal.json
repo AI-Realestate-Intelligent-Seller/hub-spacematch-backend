@@ -449,6 +449,13 @@
       "when": 1798549920756,
       "tag": "0063_connected_apps",
       "breakpoints": true
+    },
+    {
+      "idx": 64,
+      "version": "7",
+      "when": 1798552631636,
+      "tag": "0064_own_lob_accounts",
+      "breakpoints": true
     }
   ]
 }
