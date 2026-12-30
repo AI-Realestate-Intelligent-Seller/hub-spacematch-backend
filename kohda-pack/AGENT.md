@@ -63,8 +63,8 @@ welcome:                        # the first time someone new opens the Hub, the 
   text: >-
     Hi {name}, welcome to SpaceMatch! I'm Kohda, your assistant here in the Agent Hub. The Hub is where you price homes,
     launch listings, make Reels, answer your leads and send mailers. I can do most of it for you: just type, or talk to me.
-    To start, connect the apps you use, so I can check your calendar, find emails and open your files. Then tap anything
-    below and I'll explain it.
+    To start, tap anything below and I'll explain it. When you're ready, press Connect apps, so I can check your calendar,
+    find emails and open your files.
   connect: [gmail, google_calendar, google_drive, github]
   tour: /home?tour=1
   topics:                       # tapping one asks Kohda this; the answer is read aloud
