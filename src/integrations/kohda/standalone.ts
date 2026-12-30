@@ -71,6 +71,9 @@ async function call<T>(method: "GET" | "POST" | "PUT" | "DELETE", path: string, 
 
 const app = (panelId: string) => `/apps/${encodeURIComponent(panelId)}`;
 export const connectApp = (key: string, body: { name: string; appUrl: string; adminEmail: string; adminName: string; panelId?: string }) => call<Credentials>("POST", "/apps/connect", { secret: key, body });
+/** Every address the Hub is opened on: Kohda's chat refuses any it doesn't know. Only adds. */
+export const saveAddresses = (panelId: string, secret: string, addresses: string[]) =>
+  call<{ addresses: string[] }>("PUT", `${app(panelId)}/addresses`, { secret, body: { addresses }, timeoutMs: 10_000 });
 export const appActions = (panelId: string, secret: string) => call<Actions>("GET", `${app(panelId)}/actions`, { secret });
 export const saveActions = (panelId: string, secret: string, body: { id: string; switches: Record<string, boolean>; allowDeletes?: boolean; approve: boolean }) =>
   call<Actions>("PUT", `${app(panelId)}/actions`, { secret, body });

@@ -23,6 +23,7 @@ const SESSION_MS = 30 * 60_000; // longer than any answer; it's ended right afte
 const CONNECTION = "kohda:standalone";
 const AUDIENCE = "kohda:standalone:audience";
 const PACK = "kohda:standalone:pack";
+const ADDRESSES = "kohda:standalone:addresses";
 const LAST_PANEL = "kohda:standalone:last-panel"; // not a secret
 const RETRY_MS = 5 * 60_000;
 
@@ -58,6 +59,7 @@ export async function connect(actor: AuthUser) {
   };
   await setSetting(CONNECTION, saved, actor.email);
   logger.info("kohda-connect: connected", { by: actor.email, workspace });
+  await shareAddresses(saved, true);
   // The connection stands even if this fails: Refresh skills sends them again.
   await sync(actor.email).catch(error => logger.warn("kohda-connect: sending the skills failed", { error: String(error).slice(0, 300) }));
   return status();
@@ -94,6 +96,24 @@ async function syncIfChanged(c: Connection) {
   if (sent?.panelId === c.panelId && sent.hash === packHash) return;
   lastTry = Date.now();
   await sync("system").catch(error => logger.warn("kohda-connect: sending new skills failed", { error: String(error).slice(0, 300) }));
+}
+
+let lastAddressTry = 0;
+/** The Hub's own addresses (APP_URL and CORS_ORIGINS), so the chat opens on each of them and nobody has to allow one in
+ * Kohda. Sent again only when there's a new one. A failure never keeps people on a known address from chatting. */
+async function shareAddresses(c: Connection, always = false) {
+  if (!always && Date.now() - lastAddressTry < RETRY_MS) return;
+  const mine = [...new Set([config.appUrl, ...config.cors.origins].map(a => a.replace(/\/+$/, "")))];
+  const sent = await getSetting<{ panelId: string; addresses: string[] } | null>(ADDRESSES, null);
+  const known = sent?.panelId === c.panelId ? sent.addresses : [];
+  if (!always && mine.every(a => known.includes(a))) return;
+  lastAddressTry = Date.now();
+  try {
+    await kohda.saveAddresses(c.panelId, open(c.secret, PURPOSE), mine);
+    await setSetting(ADDRESSES, { panelId: c.panelId, addresses: [...new Set([...known, ...mine])] }, "system");
+  } catch (error) {
+    logger.warn("kohda-connect: sending the Hub's addresses failed", { error: String(error).slice(0, 300) });
+  }
 }
 
 // ---- Admin › Kohda -------------------------------------------------------------------------------------------------
@@ -188,7 +208,7 @@ export async function chatFor(user: AuthUser, viewing: boolean) {
 export async function tokenFor(user: AuthUser, viewing: boolean) {
   const [c, audience] = await Promise.all([connection(), audienceNow()]);
   if (viewing || !c || !maySee(audience, user)) throw forbidden("Kohda's new chat isn't on for you.");
-  await syncIfChanged(c);
+  await Promise.all([syncIfChanged(c), shareAddresses(c)]);
   return { token: signUser(open(c.secret, PURPOSE), c.panelId, user) };
 }
 
