@@ -11,6 +11,8 @@ COPY package.json package-lock.json ./
 RUN npm ci --include=dev
 COPY tsconfig.json ./
 COPY src ./src
+# npm run build bundles these Markdown files into src before compiling.
+COPY kohda-pack ./kohda-pack
 COPY cma-export/template ./cma-export/template
 RUN npm run build && npm prune --omit=dev
 USER pwuser

@@ -6,6 +6,8 @@ COPY package*.json ./
 RUN npm ci
 COPY tsconfig.json ./
 COPY src ./src
+# npm run build bundles these Markdown files into src before compiling.
+COPY kohda-pack ./kohda-pack
 RUN npm run build && npm prune --omit=dev
 
 FROM mcr.microsoft.com/playwright:v1.57.0-noble
