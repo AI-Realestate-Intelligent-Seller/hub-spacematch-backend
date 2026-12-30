@@ -1,6 +1,7 @@
 // Zod schemas for every listings endpoint. The frontend checks the same rules first
 // (frontend/src/lib/listingForms.ts) so people see errors as they type; these are the real ones.
 import { z } from "zod";
+import { homesProperty } from "../../shared/homes-parse.js";
 import { LAUNCH_STEPS, LISTING_STATUSES } from "../../shared/launch-steps.js";
 
 // ---------- Field rules ----------
@@ -83,6 +84,9 @@ const httpsUrl = (label: string) =>
       .nullable(),
   );
 
+/** A cover photo uploaded to the Hub (launch-desk module): a path on our own site. */
+const HUB_PHOTO = /^\/api\/v1\/public\/listing-photos\/\w{10,40}$/;
+
 const isoDate = z.string().regex(/^\d{4}-\d{2}-\d{2}$/, "Use a real date.").refine(v => !Number.isNaN(Date.parse(`${v}T12:00:00Z`)) && new Date(`${v}T12:00:00Z`).toISOString().startsWith(v), "Use a real date.");
 
 const liveDate = z.preprocess(
@@ -153,9 +157,19 @@ export const setTeamBody = z
   })
   .strict();
 
+/** A Homes.com property link, saved without its tracking. */
+const homesUrl = z.preprocess(
+  blankToNull,
+  z.string().trim().max(600, "Homes.com link is too long.")
+    .refine(v => homesProperty(v) !== null, "Paste the Homes.com property link. It looks like https://www.homes.com/property/…")
+    .transform(v => homesProperty(v)!.url)
+    .nullable(),
+);
+
 const linksBody = z
   .object({
     zillow: httpsUrl("Zillow link").optional(),
+    homes: homesUrl.optional(),
     website: httpsUrl("Website link").optional(),
     reel: httpsUrl("Reel link").optional(),
     tour: httpsUrl("3D tour link").optional(),
@@ -173,7 +187,7 @@ export const updateListingBody = z
     mlsNumber: mlsNumber.optional(),
     priceCents: priceCents.optional(),
     status: z.enum(LISTING_STATUSES, { error: "Unknown status." }).optional(),
-    photoUrl: httpsUrl("Photo link").optional(),
+    photoUrl: z.union([z.string().regex(HUB_PHOTO), httpsUrl("Photo link")], { error: "Photo link: use a full link starting with https://" }).optional(),
     sellerName: personName.optional(),
     sellerEmail: email.optional(),
     sellerPhone: phone.optional(),
@@ -204,6 +218,8 @@ export const saveMetricsBody = z
     tiktokViews: count.optional(),
     fbViews: count.optional(),
     youtubeViews: count.optional(),
+    homesViews: count.optional(),
+    homesFavorites: count.optional(),
     tiktokLink: httpsUrl("TikTok link").optional(),
     facebookLink: httpsUrl("Facebook link").optional(),
   })

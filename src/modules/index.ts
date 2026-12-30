@@ -1,4 +1,5 @@
 import { deskRoutes, publicDeskRoutes } from "./desk/desk.routes.js";
+import { handDeliverRoutes } from "./mailers/hand-deliver.routes.js";
 import { mailersRoutes } from "./mailers/mailer.routes.js";
 // The one place where feature modules are mounted.
 // Adding a module = one import + one line below.
@@ -20,6 +21,7 @@ import { healthRoutes } from "./health/health.routes.js";
 import { helpRoutes } from "./help/help.routes.js";
 import { listingAdRoutes } from "./listing-ads/listing-ad.routes.js";
 import { listingPlanRoutes } from "./listing-plans/listing-plan.routes.js";
+import { launchDeskRoutes, listingLaunchRoutes, publicListingPhotoRoutes } from "./launch-desk/launch-desk.routes.js";
 import { listingSocialRoutes } from "./listing-social/listing-social.routes.js";
 import { listingRoutes, portalRoutes } from "./listings/listing.routes.js";
 import { marketMeRoutes, publicReviewRoutes } from "./market-me/market-me.routes.js";
@@ -40,6 +42,8 @@ import { teamRoutes } from "./team/team.routes.js";
 import { todayRoutes } from "./today/today.routes.js";
 import { morningReportRoutes } from "./morning-report/morning-report.routes.js";
 import { brokerRoutes } from "./broker/broker.routes.js";
+import { dailyClientRoutes } from "./daily-clients/daily-client.routes.js";
+import { hotSheetRoutes } from "./hot-sheets/hot-sheet.routes.js";
 import { newLeadsRoutes } from "./new-leads/new-leads.routes.js";
 import { growthScoreRoutes } from "./growth-score/growth-score.routes.js";
 import { fubRoutes } from "./fub/fub.routes.js";
@@ -79,7 +83,11 @@ export function moduleRoutes(): Router {
   router.use("/listings", listingAdRoutes);
   router.use("/listings", listingPlanRoutes);
   router.use("/listings", listingSocialRoutes);
+  router.use("/listings", handDeliverRoutes); // /listings/:id/hand-deliver (free cards for the nearest homes)
+  router.use("/listings", listingLaunchRoutes); // /listings/:id/launch/* (media, facts, copy, MLS + TAN)
   router.use("/listings", listingRoutes);
+  router.use("/launch-desk", launchDeskRoutes); // office: every open listing and what it still needs
+  router.use("/public/listing-photos", publicListingPhotoRoutes); // cover photos uploaded to the Hub (no sign-in)
   router.use("/portal", cmaSellerRoutes); // /portal/:token/cma*
   router.use("/portal", portalRoutes);
   router.use("/vendors", vendorRoutes);
@@ -116,6 +124,8 @@ export function moduleRoutes(): Router {
   router.use("/broker", brokerRoutes); // brokers: their agents, dashboard, listings
   router.use("/morning-reports", morningReportRoutes); // staff: daily Morning report
   router.use("/today", todayRoutes); // Home "Today" from Lofty (read-only)
+  router.use("/daily-clients", dailyClientRoutes); // Past clients of the day (Lofty read-only)
+  router.use("/hot-sheet", hotSheetRoutes); // yesterday's MLS changes in the agent's areas + buyer matches
   router.use("/new-leads", newLeadsRoutes); // New Leads tracker (Lofty read-only)
   router.use("/growth-score", growthScoreRoutes); // Growth Score cards + staff ranking
   router.use("/notifications", notificationRoutes); // phone / browser notifications (Web Push)

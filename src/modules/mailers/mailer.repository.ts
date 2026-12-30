@@ -10,7 +10,7 @@ export const newCode = () => Array.from(randomBytes(6), b => CODE_CHARS[b % CODE
 
 type CampaignInsert = Omit<typeof mailCampaigns.$inferInsert, "id">;
 type CampaignPatch = Partial<Omit<MailCampaign, "id" | "createdAt" | "updatedAt">>;
-export type HomeInput = Pick<MailHousehold, "nameLine" | "who" | "mailAddr" | "mailCity" | "mailState" | "mailZip" | "propAddr" | "propShort">;
+export type HomeInput = Pick<MailHousehold, "nameLine" | "who" | "mailAddr" | "mailCity" | "mailState" | "mailZip" | "propAddr" | "propShort"> & { stop?: number };
 
 export async function insertCampaign(values: CampaignInsert): Promise<MailCampaign> {
   const [row] = await getOrm().insert(mailCampaigns).values({ id: newId(), ...values }).returning();

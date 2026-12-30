@@ -1,5 +1,5 @@
 import { z } from "zod";
-import { MARKET_AREAS, MAX_AGENT_AREAS } from "../../shared/market-defs.js";
+import { isIllinoisZip, isMarketArea, MARKET_AREAS, MAX_AGENT_AREAS } from "../../shared/market-defs.js";
 
 // Google review links agents can paste: g.page/r/…/review, search.google.com/local/writereview?placeid=…, maps links.
 const GOOGLE_HOSTS = ["g.page", "search.google.com", "www.google.com", "google.com", "maps.app.goo.gl", "goo.gl", "maps.google.com", "g.co"];
@@ -27,8 +27,8 @@ export const settingsBody = z
   .object({
     reviewUrl: reviewUrl.optional(),
     areas: z
-      .array(z.string().refine(k => MARKET_AREAS.some(a => a.key === k), "Unknown area."))
-      .max(MAX_AGENT_AREAS, `Pick up to ${MAX_AGENT_AREAS} areas.`)
+      .array(z.string().refine(k => isMarketArea(k) || isIllinoisZip(k), "Choose a listed area or a 5-digit Illinois ZIP code."))
+      .max(MAX_AGENT_AREAS, `Pick up to ${MAX_AGENT_AREAS} areas and ZIP codes.`)
       .transform(a => [...new Set(a)])
       .optional(),
   })

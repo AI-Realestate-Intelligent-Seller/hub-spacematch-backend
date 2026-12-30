@@ -8,11 +8,14 @@ import { runMondayReminders, runSellerWeekly, runTuesdayNudge } from "../modules
 import { syncUnlinkedListings } from "../modules/listings/listing.lofty.js";
 import { refreshYoutube } from "../modules/listings/listing.youtube.js";
 import { queueZillowChecks } from "../modules/listings/listing.zillow.js";
+import { scanHomesEmails } from "../modules/listings/listing.homes-mail.js";
 import { scanZillowReports } from "../modules/listings/listing.zillow-mail.js";
 import { scanShowingTime } from "../modules/listings/listing.showingtime-mail.js";
 import { mondayEmail } from "../modules/team/adoption.service.js";
 import { refreshAll as refreshLoftyToday } from "../modules/today/today.service.js";
 import { afternoon as followUpsAfternoon, morning as followUpsMorning } from "../modules/today/today.reminders.js";
+import { refreshAll as refreshDailyClients } from "../modules/daily-clients/daily-client.service.js";
+import { pull as pullHotSheet } from "../modules/hot-sheets/hot-sheet.service.js";
 import { sync as syncNewLeads } from "../modules/new-leads/new-leads.service.js";
 import { checkAll as checkGrowthScores, monthlyEmail as growthMonthlyEmail } from "../modules/growth-score/growth-score.service.js";
 import { weeklyMail as growthPlanMonday } from "../modules/learning/learning.growth.js";
@@ -25,6 +28,7 @@ import { syncOpenTasks } from "../modules/coding/coding.service.js";
 import { syncSlackThreads } from "../modules/slack/slack.flow.js";
 import { run as runMorningReport } from "../modules/morning-report/morning-report.service.js";
 import { refreshAll as refreshRentalAvailability } from "../modules/rental-inventory/rental-inventory.service.js";
+import { dailyTicks as launchStepTicks } from "../modules/launch-desk/launch-desk.service.js";
 import { jobHandlers } from "./handlers.js";
 
 export const TASKS: Record<string, () => Promise<unknown>> = {
@@ -51,6 +55,13 @@ export const TASKS: Record<string, () => Promise<unknown>> = {
   "lofty-sync-unlinked": () => syncUnlinkedListings(),
   /** ~6am, 11am, 4pm Chicago (vercel.json): rebuild every agent's Home "Today" from Lofty (read-only). */
   "lofty-today": () => refreshLoftyToday(),
+  /** Every 15 min, 6am to noon Chicago: each agent's Lofty buyers and today's 3 past clients (read-only). Agents already
+   *  done today are skipped, so the later runs only retry the ones that failed. */
+  "daily-clients": () => refreshDailyClients(),
+  /** Every 30 min, 6am to noon Chicago: yesterday's MLS changes, once a day. Skipped until MLS Grid is connected. */
+  "hot-sheet": () => pullHotSheet(),
+  /** Daily ~6:15am Chicago: Day-7, Day-14 and Open house launch steps check themselves off by date. */
+  "launch-steps": () => launchStepTicks(),
   /** ~8am Chicago, after the 6am Today refresh: each agent's follow-ups due/overdue + team summary (FOLLOWUP_REMINDERS). */
   "followups-morning": () => followUpsMorning(),
   /** ~5pm Chicago, after the 4pm refresh: follow-ups due today still open in Lofty (FOLLOWUP_REMINDERS). */
@@ -79,6 +90,8 @@ export const TASKS: Record<string, () => Promise<unknown>> = {
   },
   /** Twice daily (~8:30am + 1:30pm Chicago): read forwarded Zillow "Daily Listing Report" emails into listings' numbers. */
   "zillow-reports": () => scanZillowReports(),
+  /** Twice daily (~8:35am + 1:35pm Chicago): Homes.com's listing emails → link, Live/Popular/Hot tags, seller update. */
+  "homes-emails": () => scanHomesEmails(),
   /** Every 2 hours: file forwarded ShowingTime emails (showings, cancellations, feedback) on their listings. */
   "showingtime-scan": () => scanShowingTime(),
   /** Every 10 minutes: Peak Presence lead / appointment emails in the reports mailbox → Lead Desk "To vet". */

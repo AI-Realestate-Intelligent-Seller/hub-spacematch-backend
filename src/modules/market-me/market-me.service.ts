@@ -1,5 +1,5 @@
 // Market myself rules (was convex/marketMe.ts: settings, Google review requests, market update kit).
-import { TEAM_REVIEW_URL } from "../../shared/market-defs.js";
+import { isMarketArea, TEAM_REVIEW_URL } from "../../shared/market-defs.js";
 import type { AuthUser } from "../../types/auth.js";
 import { randomString } from "../../utils/id.js";
 import { enqueueMany } from "../jobs/job.service.js";
@@ -41,6 +41,10 @@ export async function saveSettings(actor: AuthUser, a: SettingsInput) {
   });
   return getSettings(actor);
 }
+
+/** Areas picked for the hot sheet (hot-sheets module). */
+export const areasOf = async (email: string) => (await repo.findSettings(email.toLowerCase()))?.areas ?? [];
+export const allPickedAreas = async () => [...new Set((await repo.listSettings()).flatMap(r => r.areas))];
 
 // ---------- Google review requests ----------
 
@@ -142,7 +146,7 @@ export async function marketKit(actor: AuthUser) {
   const settings = await repo.findSettings(emailOf(actor));
   const me = emailOf(actor);
   const areas = await Promise.all(
-    (settings?.areas ?? []).map(async area => {
+    (settings?.areas ?? []).filter(isMarketArea).map(async area => {
       const rows = await repo.recentStats(area);
       return {
         area,

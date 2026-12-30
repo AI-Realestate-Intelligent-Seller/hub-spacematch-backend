@@ -38,6 +38,8 @@
     "broll:import": "tsx src/cli/import-broll.ts",
     "training:import": "tsx src/cli/import-training-files.ts",
     "test:reels": "node --import tsx --test tests/reels/*.test.ts",
+    "test:hand-deliver": "tsx --test tests/mailers/hand-deliver.test.ts",
+    "test:homes": "tsx --test tests/listings/homes.test.ts",
     "test:zillow": "tsx --test tests/listings/zillow.test.ts",
     "test:showingtime": "tsx --test tests/listings/showingtime.test.ts",
     "test:seller-lists": "tsx --test tests/seller-lists/*.test.ts tests/lob-connections/*.test.ts",
@@ -50,6 +52,8 @@
     "test:documents": "tsx --test tests/documents/*.test.ts",
     "test:drive": "tsx --test tests/drive/*.test.ts",
     "test:kohda-connect": "node kohda-pack/build.mjs --check && tsx --test tests/kohda-connect/*.test.ts",
+    "test:launch-desk": "tsx --test tests/launch-desk/*.test.ts",
+    "test:daily-tools": "tsx --test tests/daily-tools/*.test.ts",
     "test:users": "tsx --test tests/users/*.test.ts",
     "test:assistant-audio": "tsx --test tests/assistant/*.test.ts"
   },

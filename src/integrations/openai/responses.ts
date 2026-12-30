@@ -12,7 +12,8 @@ const API = "https://api.openai.com/v1/responses";
 export type ResponseRequest = {
   model: string;
   instructions: string;
-  input: string;
+  /** The question, or message items when it comes with files or images. */
+  input: string | object[];
   /** e.g. [{ type: "web_search", user_location: {...} }] */
   tools?: object[];
   reasoning?: "minimal" | "low" | "medium" | "high";

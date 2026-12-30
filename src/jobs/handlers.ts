@@ -16,6 +16,7 @@ import { retryReelsAction, syncListingJob } from "../modules/listing-social/list
 import { notifyFeedbackToReview, sendPlanApprovedMail } from "../modules/listings/listing.service.js";
 import { autoQueue as autoQueuePlan, JOB_PLAN_AUTO } from "../modules/listing-plans/listing-plan.service.js";
 import { syncListingSeller } from "../modules/listings/listing.lofty.js";
+import { JOB_READY_FOR_MLS, mailReadyForMls } from "../modules/launch-desk/launch-desk.service.js";
 import { refreshYoutube } from "../modules/listings/listing.youtube.js";
 import { JOB_ZILLOW_ROLLUP, rollupListing } from "../modules/listings/listing.zillow-mail.js";
 
@@ -39,6 +40,8 @@ export const jobHandlers: Record<string, JobHandler> = {
   "reels.remove": p => retryReelsAction("remove", str(p.propertyId)),
   // A listing's video links changed (or it was created): sync them to the Reels service and copy views.
   "reels.refresh": p => syncListingJob(str(p.listingId)),
+  // Launch desk: photos are in and the copy is approved, so the office can enter the home in MLS.
+  [JOB_READY_FOR_MLS]: p => mailReadyForMls(str(p.listingId)),
   // Emails queued by earlier code (now sent straight away; kept for jobs already in the table).
   "listingMail.planApproved": p => sendPlanApprovedMail(str(p.listingId), Array.isArray(p.titles) ? p.titles.map(String) : []),
   "listingMail.feedbackToReview": p => notifyFeedbackToReview(str(p.listingId)),

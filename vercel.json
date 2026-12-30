@@ -46,6 +46,14 @@
       "schedule": "30 18 * * *"
     },
     {
+      "path": "/api/v1/cron/homes-emails",
+      "schedule": "35 13 * * *"
+    },
+    {
+      "path": "/api/v1/cron/homes-emails",
+      "schedule": "35 18 * * *"
+    },
+    {
       "path": "/api/v1/cron/zillow-pages",
       "schedule": "0 14 * * 1,4"
     },
@@ -68,6 +76,18 @@
     {
       "path": "/api/v1/cron/lofty-today",
       "schedule": "0 21 * * *"
+    },
+    {
+      "path": "/api/v1/cron/daily-clients",
+      "schedule": "10,25,40,55 11-17 * * *"
+    },
+    {
+      "path": "/api/v1/cron/launch-steps",
+      "schedule": "15 12 * * *"
+    },
+    {
+      "path": "/api/v1/cron/hot-sheet",
+      "schedule": "3,33 11-17 * * *"
     },
     {
       "path": "/api/v1/cron/followups-morning",

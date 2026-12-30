@@ -10,6 +10,7 @@ import type { MailCampaign } from "./mailer.model.js";
 
 export const CARD_PRICE = 1.16; // print + postage + the done-for-you build, per card (Michael 2026-11-02)
 export const DESIGN_TITLES: Record<string, string> = {
+  justlisted: "Just listed",
   staging: "Same home, sells like a different one",
   value: "Your home has a number",
   launch: "Most homes get listed. Ours get launched.",

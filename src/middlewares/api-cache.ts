@@ -27,6 +27,7 @@ type Pending = Policy & { checked?: boolean };
 const NEVER: RegExp[] = [
   /^\/(health|cron|auth|cma-worker|invites|view-as)(\/|$)/, // status checks, scheduled tasks, sign-in, worker (key auth), invite links, view-as end
   /^\/users\/[^/]+\/view-as$/, // who viewed an account: always current
+  /^\/listings\/[^/]+\/hand-deliver(\/|$)/, // owner names, and scans change outside the listing
   /^\/public\/mailers\//, // QR landing: every open records a scan
   /^\/public\/login-domains$/, // admins change it in Settings: always current
   /^\/(drive\/(connect|callback|picker)|google-mail\/callback|dotloop\/(connect|callback))$/, // OAuth hand-offs and tokens
@@ -72,32 +73,33 @@ const LIVE: RegExp[] = [
 /** Signed-in GETs: seconds per resource (first path segment). Anything not listed: DEFAULT_TTL. */
 const DEFAULT_TTL = 30;
 const TTL: Record<string, number> = {
-  listings: 20, "open-houses": 30, "ad-orders": 20, forms: 15,
+  listings: 20, "launch-desk": 20, "open-houses": 30, "ad-orders": 20, forms: 15,
   users: 60, team: 30, settings: 60, vendors: 60, "commission-buildings": 60, "rental-inventory": 30, announcements: 30,
   "help-requests": 20, feedback: 30, "email-templates": 60, "market-me": 30, "past-clients": 30,
   "seller-lists": 30, mailers: 20, "reel-studio": 60, "tool-setup": 60, why: 30,
-  learning: 60, "growth-score": 60, today: 60, "new-leads": 30, fub: 30, dotloop: 30, notifications: 15, "google-mail": 30, drive: 30,
+  learning: 60, "growth-score": 60, today: 60, "daily-clients": 60, "hot-sheet": 60, "new-leads": 30, fub: 30, dotloop: 30, notifications: 15, "google-mail": 30, drive: 30,
 };
 const STATIC = /^\/reel-studio\/music$/; // built-in list
 
 /** A write to the key resource also changes what these scopes show. "*" = everything. */
 const AFFECTS: Record<string, readonly string[]> = {
   users: ["*"], team: ["*"], settings: ["*"], invites: ["*"], // names, photos, roles show everywhere (an invite link can create a user)
-  listings: ["open-houses", "ad-orders", "cma", "cma-reports", "today", "market-me", "growth-score", "team"],
-  "open-houses": ["listings", "learning"], // hosting an open house auto-checks a 90-day plan task
-  "ad-orders": ["listings"],
+  listings: ["mailers", "open-houses", "ad-orders", "cma", "cma-reports", "today", "market-me", "growth-score", "team", "launch-desk"],
+  "open-houses": ["listings", "learning", "launch-desk"], // hosting an open house auto-checks a 90-day plan task
+  "ad-orders": ["listings", "launch-desk"],
   forms: ["listings", "new-leads", "today", "team", "growth-score", "help-requests", "open-houses"],
   cma: ["listings", "cma-reports", "today"],
   "cma-worker": ["cma", "listings", "today", "new-leads"],
   "cma-reports": ["cma", "listings"],
   portal: ["listings", "market-me"],
   "help-requests": ["today"],
-  "market-me": ["listings", "learning"], // review requests and areas auto-check 90-day plan tasks
+  "market-me": ["listings", "learning", "hot-sheet"], // review requests and areas auto-check 90-day plan tasks
   "past-clients": ["today"],
   desk: ["today"],
   mailers: ["seller-lists"],
   "seller-lists": ["mailers"],
   "lob-connection": ["mailers", "seller-lists"], // whose Lob mails the cards, and who is billed
+  "hot-sheet": ["mailers"], // a postcard draft
   drive: ["reel-studio"],
   "tool-setup": ["team", "growth-score"],
   "growth-score": ["learning"], // saved profile links auto-check 90-day plan tasks

@@ -11,11 +11,15 @@ const timestamps = {
     .$onUpdate(() => new Date()),
 };
 
-export type LaunchStepState = { key: string; done: boolean; doneAt?: string; note?: string };
+/** byHand: someone un-ticked it, so the daily date-based ticks leave it alone. */
+export type LaunchStepState = { key: string; done: boolean; doneAt?: string; note?: string; byHand?: boolean };
+/** Listing copy (launch-desk module). approvedAt is cleared when the words change. */
+export type ListingCopy = { remarks?: string; tan?: string; caption?: string; draftedAt?: string; approvedAt?: string; approvedBy?: string };
 export type ListingLinks = {
   zillow?: string;
   redfin?: string; // the home's Redfin page (CMA portal data)
   realtor?: string; // the home's Realtor.com page (CMA portal data)
+  homes?: string; // the home's Homes.com page (typed, or from Homes.com's emails)
   website?: string;
   reel?: string;
   tour?: string;
@@ -46,6 +50,8 @@ export type ZillowFacts = {
   priceHistory?: { date: string; event: string; price?: number }[];
 };
 export type ZillowConnect = { at: string; state: "queued" | "running" | ZillowCheck["result"]; message: string; attempt?: number; attempts?: number };
+/** Homes.com tags, from its emails (listing.homes-mail.ts). Times are ISO; the link itself is links.homes. */
+export type HomesPage = { propertyId: string; liveAt?: string; popularAt?: string; hotAt?: string; lastEmailAt: string };
 export type ReelAuto = { mediaId: string; permalink: string; views: number; matchedBy: string; checkedAt: string };
 export type CoAgent = { email: string; name: string };
 export type YoutubeAuto = { videoId: string; url: string; title: string; views: number; matchedBy: string; checkedAt: string };
@@ -73,12 +79,21 @@ export const listings = pgTable(
     links: jsonb().$type<ListingLinks>().notNull().default({}),
     liveDate: date({ mode: "string" }), // YYYY-MM-DD, for days on market
     zillowPage: jsonb().$type<ZillowPage>(),
+    homesPage: jsonb().$type<HomesPage>(),
     loftyLeadId: text(),
     loftyError: text(),
     loftyAt: timestamp({ withTimezone: true }),
     reelAuto: jsonb().$type<ReelAuto>(),
     ytAuto: jsonb().$type<YoutubeAuto>(),
     weeklyEmail: boolean().notNull().default(false),
+    // Launch desk (launch-desk module): what the office needs to enter the home in MLS and Top Agent Network (TAN).
+    mlsStatus: text(), // Private | Active, as entered in MLS
+    tanAt: timestamp({ withTimezone: true }), // added to Top Agent Network
+    tanBy: text(),
+    mediaLink: text(), // the photographer's delivery link
+    facts: jsonb().$type<Record<string, string>>().notNull().default({}), // FACT_FIELDS
+    copy: jsonb().$type<ListingCopy>().notNull().default({}),
+    officeNotifiedAt: timestamp({ withTimezone: true }), // "ready for MLS" email queued (once)
     sellerLastSeenAt: timestamp({ withTimezone: true }),
     ...timestamps,
   },
@@ -107,7 +122,7 @@ export const listingEvents = pgTable(
     rating: text(),
     when: text(),
     agentOnly: text(), // e.g. buyer's agent; never sent to sellers
-    source: text().notNull(), // agent | showingtime | seller
+    source: text().notNull(), // agent | showingtime | seller | homes
     externalId: text(),
     ...timestamps,
   },
@@ -138,6 +153,8 @@ export const listingMetrics = pgTable(
     tiktokViews: integer(),
     fbViews: integer(),
     youtubeViews: integer(),
+    homesViews: integer(), // Homes.com totals so far, typed from its member dashboard
+    homesFavorites: integer(),
     auto: text().array().notNull().default([]), // fields filled by code: "zillow" | "reel" | "youtube"
     zillowDays: integer(),
     enteredByEmail: text().notNull(), // "auto" when only code has written the row
@@ -197,6 +214,22 @@ export const zillowReports = pgTable(
     uniqueIndex("zillow_reports_address_day_idx").on(t.addressKey, t.day),
     index("zillow_reports_external_idx").on(t.externalId),
   ],
+).enableRLS();
+
+/** Homes.com emails already read (listing.homes-mail.ts), so each is put on its listing once. */
+export const homesEmails = pgTable(
+  "homes_emails",
+  {
+    id: text().primaryKey(),
+    externalId: text().notNull(), // "imap:<Message-ID>"
+    kind: text().notNull(), // live | popular | hot | tour | other
+    listingId: text().references(() => listings.id, { onDelete: "set null" }),
+    status: text().notNull(), // matched | unmatched (tried again while the scan still sees it)
+    note: text().notNull(), // how it matched, or what the email said
+    at: timestamp({ withTimezone: true }).notNull(),
+    ...timestamps,
+  },
+  t => [uniqueIndex("homes_emails_external_idx").on(t.externalId)],
 ).enableRLS();
 
 export type ListingRow = typeof listings.$inferSelect;

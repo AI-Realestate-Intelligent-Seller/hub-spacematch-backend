@@ -4,6 +4,7 @@
 import { openReportStatuses } from "../cma-builder/cma-builder.repository.js";
 import { formatFreeAddress, isUsState } from "../../shared/address.js";
 import { diffListing, recordListingChanges } from "../morning-report/morning-report.changes.js";
+import { homesProperty } from "../../shared/homes-parse.js";
 import { addressKey, LAUNCH_STEPS, weekOf } from "../../shared/launch-steps.js";
 import type { AuthUser } from "../../types/auth.js";
 import { badRequest, forbidden, notFound } from "../../utils/http-error.js";
@@ -19,6 +20,7 @@ import { type DigestRow, mailAddedToListing, mailFeedbackToReview, mailMondayRem
 import type { LaunchStepState, ListingEventRow, ListingLinks, ListingMetricRow, ListingRow, ListingSuggestionRow } from "./listing.model.js";
 import { syncListingSeller } from "./listing.lofty.js";
 import { JOB_ZILLOW_CHECK, JOB_ZILLOW_CONNECT, pasteZillow, setZillowConnect } from "./listing.zillow.js";
+import { homesTag } from "./listing.homes-mail.js";
 import { forwardingCode, zillowReportsFor } from "./listing.zillow-mail.js";
 import * as repo from "./listing.repository.js";
 import { computeRules, daysOn, type RuleInput } from "./listing.rules.js";
@@ -31,6 +33,10 @@ import type {
   UpdateSuggestionInput,
 } from "./listing.validation.js";
 import { can } from "../../shared/permissions.js";
+import { chicagoDay } from "../../shared/chicago.js";
+import { config } from "../../config/index.js";
+import { deletePrefix } from "../../integrations/storage/storage.client.js";
+import { logger } from "../../utils/logger.js";
 
 // ---------- Helpers ----------
 
@@ -87,12 +93,19 @@ function toListing(l: ListingRow) {
     links: l.links,
     liveDate: l.liveDate,
     zillowPage: l.zillowPage,
+    homesPage: l.homesPage,
     loftyLeadId: l.loftyLeadId,
     loftyError: l.loftyError,
     loftyAt: l.loftyAt,
     reelAuto: l.reelAuto,
     ytAuto: l.ytAuto,
     weeklyEmail: l.weeklyEmail,
+    mlsStatus: l.mlsStatus,
+    tanAt: l.tanAt,
+    tanBy: l.tanBy,
+    mediaLink: l.mediaLink,
+    facts: l.facts,
+    copy: l.copy,
     sellerLastSeenAt: l.sellerLastSeenAt,
     createdAt: l.createdAt,
     updatedAt: l.updatedAt,
@@ -111,6 +124,8 @@ const metricNumbers = (m: ListingMetricRow) => ({
   tiktokViews: m.tiktokViews,
   fbViews: m.fbViews,
   youtubeViews: m.youtubeViews,
+  homesViews: m.homesViews,
+  homesFavorites: m.homesFavorites,
 });
 
 const showingCount = (ev: Pick<ListingEventRow, "kind">[]) =>
@@ -329,6 +344,7 @@ export async function updateListing(actor: AuthUser, id: string, a: UpdateListin
     p.addressKey = addressKey(a.address);
   }
   if (a.mlsNumber !== undefined) p.mlsNumber = a.mlsNumber;
+  if (a.mlsNumber !== undefined && a.mlsNumber !== l.mlsNumber) p.mlsStatus = null; // a different MLS entry: its status isn't known yet
   if (a.priceCents !== undefined) {
     if (a.priceCents !== null && l.priceCents !== null && a.priceCents !== l.priceCents) {
       await repo.insertEvent({ listingId: id, kind: "price", status: "published", title: `Price updated to ${formatCents(a.priceCents)}`, source: "agent" });
@@ -356,6 +372,8 @@ export async function updateListing(actor: AuthUser, id: string, a: UpdateListin
       else links[k] = v;
     }
     p.links = links;
+    // Another home's link (or none): the old Homes.com tags don't belong to it.
+    if (links.homes !== l.links.homes && l.homesPage?.propertyId && homesProperty(links.homes ?? "")?.id !== l.homesPage.propertyId) p.homesPage = null;
   }
 
   // Seller email/phone changed → a different person: drop the old Lofty link and look up again.
@@ -370,7 +388,7 @@ export async function updateListing(actor: AuthUser, id: string, a: UpdateListin
   if (linkCleared("youtube") && l.ytAuto) p.ytAuto = null;
 
   const changes = diffListing(l, p);
-  const updated = (await repo.updateListing(id, p))!;
+  let updated = (await repo.updateListing(id, p))!;
   await recordListingChanges(id, changes, "agent", actor.email);
   // Closed/Withdrawn archives the listing's social videos in the Reels service; back on market restores them.
   if (p.status !== undefined && p.status !== l.status) await onListingStatus(id, l.status, p.status);
@@ -384,6 +402,13 @@ export async function updateListing(actor: AuthUser, id: string, a: UpdateListin
   if (changed("youtube") || addressMoved) jobs.push({ kind: "youtube.refresh", payload: { listingId: id } });
   if (contactChanged && (updated.sellerEmail || updated.sellerPhone)) jobs.push({ kind: "lofty.syncListingSeller", payload: { listingId: id } });
   await enqueueMany(jobs);
+
+  // A new website or Reel link checks its launch step off.
+  const ticks = [
+    changed("website") && p.links?.website && (await tickLaunchStep(id, "landing", "Property website live", { byEmail: actor.email })),
+    changed("reel") && p.links?.reel && (await tickLaunchStep(id, "reel", "Reel on Instagram", { byEmail: actor.email })),
+  ];
+  if (ticks.some(Boolean)) updated = (await repo.findListingById(id))!;
 
   return toListing(updated);
 }
@@ -445,31 +470,30 @@ export async function removeListing(actor: AuthUser, id: string) {
   await mine(actor, id);
   await onListingDeleted(id); // frees its videos in the Reels service
   await repo.deleteListing(id);
+  // Its uploaded photos and videos (launch-desk module). The listing is gone either way.
+  if (config.storage.isConfigured) await deletePrefix(`listing-media/${id}/`).catch(e => logger.warn("listing: media files not deleted", { listingId: id, error: String(e).slice(0, 200) }));
   return { ok: true };
 }
 
 export async function toggleStep(actor: AuthUser, id: string, key: string, done: boolean, note?: string | null) {
-  const l = await mine(actor, id);
-  const now = new Date();
-  const steps: LaunchStepState[] = LAUNCH_STEPS.map(def => {
-    const s = l.steps.find(x => x.key === def.key) ?? { key: def.key, done: false };
-    if (def.key !== key) return s;
-    const next: LaunchStepState = { key, done };
-    if (done) next.doneAt = now.toISOString();
-    const n = note !== undefined ? note : s.note;
-    if (n) next.note = n;
-    return next;
-  });
-  const p: Parameters<typeof repo.updateListing>[1] = { steps };
-  if (key === "comingSoon" && done && l.status === "Preparing") p.status = "Coming soon";
-  if (key === "mls" && done) {
-    if (!l.liveDate) p.liveDate = new Date(now.getTime() - 5 * 36e5).toISOString().slice(0, 10); // Chicago date
-    if (l.status === "Preparing" || l.status === "Coming soon") p.status = "Active";
-  }
-  const updated = (await repo.updateListing(id, p))!;
-  await recordListingChanges(id, diffListing(l, p), "agent", actor.email);
-  if (p.status && p.status !== l.status) await onListingStatus(id, l.status, p.status);
-  return toListing(updated);
+  await mine(actor, id);
+  const r = await repo.changeListing(id, l => ({
+    steps: LAUNCH_STEPS.map(def => {
+      const s = l.steps.find(x => x.key === def.key) ?? { key: def.key, done: false };
+      if (def.key !== key) return s;
+      const next: LaunchStepState = { key, done };
+      if (done) next.doneAt = new Date().toISOString();
+      else if (s.done || s.byHand) next.byHand = true;
+      const n = note !== undefined ? note : s.note;
+      if (n) next.note = n;
+      return next;
+    }),
+    ...(done ? stepEffects(l, key) : {}),
+  }));
+  if (!r) throw notFound("Listing not found.");
+  await recordListingChanges(id, diffListing(r.before, r.patch), "agent", actor.email);
+  if (r.after.status !== r.before.status) await onListingStatus(id, r.before.status, r.after.status);
+  return toListing(r.after);
 }
 
 export async function saveMetrics(actor: AuthUser, id: string, wk: string, input: SaveMetricsInput) {
@@ -497,6 +521,9 @@ export async function saveMetrics(actor: AuthUser, id: string, wk: string, input
   if (auto.includes("youtube")) values.youtubeViews = cur?.youtubeViews ?? null;
   if (auto.includes("tiktok")) values.tiktokViews = cur?.tiktokViews ?? null;
   if (auto.includes("facebook")) values.fbViews = cur?.fbViews ?? null;
+  // Left out (an older app or Kohda) = unchanged.
+  if (n.homesViews === undefined) values.homesViews = cur?.homesViews ?? null;
+  if (n.homesFavorites === undefined) values.homesFavorites = cur?.homesFavorites ?? null;
   await repo.upsertMetric(id, wk, { ...values, auto, zillowDays: auto.length ? (cur?.zillowDays ?? null) : null, enteredByEmail: actor.email.toLowerCase() });
   await repo.touchListing(id);
   return { metrics: await repo.listMetrics(id) };
@@ -769,6 +796,7 @@ export async function portal(token: string) {
       .filter(r => r.status === "published")
       .map(r => ({ id: r.id, title: r.title, why: r.why, action: r.action, approvedAt: r.approvedAt })),
     zillowTotals: l.zillowPage?.views != null ? { views: l.zillowPage.views, saves: l.zillowPage.saves ?? 0 } : null,
+    homesTag: homesTag(l.homesPage),
     updatedAt: lastActivity,
   };
 }
@@ -853,13 +881,47 @@ export async function marketingActivity(listingId: string) {
   };
 }
 
-/** Ticks a launch step (e.g. "ads" when an ad order goes live). No-op if already done. */
-export async function tickLaunchStep(listingId: string, key: string) {
-  const l = await repo.findListingById(listingId);
-  if (!l || l.steps.find(s => s.key === key)?.done) return;
-  const now = new Date().toISOString();
-  await repo.updateListing(listingId, { steps: l.steps.map(s => (s.key === key ? { ...s, done: true, doneAt: now } : s)) });
+/**
+ * A launch step ticks itself from something that happened in the Hub (photos in, copy approved, MLS active, an ad
+ * live, seven days on the market). Never un-ticks. False when nothing changed. `daily`: a date-based tick, which leaves
+ * a step alone once a person has un-ticked it.
+ */
+export async function tickLaunchStep(listingId: string, key: string, note?: string, opts: { byEmail?: string; daily?: boolean } = {}): Promise<boolean> {
+  const r = await repo.changeListing(listingId, l => {
+    const s = l.steps.find(x => x.key === key) ?? { key, done: false };
+    if (s.done || (opts.daily && s.byHand)) return undefined;
+    const done: LaunchStepState = { key, done: true, doneAt: new Date().toISOString(), ...(s.note || note ? { note: s.note ?? note!.slice(0, 300) } : {}) };
+    return { steps: LAUNCH_STEPS.map(d => (d.key === key ? done : l.steps.find(x => x.key === d.key) ?? { key: d.key, done: false })), ...stepEffects(l, key) };
+  });
+  if (!r) return false;
+  await recordListingChanges(listingId, diffListing(r.before, r.patch), "agent", opts.byEmail);
+  if (r.after.status !== r.before.status) await onListingStatus(listingId, r.before.status, r.after.status);
+  return true;
 }
+
+/** What else a finished step means: Coming Soon and Live on MLS move the listing's status (and set the live date). */
+function stepEffects(l: ListingRow, key: string): { status?: string; liveDate?: string } {
+  if (key === "comingSoon" && l.status === "Preparing") return { status: "Coming soon" };
+  if (key !== "mls") return {};
+  return { ...(l.liveDate ? {} : { liveDate: chicagoDay() }), ...(l.status === "Preparing" || l.status === "Coming soon" ? { status: "Active" } : {}) };
+}
+
+/** For the Launch desk: the listing team, or the office (listings.manage) entering it in MLS. Everyone else: not found. */
+export async function launchListing(actor: AuthUser, id: string) {
+  const l = await repo.findListingById(id);
+  const onTeam = !!l && onListingTeam(l, actor.email);
+  if (!l || !(onTeam || isStaff(actor))) throw notFound("Listing not found.");
+  return { listing: l, onTeam };
+}
+
+/** For the Launch desk: change its own columns (and the MLS #), logged like any other listing edit. */
+export async function changeLaunch(id: string, change: Parameters<typeof repo.changeListing>[1], byEmail?: string) {
+  const r = await repo.changeListing(id, change);
+  if (r) await recordListingChanges(id, diffListing(r.before, r.patch), "agent", byEmail);
+  return r;
+}
+
+export const openListings = () => repo.listOpen();
 
 /** Saves the social video links (Instagram = the "Instagram Reel" link in Details). null clears one. */
 export async function setSocialLinks(listingId: string, links: { reel: string | null; youtube: string | null; tiktok: string | null; facebook: string | null }) {
@@ -870,7 +932,9 @@ export async function setSocialLinks(listingId: string, links: { reel: string | 
     if (v) next[k] = v;
     else delete next[k];
   }
-  return (await repo.updateListing(listingId, { links: next }))!;
+  const saved = (await repo.updateListing(listingId, { links: next }))!;
+  if (next.reel && next.reel !== l.links.reel) await tickLaunchStep(listingId, "reel", "Reel on Instagram");
+  return saved;
 }
 
 const SOCIAL_FIELDS = { reel: "reelViews", youtube: "youtubeViews", tiktok: "tiktokViews", facebook: "fbViews" } as const;
@@ -880,7 +944,7 @@ export async function applySocialViews(listingId: string, views: Partial<Record<
   const wk = weekOf(Date.now());
   const cur = await repo.findMetric(listingId, wk);
   const values: Record<string, number | null> = {};
-  for (const k of [...(Object.keys(SOCIAL_FIELDS) as (keyof typeof SOCIAL_FIELDS)[]), "zillowViews", "zillowSaves", "mlsSaved", "mlsMaybe", "mlsNotInterested", "adViews", "adClicks"]) {
+  for (const k of [...(Object.keys(SOCIAL_FIELDS) as (keyof typeof SOCIAL_FIELDS)[]), "zillowViews", "zillowSaves", "mlsSaved", "mlsMaybe", "mlsNotInterested", "adViews", "adClicks", "homesViews", "homesFavorites"]) {
     const field = (k in SOCIAL_FIELDS ? SOCIAL_FIELDS[k as keyof typeof SOCIAL_FIELDS] : k) as keyof ListingMetricRow;
     values[field] = (cur?.[field] as number | null | undefined) ?? null;
   }
@@ -925,6 +989,7 @@ async function digest(): Promise<DigestRow[]> {
     rows.map(async l => {
       const [m, ev] = await Promise.all([repo.listMetrics(l.id), repo.listEvents(l.id)]);
       const last = m.find(x => x.weekOf === prev) ?? [...m].sort((a, b) => b.weekOf.localeCompare(a.weekOf))[0] ?? null;
+      const homes = [...m].reverse().find(x => x.homesViews != null || x.homesFavorites != null); // totals so far: the newest typed
       return {
         id: l.id,
         address: formatFreeAddress(l.address),
@@ -940,6 +1005,8 @@ async function digest(): Promise<DigestRow[]> {
         stepsDone: l.steps.filter(s => s.done).length,
         stepsTotal: l.steps.length,
         last: last ? { zillowViews: last.zillowViews, zillowSaves: last.zillowSaves, zillowEstimated: last.auto.includes("zillow-estimate"), mlsSaved: last.mlsSaved, mlsMaybe: last.mlsMaybe, mlsNotInterested: last.mlsNotInterested, adViews: last.adViews } : null,
+        homes: homes ? { views: homes.homesViews, favorites: homes.homesFavorites } : null,
+        homesTag: homesTag(l.homesPage)?.name ?? null,
       };
     }),
   );
@@ -961,3 +1028,9 @@ export async function runSellerWeekly() {
   const withCma = await Promise.all(rows.map(async r => (r.weeklyEmail && r.sellerEmail ? { ...r, cma: await publishedSummary(r.id).catch(() => null) } : r)));
   return mailSellerWeekly(withCma);
 }
+
+/** One listing for another module, with no access check: the caller checks. */
+export const listingById = (id: string) => repo.findListingById(id);
+
+/** The listings a person is on (listing agent or co-listing agent), newest first. */
+export const teamListings = (actor: AuthUser) => repo.listListings({ agentEmail: actor.email });

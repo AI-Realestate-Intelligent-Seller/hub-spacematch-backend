@@ -230,6 +230,14 @@ export const config = {
       return Boolean(env.LOFTY_API_KEY);
     },
   },
+  mlsGrid: {
+    token: env.MLS_GRID_TOKEN,
+    url: env.MLS_GRID_URL.replace(/\/+$/, ""),
+    system: env.MLS_GRID_SYSTEM,
+    get isConfigured() {
+      return Boolean(env.MLS_GRID_TOKEN);
+    },
+  },
 
   growth: {
     emails: env.GROWTH_EMAILS === "on",

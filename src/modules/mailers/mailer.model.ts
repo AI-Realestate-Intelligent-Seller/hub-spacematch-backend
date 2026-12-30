@@ -12,6 +12,9 @@ export const mailCampaigns = pgTable(
   {
     id: text().primaryKey(),
     orderId: text(), // seller_list_orders.id for "Mail it for me"
+    listingId: text(), // listings.id for hand-deliver cards (hand-deliver.service.ts): printed and walked, never mailed
+    handMiles: real(), // length of the walking route
+    printedAt: timestamp({ withTimezone: true }), // the hand-deliver print file was downloaded
     drop: integer(), // which card of the order (1, 2, 3 for a series)
     name: text().notNull(),
     design: text().notNull(),
@@ -52,7 +55,7 @@ export const mailCampaigns = pgTable(
       .defaultNow()
       .$onUpdate(() => new Date()),
   },
-  t => [uniqueIndex("mail_campaigns_wp_code_idx").on(t.wpCode), index("mail_campaigns_order_idx").on(t.orderId, t.drop), index("mail_campaigns_agent_idx").on(t.agentEmail, t.createdAt)],
+  t => [uniqueIndex("mail_campaigns_wp_code_idx").on(t.wpCode), uniqueIndex("mail_campaigns_listing_design_idx").on(t.listingId, t.design), index("mail_campaigns_order_idx").on(t.orderId, t.drop), index("mail_campaigns_agent_idx").on(t.agentEmail, t.createdAt)],
 ).enableRLS();
 
 export const mailHouseholds = pgTable(
@@ -71,6 +74,7 @@ export const mailHouseholds = pgTable(
     mailZip: text().notNull(),
     propAddr: text().notNull(),
     propShort: text().notNull(),
+    stop: integer(), // place in the walking route (hand-deliver)
     scans: integer().notNull().default(0),
     firstScanAt: timestamp({ withTimezone: true }),
     lastScanAt: timestamp({ withTimezone: true }),

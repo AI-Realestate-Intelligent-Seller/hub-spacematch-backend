@@ -124,6 +124,7 @@ mailersRoutes.post("/:id/actions", async (req, res) => {
     if (!c) throw notFound("Mailing not found.");
     if (u.role === "guest") throw forbidden();
     if (c.orderId) throw conflict("Manage this mailing through Seller Lists.");
+    if (c.listingId) throw conflict("These cards are delivered by hand. Print them from the listing.");
     const save = (patch: Partial<MailCampaign>) => tx.update(mailCampaigns).set(patch).where(eq(mailCampaigns.id, id));
     const queue = (kind: string, extra: Record<string, unknown> = {}) => enqueue(kind, { campaignId: id, ...extra }, new Date(), tx);
     switch (a.action) {

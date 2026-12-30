@@ -138,3 +138,6 @@ export async function markRunningFromOrder(listingId: string) {
   if (cur && cur.status !== "not_started") return;
   await repo.upsertAd(listingId, "meta", { status: "running", startDate: new Date().toISOString().slice(0, 10), source: "manual", updatedByEmail: "ad-order" });
 }
+
+/** Campaigns per listing for the Launch status page; the caller checks access. */
+export const adsForListings = (listingIds: string[]) => repo.listAllForListings(listingIds);

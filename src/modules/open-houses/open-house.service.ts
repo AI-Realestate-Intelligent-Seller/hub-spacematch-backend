@@ -139,3 +139,9 @@ export async function removeOpenHouse(actor: AuthUser, id: string) {
   await repo.deleteOpenHouse(id);
   return { ok: true };
 }
+
+/** Listings that already had an open house (the launch step checks itself off). */
+export const heldListingIds = (before: string) => repo.heldListingIds(before);
+
+/** Open houses per listing for the Launch status page; the caller checks access. */
+export const openHousesForListings = (listingIds: string[]) => repo.listForListings(listingIds);

@@ -4,7 +4,7 @@ import { config } from "../../config/index.js";
 import { htmlToText } from "../../shared/zillow-report-parse.js";
 import { serviceUnavailable } from "../../utils/http-error.js";
 
-export type MailboxMessage = { id: string; subject: string; text: string; date: number };
+export type MailboxMessage = { id: string; from: string; subject: string; text: string; /** The raw HTML part, for its links ("" when there is none). */ html: string; date: number };
 
 export type MailboxQuery = {
   /** Gmail search (used when the host is Gmail), without the date part. */
@@ -54,7 +54,7 @@ export async function readReportsMailbox(q: MailboxQuery): Promise<{ seen: numbe
         const html = parsed.html ? htmlToText(parsed.html) : "";
         const plain = parsed.text ?? "";
         const text = q.prefer === "html" ? html || plain : plain || html;
-        messages.push({ id: h.id, subject: parsed.subject ?? "", text, date: (parsed.date ?? new Date()).getTime() });
+        messages.push({ id: h.id, from: parsed.from?.value[0]?.address ?? "", subject: parsed.subject ?? "", text, html: parsed.html || "", date: (parsed.date ?? new Date()).getTime() });
       }
     } finally {
       lock.release();

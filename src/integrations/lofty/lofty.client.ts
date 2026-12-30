@@ -38,7 +38,7 @@ export async function lofty<T = Json>(path: string): Promise<T> {
   return data as T;
 }
 
-export type LoftyMember = { id: number; email?: string; firstName?: string; lastName?: string };
+export type LoftyMember = { id: number; memberUserId?: number; phoneNumber?: string; email?: string; firstName?: string; lastName?: string };
 export type LoftyLead = { id: number; emails?: string[]; phones?: string[] };
 
 export async function members(): Promise<LoftyMember[]> {

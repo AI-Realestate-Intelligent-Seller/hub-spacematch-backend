@@ -1,9 +1,10 @@
 // All database queries for listings and their events, metrics, suggestions and the
 // ShowingTime inbox. Only the listings services call this file.
-import { and, asc, count, desc, eq, gte, inArray, or, sql, type SQL } from "drizzle-orm";
+import { and, asc, count, desc, eq, gte, inArray, notInArray, or, sql, type SQL } from "drizzle-orm";
 import { getOrm } from "../../db/client.js";
 import { newId } from "../../utils/id.js";
 import {
+  homesEmails,
   type ListingEventRow,
   type ListingMetricRow,
   type ListingRow,
@@ -73,6 +74,22 @@ export async function updateListing(id: string, patch: Partial<Omit<NewListingRo
     .where(eq(listings.id, id))
     .returning();
   return row;
+}
+
+/** Read-then-change under a row lock, so two changes at once (steps are one JSON list) can't undo each other. */
+export async function changeListing(id: string, change: (l: ListingRow) => Partial<Omit<NewListingRow, "id" | "createdAt">> | undefined) {
+  return getOrm().transaction(async tx => {
+    const [before] = await tx.select().from(listings).where(eq(listings.id, id)).for("update");
+    const patch = before && change(before);
+    if (!before || !patch) return undefined;
+    const [after] = await tx.update(listings).set({ updatedAt: new Date(), ...patch }).where(eq(listings.id, id)).returning();
+    return { before, after: after!, patch };
+  });
+}
+
+/** Every listing still in play, newest first (the office's Launch desk and the daily step ticks). */
+export async function listOpen(): Promise<ListingRow[]> {
+  return getOrm().select().from(listings).where(notInArray(listings.status, ["Closed", "Withdrawn"])).orderBy(desc(listings.createdAt)).limit(LIST_LIMIT);
 }
 
 /** Bumps updated_at (the seller page shows "updated …"). */
@@ -162,6 +179,7 @@ export async function upsertMetric(listingId: string, weekOf: string, values: Me
   const full = {
     zillowViews: null, zillowSaves: null, mlsSaved: null, mlsMaybe: null, mlsNotInterested: null,
     adViews: null, adClicks: null, reelViews: null, tiktokViews: null, fbViews: null, youtubeViews: null,
+    homesViews: null, homesFavorites: null,
     auto: [], zillowDays: null,
     ...values,
   };
@@ -260,6 +278,26 @@ export async function zillowReportsSince(addressKey: string, day: string): Promi
 
 export async function recentZillowReports(addressKey: string, limit = 14): Promise<ZillowReportRow[]> {
   return getOrm().select().from(zillowReports).where(eq(zillowReports.addressKey, addressKey)).orderBy(desc(zillowReports.day)).limit(limit);
+}
+
+// ---------- Homes.com emails ----------
+
+/** Emails already on a listing. Unmatched ones are left out, so the scan tries them again. */
+export async function matchedHomesEmails(ids: string[]): Promise<Set<string>> {
+  if (!ids.length) return new Set();
+  const rows = await getOrm().select({ externalId: homesEmails.externalId }).from(homesEmails).where(and(inArray(homesEmails.externalId, ids), eq(homesEmails.status, "matched")));
+  return new Set(rows.map(r => r.externalId));
+}
+
+export async function saveHomesEmail(values: Omit<typeof homesEmails.$inferInsert, "id">): Promise<void> {
+  const { listingId, status, note } = values;
+  await getOrm().insert(homesEmails).values({ id: newId(), ...values })
+    .onConflictDoUpdate({ target: homesEmails.externalId, set: { listingId, status, note, updatedAt: new Date() } });
+}
+
+export async function eventExists(externalId: string): Promise<boolean> {
+  const [row] = await getOrm().select({ id: listingEvents.id }).from(listingEvents).where(eq(listingEvents.externalId, externalId)).limit(1);
+  return !!row;
 }
 
 // ---------- ShowingTime emails ----------

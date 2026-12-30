@@ -175,6 +175,7 @@ formRoutes.post("/:formId/submissions", async (req, res) => {
     if (!value && field.required) throw badRequest(`Please fill in “${field.label}”.`);
     if (!value) continue;
     if (field.type === "email" && !z.email().safeParse(value).success) throw badRequest(`Enter a valid email for “${field.label}”.`);
+    if (field.type === "tel" && value.replace(/\D/g, "").length < 10) throw badRequest(`Add the full number with area code (10 digits) for “${field.label}”.`);
     if (field.options && (field.type === "checks" ? value.split(", ") : [value]).some(option => !field.options?.includes(option))) {
       throw badRequest(`Choose a valid option for “${field.label}”.`);
     }

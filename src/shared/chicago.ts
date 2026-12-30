@@ -24,3 +24,15 @@ export function chicagoDaytime(t: number, from = 8, to = 21): number {
   const { hh } = chicagoParts(t);
   return hh >= from && hh < to ? t : nextChicagoHour(t, from);
 }
+
+/** Chicago calendar date at `t`, YYYY-MM-DD. */
+export const chicagoDay = (t = Date.now()) => {
+  const { y, m, d } = chicagoParts(t);
+  return `${y}-${String(m).padStart(2, "0")}-${String(d).padStart(2, "0")}`;
+};
+
+/** The instant a Chicago calendar date starts (clocks change at 2am, so midnight is never skipped). */
+export function chicagoMidnight(day: string): number {
+  const utc = Date.parse(`${day}T00:00:00Z`);
+  return utc - chicagoParts(utc + 6 * 36e5).off * 36e5;
+}

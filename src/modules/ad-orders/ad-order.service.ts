@@ -204,3 +204,6 @@ export async function savePricing(actor: AuthUser, a: { tiers: { key: string; sp
   await setSetting(PRICING_KEY, { tiers, openHouse: { spend: a.ohSpend, fee: a.ohFee }, closingSurcharge: a.closingSurcharge }, emailOf(actor));
   return getPricing();
 }
+
+/** Orders per listing for the Launch status page; the caller checks access. */
+export const ordersForListings = (listingIds: string[]) => repo.listForListings(listingIds);

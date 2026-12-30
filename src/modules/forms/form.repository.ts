@@ -1,4 +1,4 @@
-import { and, count, desc, eq } from "drizzle-orm";
+import { and, count, desc, eq, inArray } from "drizzle-orm";
 import { getOrm } from "../../db/client.js";
 import { formSubmissions } from "./form.model.js";
 
@@ -32,4 +32,12 @@ export function listOpenHouseGuests(openHouseId: string) {
 export async function countSignins(listingId: string) {
   const [row] = await getOrm().select({ total: count() }).from(formSubmissions).where(signins(listingId));
   return row?.total ?? 0;
+}
+
+/** Open house guests per listing. */
+export async function countSigninsFor(listingIds: string[]): Promise<Map<string, number>> {
+  if (!listingIds.length) return new Map();
+  const rows = await getOrm().select({ id: formSubmissions.listingId, total: count() }).from(formSubmissions)
+    .where(and(inArray(formSubmissions.listingId, listingIds), eq(formSubmissions.formId, "open-house-signin"))).groupBy(formSubmissions.listingId);
+  return new Map(rows.map(r => [r.id!, r.total]));
 }

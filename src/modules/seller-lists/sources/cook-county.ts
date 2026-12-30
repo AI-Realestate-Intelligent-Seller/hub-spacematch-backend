@@ -6,7 +6,7 @@
 //   Parcel Sales     wvhk-k5uv  PIN → sale dates and prices (1999 on)
 import { config } from "../../../config/index.js";
 import { logger } from "../../../utils/logger.js";
-import { type Parcel, RESIDENTIAL_CLASSES } from "../seller-list.rank.js";
+import { homeTypeOf, type Parcel, RESIDENTIAL_CLASSES } from "../seller-list.rank.js";
 
 const BASE = "https://datacatalog.cookcountyil.gov/resource";
 const PAGE = 50_000;
@@ -79,6 +79,20 @@ export async function coversZip(zip: string): Promise<boolean> {
   return ok;
 }
 
+const ADDRESS_COLUMNS = "pin,prop_address_full,prop_address_city_name,prop_address_zipcode_1,owner_address_name,mail_address_full,mail_address_city_name,mail_address_state,mail_address_zipcode_1";
+const toParcel = (a: Row, cls: string, zip: string): Parcel => ({
+  pin: a.pin ?? "",
+  cls,
+  propAddress: a.prop_address_full ?? "",
+  propCity: a.prop_address_city_name ?? "",
+  propZip: (a.prop_address_zipcode_1 ?? zip).slice(0, 5),
+  ownerName: a.owner_address_name ?? "",
+  mailAddress: a.mail_address_full ?? "",
+  mailCity: a.mail_address_city_name ?? "",
+  mailState: a.mail_address_state ?? "",
+  mailZip: (a.mail_address_zipcode_1 ?? "").slice(0, 5),
+});
+
 /** Residential parcels in these ZIPs with owner, mailing address, value and last sale. */
 export async function fetchParcels(zips: string[], progress: (note: string) => Promise<void>, signal?: AbortSignal): Promise<Parcel[]> {
   const year = await addressYear(signal);
@@ -91,7 +105,7 @@ export async function fetchParcels(zips: string[], progress: (note: string) => P
       soqlAll(
         "3723-97qp",
         {
-          $select: "pin,prop_address_full,prop_address_city_name,prop_address_zipcode_1,owner_address_name,mail_address_full,mail_address_city_name,mail_address_state,mail_address_zipcode_1",
+          $select: ADDRESS_COLUMNS,
           $where: `year='${year}' AND prop_address_zipcode_1='${zip}'`,
         },
         signal,
@@ -102,18 +116,7 @@ export async function fetchParcels(zips: string[], progress: (note: string) => P
     for (const a of addresses) {
       const c = cls.get(a.pin ?? "");
       if (!c || !a.pin) continue;
-      parcels.push({
-        pin: a.pin,
-        cls: c,
-        propAddress: a.prop_address_full ?? "",
-        propCity: a.prop_address_city_name ?? "",
-        propZip: (a.prop_address_zipcode_1 ?? zip).slice(0, 5),
-        ownerName: a.owner_address_name ?? "",
-        mailAddress: a.mail_address_full ?? "",
-        mailCity: a.mail_address_city_name ?? "",
-        mailState: a.mail_address_state ?? "",
-        mailZip: (a.mail_address_zipcode_1 ?? "").slice(0, 5),
-      });
+      parcels.push(toParcel(a, c, zip));
     }
     await progress(`Looking up values and sales for ${parcels.length.toLocaleString("en-US")} homes in ${zip}`);
     const pins = parcels.map(p => p.pin);
@@ -149,4 +152,26 @@ export async function fetchParcels(zips: string[], progress: (note: string) => P
     out.push(...parcels);
   }
   return out;
+}
+
+// ---------- Homes around a point (hand-deliver cards) ----------
+
+/** Homes in a box around a point (`radius` miles each way). */
+export async function parcelsNear(center: { lat: number; lng: number }, radius: number, condos: boolean, signal?: AbortSignal) {
+  const dLat = radius / 69;
+  const dLng = dLat / Math.cos((center.lat * Math.PI) / 180);
+  const classes = RESIDENTIAL_CLASSES.filter(c => condos || homeTypeOf(c) === "house").map(c => `'${c}'`).join(",");
+  const rows = await soqlAll("pabr-t5kh", {
+    $select: "pin,class,lat,lon",
+    $where: `lat between ${(center.lat - dLat).toFixed(6)} and ${(center.lat + dLat).toFixed(6)} AND lon between ${(center.lng - dLng).toFixed(6)} and ${(center.lng + dLng).toFixed(6)} AND class in(${classes})`,
+  }, signal);
+  return rows.flatMap(r => (r.pin && r.lat && r.lon ? [{ pin: r.pin, cls: r.class ?? "", lat: Number(r.lat), lng: Number(r.lon) }] : []));
+}
+
+/** Owner and address of these parcels, by PIN. */
+export async function ownersOf(parcels: { pin: string; cls: string }[], signal?: AbortSignal): Promise<Map<string, Parcel>> {
+  const year = await addressYear(signal);
+  const cls = new Map(parcels.map(p => [p.pin, p.cls]));
+  const rows = await byPins(parcels.map(p => p.pin), b => soql("3723-97qp", { $select: ADDRESS_COLUMNS, $where: `year='${year}' AND ${inList(b)}`, $limit: String(PAGE) }, signal));
+  return new Map(rows.flatMap(a => (a.pin ? [[a.pin, toParcel(a, cls.get(a.pin) ?? "", "")] as const] : [])));
 }

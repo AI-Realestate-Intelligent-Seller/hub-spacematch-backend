@@ -15,6 +15,8 @@ const LONG_ROUTES = [
   /^\/api\/v1\/assistant\/(audio|images|speak|files|uploads\/[^/]+\/download)$/,
   /^\/api\/v1\/kohda-connect\/slack\/[^/]+\/welcome$/, // a Slack message to each person
   /^\/api\/v1\/kohda-connect\/server\/slack-(event|action)$/, // a Coding desk step from Slack
+  /^\/api\/v1\/listings\/[^/]+\/launch\/(draft|read-mls)$/, // Launch desk: one AI answer (copy draft, facts from MLS)
+  /^\/api\/v1\/listings\/[^/]+\/hand-deliver$/, // county records for the nearest homes (up to 100 s)
   /^\/api\/v1\/coding\//, // Coding desk: talks to Anthropic and GitHub
 ];
 const LONG_TIMEOUT_MS = 300_000;

@@ -11,6 +11,10 @@ export async function findSettings(email: string): Promise<AgentMarketingRow | u
   return row;
 }
 
+export async function listSettings(): Promise<AgentMarketingRow[]> {
+  return getOrm().select().from(agentMarketing);
+}
+
 export async function upsertSettings(email: string, patch: { reviewUrl?: string | null; areas?: string[] }): Promise<AgentMarketingRow> {
   const [row] = await getOrm()
     .insert(agentMarketing)

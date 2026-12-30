@@ -1,5 +1,5 @@
 // All database queries for ad orders. Only ad-order.service.ts calls this file.
-import { desc, eq } from "drizzle-orm";
+import { desc, eq, inArray } from "drizzle-orm";
 import { getOrm } from "../../db/client.js";
 import { newId } from "../../utils/id.js";
 import { type AdOrderRow, adOrders, type NewAdOrderRow } from "./ad-order.model.js";
@@ -40,4 +40,11 @@ export async function updateOrder(id: string, patch: Partial<Omit<NewAdOrderRow,
     .where(eq(adOrders.id, id))
     .returning();
   return row!;
+}
+
+/** Ad orders for many listings, newest first (Launch status). */
+export async function listForListings(listingIds: string[]): Promise<Pick<AdOrderRow, "listingId" | "status" | "tier" | "createdAt">[]> {
+  if (!listingIds.length) return [];
+  return getOrm().select({ listingId: adOrders.listingId, status: adOrders.status, tier: adOrders.tier, createdAt: adOrders.createdAt })
+    .from(adOrders).where(inArray(adOrders.listingId, listingIds)).orderBy(desc(adOrders.createdAt));
 }
