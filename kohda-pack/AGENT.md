@@ -58,6 +58,7 @@ prompt_ideas:                   # questions offered in a new chat
   - Make a Reel from the videos I attach
   - Order a CMA for one of my listings
   - Write a caption for my newest listing
+  - Send a form to one of my clients
 welcome:                        # the first time someone new opens the Hub, the chat opens by itself with this and says it aloud
   title: Welcome to SpaceMatch
   text: >-
