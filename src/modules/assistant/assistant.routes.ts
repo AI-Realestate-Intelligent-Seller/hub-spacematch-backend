@@ -132,7 +132,7 @@ assistantRoutes.get("/uploads/:id/content", async (req, res) => {
   res.set({ "Content-Type": image.mimeType, "Cache-Control": "private, max-age=86400", "X-Content-Type-Options": "nosniff", "Content-Security-Policy": "default-src 'none'; sandbox" }).send(image.body);
 });
 // A document the person attached, for Kohda to read (it extracts the text). Their own upload only; never shown inline.
-const READABLE_DOCUMENT = /^(application\/pdf|application\/vnd\.openxmlformats-officedocument\.(wordprocessingml\.document|spreadsheetml\.sheet)|application\/vnd\.ms-excel|text\/(plain|csv|markdown|tab-separated-values)|application\/(json|csv))$/;
+const READABLE_DOCUMENT = /^(application\/pdf|application\/vnd\.openxmlformats-officedocument\.(wordprocessingml\.document|spreadsheetml\.sheet)|application\/vnd\.ms-excel|text\/(plain|csv|markdown|tab-separated-values)|application\/(json|csv|zip|x-zip-compressed))$/;
 assistantRoutes.get("/uploads/:id/file", async (req, res) => {
   const ref = `up:${z.string().regex(/^[\w-]{10,40}$/, "Unknown file.").parse(req.params.id)}`;
   const { body, upload } = await uploads.readUpload(req.user!, ref, { maxBytes: 20 * 1024 ** 2, types: READABLE_DOCUMENT, what: "document" });
