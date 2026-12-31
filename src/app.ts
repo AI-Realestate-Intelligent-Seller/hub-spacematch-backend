@@ -65,8 +65,9 @@ export function createApp(): Express {
   // Knowledge documents an admin uploads (Kohda RAG) come as base64 JSON: up to 8 MB files, only on that one route.
   const json = express.json({ limit: "1mb" });
   const bigJson = express.json({ limit: "12mb" });
+  // A question to Kohda can be any length too.
   // Also files Kohda's sandbox made (POST /assistant/files, up to 8 MB as base64).
-  const big = new Set(["/api/v1/assistant/admin/rag/documents/upload", "/api/v1/assistant/files"]);
+  const big = new Set(["/api/v1/assistant/admin/rag/documents/upload", "/api/v1/assistant/files", "/api/v1/assistant/ask"]);
   // And MLS PDFs or screenshots an agent adds to fill a listing's facts (launch-desk module).
   const readMls = /^\/api\/v1\/listings\/[^/]+\/launch\/read-mls$/;
   app.use((req, res, next) => (big.has(req.path) || readMls.test(req.path) ? bigJson : json)(req, res, next));
