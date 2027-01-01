@@ -1,6 +1,6 @@
 // Daily hot sheet: yesterday's MLS changes in the areas an agent works, and which of their Lofty buyers fit.
-// The listings come from MLS Grid (the licensed MRED feed). Until it's connected the page says so and shows nothing made up.
-import { config } from "../../config/index.js";
+// The listings come from MLS Grid (the licensed MRED feed), with the token saved in Admin › Settings › MRED MLS.
+// Until it's connected the page says so and shows nothing made up.
 import { changedListings, type MlsRecord } from "../../integrations/mls-grid/mls-grid.client.js";
 import { chicagoDay, chicagoMidnight, chicagoParts } from "../../shared/chicago.js";
 import { isIllinoisZip } from "../../shared/market-defs.js";
@@ -10,6 +10,7 @@ import { logger } from "../../utils/logger.js";
 import { snapshotOf, whose } from "../daily-clients/daily-client.service.js";
 import { allPickedAreas, areasOf } from "../market-me/market-me.service.js";
 import { draftOneHome } from "../mailers/one-home.service.js";
+import { mlsToken } from "../mred/mred.service.js";
 import { buyerText, eventsOf, fitsBuyer, type HotRow, NEEDED_FIELDS, rowsFor } from "./hot-sheet.defs.js";
 import * as repo from "./hot-sheet.repository.js";
 
@@ -22,7 +23,7 @@ const dayBefore = (day: string, n = 1) => new Date(Date.parse(`${day}T12:00:00Z`
 
 export async function mine(actor: AuthUser, agentEmail?: string) {
   const { agent, agents } = await whose(actor, agentEmail);
-  const connected = config.mlsGrid.isConfigured;
+  const connected = !!(await mlsToken());
   if (!agent) return { connected, agentName: null, agentEmail: null, agents, areas: [], sheet: null, buyers: null };
   const today = chicagoDay();
   const [areas, sheet, clients] = await Promise.all([areasOf(agent.email), repo.latest(today), snapshotOf(agent.email)]);
@@ -72,15 +73,17 @@ export async function collect(pages: AsyncIterable<MlsRecord[]>, window: { start
 }
 
 /** Cron: yesterday, midnight to midnight in Chicago. Saved whole or not at all; a failed try is repeated until noon. */
-export async function pull(now = Date.now(), source: (since: Date) => AsyncIterable<MlsRecord[]> = changedListings) {
-  if (!config.mlsGrid.isConfigured) return { skipped: "MLS_GRID_TOKEN is not set" };
+export async function pull(now = Date.now(), source?: (since: Date) => AsyncIterable<MlsRecord[]>) {
+  const token = await mlsToken();
+  if (!token) return { skipped: "MRED isn't connected (Admin › Settings › MRED MLS)" };
+  const read = source ?? ((since: Date) => changedListings(since, token));
   if (chicagoParts(now).hh < 6) return { skipped: "before 6am in Chicago" };
   const day = chicagoDay(now);
   if ((await repo.latest(day))?.day === day) return { skipped: "today's sheet is saved" };
   const window = { start: chicagoMidnight(dayBefore(day)), end: chicagoMidnight(day) };
   try {
     const zips = (await allPickedAreas()).filter(isIllinoisZip);
-    const rows = await collect(source(new Date(window.start)), window, zips, Date.now() + BUDGET_MS);
+    const rows = await collect(read(new Date(window.start)), window, zips, Date.now() + BUDGET_MS);
     await repo.save({ day, windowStart: new Date(window.start), windowEnd: new Date(window.end), zips, rows }, dayBefore(day, 29));
     return { day, rows: rows.length };
   } catch (e) {

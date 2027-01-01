@@ -64,6 +64,7 @@ import { adminDbRoutes } from "./admin-db/admin-db.routes.js";
 import { publicPreviewRoutes } from "./coding/coding.drawn.js";
 import { codingRoutes } from "./coding/coding.routes.js";
 import { documentRoutes } from "./documents/document.routes.js";
+import { mredRoutes } from "./mred/mred.routes.js";
 
 export function moduleRoutes(): Router {
   const router = Router();
@@ -127,6 +128,7 @@ export function moduleRoutes(): Router {
   router.use("/today", todayRoutes); // Home "Today" from Lofty (read-only)
   router.use("/daily-clients", dailyClientRoutes); // Past clients of the day (Lofty read-only)
   router.use("/hot-sheet", hotSheetRoutes); // yesterday's MLS changes in the agent's areas + buyer matches
+  router.use("/mred", mredRoutes); // MRED MLS: an agent's closed sales and listing details (admins save the token in Settings)
   router.use("/new-leads", newLeadsRoutes); // New Leads tracker (Lofty read-only)
   router.use("/growth-score", growthScoreRoutes); // Growth Score cards + staff ranking
   router.use("/notifications", notificationRoutes); // phone / browser notifications (Web Push)

@@ -269,7 +269,8 @@ const EnvSchema = z.object({
   // Lofty CRM, read-only (finds a listing's seller among Michael's Lofty leads; never writes).
   LOFTY_API_KEY: optionalString,
   LOFTY_API_URL: z.url().default("https://api.lofty.com"),
-  // MLS Grid (licensed MRED feed, read-only) for the daily hot sheet. Empty token = the hot sheet waits.
+  // MLS Grid (licensed MRED feed, read-only) for the hot sheet and MRED lookups. A token saved in Admin › Settings › MRED MLS
+  // wins; with neither, they wait.
   MLS_GRID_TOKEN: optionalString,
   MLS_GRID_URL: z.url().default("https://api.mlsgrid.com/v2"),
   MLS_GRID_SYSTEM: z.string().trim().min(1).default("mred"),

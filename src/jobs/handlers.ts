@@ -19,6 +19,7 @@ import { syncListingSeller } from "../modules/listings/listing.lofty.js";
 import { JOB_READY_FOR_MLS, mailReadyForMls } from "../modules/launch-desk/launch-desk.service.js";
 import { refreshYoutube } from "../modules/listings/listing.youtube.js";
 import { JOB_ZILLOW_ROLLUP, rollupListing } from "../modules/listings/listing.zillow-mail.js";
+import { JOB_MRED_SYNC, syncJob as mredSync } from "../modules/mred/mred.service.js";
 
 const str = (v: unknown) => (typeof v === "string" ? v : "");
 
@@ -66,4 +67,7 @@ export const jobHandlers: Record<string, JobHandler> = {
 
   // A listing was created or its address/live date changed: add up any Zillow report emails already saved for it.
   [JOB_ZILLOW_ROLLUP]: async p => void (await rollupListing(str(p.listingId))),
+
+  // MRED closed sales copied from MLS Grid (read-only): a chunk per run; the job queues its own next run.
+  [JOB_MRED_SYNC]: () => mredSync(),
 };
