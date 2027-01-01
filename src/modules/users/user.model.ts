@@ -32,6 +32,7 @@ export const users = pgTable(
     phone: text(),
     title: text(),
     licenseNo: text(),
+    mredAgentId: text(), // their MRED (connectMLS) agent ID: which MLS sales are theirs (Team roster)
     // Languages they want the Hub (Kohda) to use with them, first choice first. Default English.
     preferredLanguages: text().array().notNull().default(["en"]),
     bio: text(),

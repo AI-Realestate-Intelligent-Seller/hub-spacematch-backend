@@ -8,6 +8,7 @@ import * as roster from "./roster.service.js";
 const email = z.email().max(254);
 const input = z.object({
   email, name: z.string().max(200), phone: z.string().max(60), title: z.string().max(200).optional(), lic: z.string().max(100).optional(),
+  mredId: z.string().trim().max(40).regex(/^[A-Za-z0-9 -]*$/, "An MRED agent ID has only letters and digits.").optional(),
   bio: z.string().max(4000).optional(), isNew: z.boolean(),
 });
 

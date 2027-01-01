@@ -16,6 +16,7 @@ import { hasPassword, sendAccessLink } from "../users/access-link.service.js";
 import { users, type UserRow } from "../users/user.model.js";
 import * as userRepo from "../users/user.repository.js";
 import { can, canManageRole } from "../../shared/permissions.js";
+import { agentId } from "../mred/mred.defs.js";
 
 const isStaff = (a: AuthUser) => can(a, "team.manage");
 const mustStaff = (a: AuthUser) => { if (!isStaff(a)) throw forbidden("Only admins and ops can change the team roster."); };
@@ -53,7 +54,7 @@ export async function roster(actor: AuthUser) {
   const logins = await credentialUserIds(active.map(u => u.id));
   return {
     agents: await Promise.all(active.map(async u => ({
-      name: u.name, email: u.email, phone: u.phone ?? "", title: u.title ?? "", lic: u.licenseNo ?? "", bio: u.bio ?? "",
+      name: u.name, email: u.email, phone: u.phone ?? "", title: u.title ?? "", lic: u.licenseNo ?? "", mredId: u.mredAgentId ?? "", bio: u.bio ?? "",
       photo: u.photoKey ? await signedDownloadUrl(u.photoKey, 12 * 3600).catch(() => "") : "",
       role: u.role, added: !!u.addedBy, addedAt: u.addedBy ? u.createdAt.getTime() : null,
       hasLogin: logins.has(u.id), folderUrl: u.driveFolderId ? folderUrl(u.driveFolderId) : null, folderError: null,
@@ -75,7 +76,7 @@ async function makeFolder(email: string) {
   }
 }
 
-export type RosterInput = { email: string; name: string; phone: string; title?: string; lic?: string; bio?: string; isNew: boolean };
+export type RosterInput = { email: string; name: string; phone: string; title?: string; lic?: string; mredId?: string; bio?: string; isNew: boolean };
 
 /** Add a new agent (isNew) or edit someone on the team. A new agent gets a login and a Drive video folder. */
 export async function saveAgent(actor: AuthUser, a: RosterInput) {
@@ -95,7 +96,7 @@ export async function saveAgent(actor: AuthUser, a: RosterInput) {
   const clash = (await getOrm().select({ name: users.name, email: users.email }).from(users).where(eq(users.status, "active")))
     .find(u => slug(u.name) === slug(name) && u.email !== email);
   if (clash) throw badRequest(`${clash.name} already uses that name. Add a middle initial.`);
-  const profile = { name, phone, title: clean(a.title, 80) || null, licenseNo: clean(a.lic, 40) || null, ...(a.bio !== undefined ? { bio: clean(a.bio, 1500) || null } : {}) };
+  const profile = { name, phone, title: clean(a.title, 80) || null, licenseNo: clean(a.lic, 40) || null, ...(a.bio !== undefined ? { bio: clean(a.bio, 1500) || null } : {}), ...(a.mredId !== undefined ? { mredAgentId: agentId(a.mredId) || null } : {}) };
 
   if (!a.isNew) {
     if (!canManageRole(actor, existing!.role)) throw forbidden("Only admins can edit this account.");

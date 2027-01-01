@@ -31,6 +31,7 @@ blocked:                        # never callable, whatever a skill lists: a regu
   - ^/users/me/delete-request$  # deleting one's own account
   - DELETE ^/users/[^/]+$        # deleting a user (staff do that in the admin panel)
   - ^/card-payments/(connect|start|return|webhook)$   # card payments happen in the browser
+  - ^/mred/(connect|test|admin)$  # the MRED access key: admins enter it in Settings, never in a chat
   - ^/fub/connect$              # pasting an API key
   - ^/lob-connection/connect$   # pasting API keys
   - ^/seller-lists/[^/]+/mail-now$      # mails from their own Lob account, which Lob bills: they tap it themselves

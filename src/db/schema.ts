@@ -49,4 +49,5 @@ export * from "../modules/calendar/calendar.model.js";
 export * from "../modules/connect-links/connect-link.model.js";
 export * from "../modules/daily-clients/daily-client.model.js";
 export * from "../modules/hot-sheets/hot-sheet.model.js";
+export * from "../modules/mred/mred.model.js";
 export * from "../modules/launch-desk/launch-desk.model.js";
