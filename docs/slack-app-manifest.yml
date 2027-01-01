@@ -1,10 +1,11 @@
-# The Hub's Slack app, ready to paste: api.slack.com/apps › Create New App › From a manifest (or, for the existing app,
-# App Manifest › edit). Replace the two addresses first:
+# The Hub's OLD Slack bot. New workspaces add Kohda's bot instead (Admin › Kohda › Add to Slack), with Kohda's own
+# manifest. Keep this one only for workspaces still on the old bot.
+#
+# To paste: api.slack.com/apps › Create New App › From a manifest (or, for the existing app,
+# App Manifest › edit). Replace the address first:
 #   API_URL  the backend's public address (Slack sends events and button clicks there)
-#   APP_URL  the Hub's address (Slack sends admins back there after "Allow" on Add to Slack)
 # Then: Basic Information › Client ID, Client Secret, Signing Secret → SLACK_CLIENT_ID, SLACK_CLIENT_SECRET,
-# SLACK_SIGNING_SECRET on the backend; Manage Distribution › Activate Public Distribution (free, no review) so other
-# workspaces can add it. Scopes must match BOT_SCOPES in src/modules/slack/slack.workspaces.ts (a test checks).
+# SLACK_SIGNING_SECRET on the backend.
 display_information:
   name: Kohda
   description: The SpaceMatch Hub bot - questions about your Hub data, and changes to the Hub for admins.
@@ -18,8 +19,6 @@ features:
     display_name: Kohda
     always_online: true
 oauth_config:
-  redirect_urls:
-    - https://APP_URL/api/v1/slack-connect/callback
   scopes:
     bot:
       - app_mentions:read

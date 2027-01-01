@@ -10,7 +10,7 @@ import { eq } from "drizzle-orm";
 import { config } from "../../config/index.js";
 import { getOrm } from "../../db/client.js";
 import { logger } from "../../utils/logger.js";
-import { open, seal } from "../../utils/secret-box.js";
+import { open } from "../../utils/secret-box.js";
 import { slackWorkspaces } from "./slack.model.js";
 
 const PURPOSE = "slack-bot-token";
@@ -27,7 +27,6 @@ export const kohdaTeam = (slackTeam: string) => `${KOHDA}${slackTeam}`;
 /** The Slack workspace when this is one of Kohda's bot, else null. */
 export const viaKohda = (teamId: string | null) => (teamId?.startsWith(KOHDA) ? teamId.slice(KOHDA.length) : null);
 
-export const sealToken = (token: string) => seal(token, PURPOSE);
 export const forgetTeam = (teamId: string) => void cache.delete(teamId);
 
 /** A connected workspace's token (null if it isn't connected with "Add to Slack"). */

@@ -1,119 +1,21 @@
-// "Add to Slack": an admin connects a Slack workspace from admin Settings (Slack's OAuth v2), no tokens to copy.
-//
-//   1. connectUrl: Slack's approval page, with our Client ID, the bot's permissions and a signed `state`
-//      (this admin, 10 minutes), so the callback can't be forged or replayed by someone else.
-//   2. Slack sends the admin back to /slack-connect/callback with a one-time code; the backend trades it (with the
-//      Client Secret) for the workspace's bot token and saves it sealed in slack_workspaces.
-//   3. Everyone in that workspace whose Slack email is a Hub account gets a welcome DM (what to ask the bot).
-// The workspace's events then run with its own token (slack.team.ts). Disconnect, or removing the app in Slack,
-// deletes the token.
-import { createHmac, randomBytes, timingSafeEqual } from "node:crypto";
+// Slack workspaces added to the Hub's old bot: list, welcome again, disconnect. New ones are added to Kohda instead
+// (Admin › Kohda, modules/kohda-connect): the Hub no longer has an "Add to Slack" of its own.
+// A workspace's events run with its own token (slack.team.ts). Disconnect, or removing the app in Slack, deletes the token.
 import { and, eq, inArray } from "drizzle-orm";
 import { config } from "../../config/index.js";
 import { getOrm } from "../../db/client.js";
-import type { AuthUser } from "../../types/auth.js";
-import { badRequest, notFound, serviceUnavailable } from "../../utils/http-error.js";
+import { badRequest, notFound } from "../../utils/http-error.js";
 import { logger } from "../../utils/logger.js";
 import { users } from "../users/user.model.js";
 import * as slack from "./slack.client.js";
 import { slackWorkspaces } from "./slack.model.js";
-import { forgetTeam, sealToken, withTeam } from "./slack.team.js";
+import { forgetTeam, withTeam } from "./slack.team.js";
 
-/** What the bot needs: mentions and DMs to it, replies in its threads, posting, people's emails (to match Hub
- *  accounts), screenshots posted to it. Keep in step with docs/slack-app-manifest.yml. */
-export const BOT_SCOPES = [
-  "app_mentions:read", "chat:write", "im:history", "im:read", "im:write",
-  "channels:read", "channels:join", "channels:history", "groups:history", "users:read", "users:read.email", "files:read", "files:write", "reactions:write",
-];
-const STATE_TTL_MS = 10 * 60_000;
 const MAX_MEMBERS = 2000;
 const MAX_WELCOMES = 150;
 const WELCOME_BUDGET_MS = 90_000;
 
 const db = () => getOrm();
-const redirectUri = () => config.slack.redirectUri ?? `${config.appUrl}/api/v1/slack-connect/callback`;
-const settingsPage = (result: Record<string, string>) => `${config.appUrl}/admin-panel/settings?${new URLSearchParams(result)}#slack`;
-
-export function signState(userId: string) {
-  const payload = Buffer.from(JSON.stringify({ u: userId, e: Date.now() + STATE_TTL_MS, n: randomBytes(12).toString("base64url") })).toString("base64url");
-  return `${payload}.${createHmac("sha256", config.auth.secret!).update(`slack-connect:v1:${payload}`).digest("base64url")}`;
-}
-
-/** The admin id a valid, unexpired state was signed for (else null). */
-export function stateUser(state: unknown, now = Date.now()): string | null {
-  if (typeof state !== "string" || !config.auth.secret) return null;
-  const [payload, mac] = state.split(".");
-  if (!payload || !mac) return null;
-  const want = Buffer.from(createHmac("sha256", config.auth.secret).update(`slack-connect:v1:${payload}`).digest("base64url"));
-  const got = Buffer.from(mac);
-  if (want.length !== got.length || !timingSafeEqual(want, got)) return null;
-  try {
-    const s = JSON.parse(Buffer.from(payload, "base64url").toString("utf8")) as { u?: string; e?: number };
-    return typeof s.u === "string" && typeof s.e === "number" && s.e > now ? s.u : null;
-  } catch {
-    return null;
-  }
-}
-
-export function checkState(state: unknown, userId: string, now = Date.now()) {
-  return stateUser(state, now) === userId;
-}
-
-/** GET /slack-connect/connect → Slack's "Allow" page for this admin. */
-export function connectUrl(actor: AuthUser) {
-  if (!config.slack.canInstall) {
-    throw serviceUnavailable("Add to Slack isn't set up: set SLACK_CLIENT_ID, SLACK_CLIENT_SECRET and SLACK_SIGNING_SECRET on the backend.");
-  }
-  const q = new URLSearchParams({ client_id: config.slack.clientId!, scope: BOT_SCOPES.join(","), redirect_uri: redirectUri(), state: signState(actor.id) });
-  return { url: `https://slack.com/oauth/v2/authorize?${q}` };
-}
-
-type Exchange = { ok: boolean; error?: string; access_token?: string; token_type?: string; scope?: string; bot_user_id?: string; team?: { id?: string; name?: string } };
-
-/** GET /slack-connect/callback: Slack sends the admin back here. Returns where the browser goes next (Settings).
- *  No sign-in cookie needed: the callback may be on another address (API domain, ngrok) than the Hub page. The signed,
- *  10-minute state says which admin started it, and that person must still be an active admin. */
-export async function handleCallback(query: Record<string, unknown>): Promise<string> {
-  if (query.error) return settingsPage({ slack: query.error === "access_denied" ? "cancelled" : "error" });
-  const userId = stateUser(query.state);
-  const [actor] = userId ? await db().select({ id: users.id, email: users.email, role: users.role, status: users.status }).from(users).where(eq(users.id, userId)).limit(1) : [];
-  if (!actor || actor.role !== "admin" || actor.status !== "active") return settingsPage({ slack: "expired" });
-  if (typeof query.code !== "string" || !config.slack.canInstall) return settingsPage({ slack: "error" });
-
-  let got: Exchange;
-  try {
-    const res = await fetch("https://slack.com/api/oauth.v2.access", {
-      method: "POST",
-      headers: { "Content-Type": "application/x-www-form-urlencoded" },
-      body: new URLSearchParams({ client_id: config.slack.clientId!, client_secret: config.slack.clientSecret!, code: query.code, redirect_uri: redirectUri() }),
-      signal: AbortSignal.timeout(10_000),
-    });
-    got = (await res.json()) as Exchange;
-  } catch (e) {
-    logger.warn("slack connect: exchange unreachable", { error: String(e).slice(0, 200) });
-    return settingsPage({ slack: "error" });
-  }
-  const teamId = got.team?.id;
-  if (!got.ok || !got.access_token || got.token_type !== "bot" || !teamId) {
-    logger.warn("slack connect: exchange refused", { error: got.error });
-    return settingsPage({ slack: "error" });
-  }
-
-  const row = {
-    teamName: got.team?.name?.slice(0, 200) || teamId, botToken: sealToken(got.access_token), botUserId: got.bot_user_id ?? null,
-    scopes: got.scope ?? "", installedBy: actor.email, updatedAt: new Date(),
-  };
-  await db().insert(slackWorkspaces).values({ teamId, ...row }).onConflictDoUpdate({ target: slackWorkspaces.teamId, set: row });
-  forgetTeam(teamId);
-  logger.info("slack connect: workspace connected", { team: teamId, by: actor.email });
-
-  const welcomed = await welcome(teamId).catch(e => {
-    logger.warn("slack connect: welcome DMs failed", { team: teamId, error: String(e).slice(0, 200) });
-    return null;
-  });
-  if (welcomed) await db().update(slackWorkspaces).set({ welcomed: String(welcomed.sent) }).where(eq(slackWorkspaces.teamId, teamId));
-  return settingsPage({ slack: "connected", team: row.teamName, welcomed: String(welcomed?.sent ?? 0) });
-}
 
 type Member = { id: string; deleted?: boolean; is_bot?: boolean; profile?: { email?: string } };
 
@@ -181,8 +83,6 @@ export async function list() {
   }).from(slackWorkspaces).orderBy(slackWorkspaces.createdAt);
   const byHand = await manualWorkspace();
   return {
-    canConnect: config.slack.canInstall,
-    redirectUri: redirectUri(),
     workspaces: [
       ...(byHand && !rows.some(r => r.teamId === byHand.teamId) ? [{ ...byHand, installedBy: null, welcomed: null, createdAt: null, byHand: true }] : []),
       ...rows.map(r => ({ ...r, byHand: false })),
