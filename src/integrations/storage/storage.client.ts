@@ -92,6 +92,16 @@ export async function deleteObject(key: string): Promise<void> {
   await getStorage().send(new DeleteObjectCommand({ Bucket: config.storage.bucket, Key: key }));
 }
 
+/** Every file whose key starts with `prefix`, with when it was last written. */
+export async function* listObjects(prefix: string): AsyncGenerator<{ key: string; modified: Date }> {
+  let token: string | undefined;
+  do {
+    const page = await getStorage().send(new ListObjectsV2Command({ Bucket: config.storage.bucket, Prefix: prefix, ContinuationToken: token }));
+    for (const o of page.Contents ?? []) if (o.Key && o.LastModified) yield { key: o.Key, modified: o.LastModified };
+    token = page.IsTruncated ? page.NextContinuationToken : undefined;
+  } while (token);
+}
+
 /** Deletes every file whose key starts with `prefix` (a folder such as "chat-uploads/<user id>/"). Returns how many.
  *  Throws if the storage can't be listed or a file can't be deleted, so the caller knows something is left. */
 export async function deletePrefix(prefix: string): Promise<number> {

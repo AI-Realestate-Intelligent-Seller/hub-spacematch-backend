@@ -1,8 +1,11 @@
 import assert from "node:assert/strict";
-import { test } from "node:test";
+import { after, test } from "node:test";
 import { cardStyleSchema, GRAPHIC_TEMPLATES, templateHtml } from "../../src/modules/reel-studio/reel-catalog.js";
 import { mapEffects, NO_EFFECTS, parseEffects, zoomFilter } from "../../src/modules/reel-studio/reel-effects.js";
 import { effectPicksSchema, resolvePicks } from "../../src/modules/reel-studio/reel-picks.js";
+
+// The app opens Redis when REDIS_URL is set; left open, the test run never ends.
+after(async () => (await import("../../src/integrations/cache/redis.js")).closeRedis());
 
 test("a card style sets its colours, font, band and exit on a wrapper layer", () => {
   const html = templateHtml("title-card", { title: "Hi" }, "pop", { font: "serif", bg: "#112233", accent: "#ff8800", text: "#ffffff", position: "top", exit: "slide" });

@@ -2,11 +2,12 @@
 // after the agent publishes it (on their page and in the weekly report).
 import { esc, hubLink, shell, table, textTable } from "../../integrations/email/layout.js";
 import { notify } from "../notifications/notification.service.js";
+import { dmResult } from "../slack/slack.results.js";
 import { sendMail } from "../../integrations/email/mailer.js";
 
 const money = (n: number | null | undefined) => (n == null ? "–" : `$${Math.round(n).toLocaleString("en-US")}`);
 
-export async function mailReadyForReview(a: { to: string; listingId: string; address: string; version: number; soldCount: number; estimate: number | null; insufficient: boolean }) {
+export async function mailReadyForReview(a: { to: string; listingId: string; reportId: string; address: string; version: number; soldCount: number; estimate: number | null; insufficient: boolean }) {
   const rows: [string, string][] = [
     ["Listing", a.address],
     ["Sold comparables", String(a.soldCount)],
@@ -22,6 +23,11 @@ export async function mailReadyForReview(a: { to: string; listingId: string; add
     tag: "cma-builder:ready",
   });
   await notify(a.to, "cma", { title: `CMA ready for review: ${a.address}`, body: `Version ${a.version} · ${a.soldCount} sold comps`, url: `/listings/${a.listingId}` });
+  await dmResult(a.to, "cma", {
+    title: `Your CMA is ready for review: ${a.address}`,
+    body: a.insufficient ? "There isn't enough data for a value yet: add or import comparables." : `Preliminary value ${money(a.estimate)} · ${a.soldCount} sold comparables · version ${a.version}`,
+    buttons: [{ label: "Open the PDF", url: `/api/v1/cma-reports/${a.reportId}/pdf?view=1` }, { label: "Open the CMA", url: `/listings/${a.listingId}/cma` }],
+  });
 }
 
 export async function mailCollectionFailed(a: { to: string; listingId: string; address: string; message: string }) {
@@ -34,6 +40,7 @@ export async function mailCollectionFailed(a: { to: string; listingId: string; a
     tag: "cma-builder:failed",
   });
   await notify(a.to, "cma", { title: `CMA stopped: ${a.address}`, body: a.message, url: `/listings/${a.listingId}` });
+  await dmResult(a.to, "cma", { title: `Your CMA stopped: ${a.address}`, body: a.message, buttons: [{ label: "Open the CMA", url: `/listings/${a.listingId}/cma` }] });
 }
 
 export async function mailMarketChanged(a: { to: string; listingId: string; address: string; previous: number; next: number; changePct: number; newSales: number }) {

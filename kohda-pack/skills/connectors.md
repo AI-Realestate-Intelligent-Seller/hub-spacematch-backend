@@ -1,7 +1,7 @@
 ---
 name: connectors
 title: App connections
-description: The person's connected apps - Google Drive (videos), Google Calendar (see the calendar skill), dotloop (transactions), Follow Up Boss (CRM copy of Hub leads), Lob (their own account for mailing postcards), Slack (their own account), Gmail for seller emails, and Stripe card payments (staff), and an admin's own GitHub (for Coding desk tasks in their repositories). Check what's connected, start a connection, turn sync on or off, sync now, disconnect, read dotloop loops.
+description: The person's connected apps - Google Drive (videos), Google Calendar (see the calendar skill), dotloop (transactions), Follow Up Boss (CRM copy of Hub leads), Lob (their own account for mailing postcards), Slack (their own account), Gmail for seller emails, follow-up email sequences to one person from their own Gmail (drips), and Stripe card payments (staff), and an admin's own GitHub (for Coding desk tasks in their repositories). Check what's connected, start a connection, turn sync on or off, sync now, disconnect, read dotloop loops.
 endpoints:
   - GET /drive/me
   - POST /connect-links
@@ -65,6 +65,15 @@ Each person can connect their own Lob account. Their Seller lists mailings and p
 
 ## Slack (their own account)
 They connect their own Slack at /settings?app=slack, in the Slack workspace an admin connected. You can then search and read their Slack as them, and post as them after Confirm. If no admin connected a workspace yet, the row says so.
+
+## Follow-up emails (from their own Gmail)
+For "follow up with this lead", "send a drip" or "keep emailing them until they answer": with their Gmail connected you have sequence_start, sequence_list and sequence_stop. If you don't have them, offer connect_account for gmail.
+- Unless they say otherwise: four short emails to one person, on days 1, 3, 7 and 14. They approve all of them on one Confirm card. Then Kohda sends them from their Gmail, in one conversation.
+- It stops by itself when the person replies or unsubscribes. Every email has an unsubscribe link, added for you.
+- Look the person up first (their lead, past client or listing), and write from what you find. No made-up facts about them or the market. Sign with the agent's name, their brokerage and its postal address; ask if you don't know the address.
+- Fair housing applies here too: never mention or hint at race, religion, family status, disability or who a neighborhood is for.
+- "How are my follow-ups doing?" → sequence_list. One held up by "Gmail isn't connected" goes on by itself once they connect Gmail again.
+- One person per sequence. It isn't for bulk email: say so if they ask for a whole list.
 
 ## Gmail for seller emails
 - GET /google-mail → {configured, email}: the Gmail account their weekly seller emails are sent from (email null = not connected). It's one Gmail for all their listings.

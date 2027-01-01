@@ -1,10 +1,13 @@
 import assert from "node:assert/strict";
-import { test } from "node:test";
+import { after, test } from "node:test";
 import { catalog, GRAPHIC_TEMPLATES, templateHtml, TRANSITION_GROUPS, ZOOM_SCALE } from "../../src/modules/reel-studio/reel-catalog.js";
 import { parseEffects } from "../../src/modules/reel-studio/reel-effects.js";
 import { TRANSITIONS } from "../../src/modules/reel-studio/reel.model.js";
 
 const KIT = new Set("card light lower-third name role title big body small accent pill row steps arrow icon bar in-up in-left in-right pop d1 d2 d3 d4 kinetic kw shine-wrap shine stat count avatar likes badge bounce".split(" "));
+
+// The app opens Redis when REDIS_URL is set; left open, the test run never ends.
+after(async () => (await import("../../src/integrations/cache/redis.js")).closeRedis());
 
 test("every template renders its sample with only kit classes and no script", () => {
   for (const t of GRAPHIC_TEMPLATES) {

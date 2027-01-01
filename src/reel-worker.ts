@@ -13,6 +13,7 @@ import { ReelNeedsInfo, render, testRenderIo } from "./modules/reel-studio/reel-
 import { REEL_NOTIFY, REEL_RENDER } from "./modules/reel-studio/reel.service.js";
 import { cloneVoiceJob, REEL_CLONE } from "./modules/reel-studio/reel-voice.js";
 import { personalBrollJob, REEL_BROLL_PERSONAL } from "./modules/reel-studio/broll-personal.js";
+import { dmResult } from "./modules/slack/slack.results.js";
 import { logger } from "./utils/logger.js";
 
 const stop = new AbortController();
@@ -40,6 +41,10 @@ async function notify(payload: Record<string, unknown>) {
   const result = await sendMail({ to, subject, text: `${subject}\n\nOpen Reel Studio: ${url}`, html: `<p>Open Reel Studio to review this update.</p><p><a href="${url}">Open Reel Studio</a></p>`, tag: `reel:${event}` });
   if (result.status === "failed") throw new Error(result.error);
   await pushToEmail(to, { title: subject, body: "Open Reel Studio to review this update.", url: `/reels?tab=${tab}` }, "orders");
+  if (event === "delivered" || event === "needs_info") {
+    await dmResult(to, "orders", { title: subject, body: event === "needs_info" ? order.question ?? undefined : undefined,
+      buttons: [{ label: event === "delivered" ? "Watch and download" : "Answer the editor", url }] });
+  }
 }
 
 /** A short, readable cause for the order card ("Error: " prefix and stack removed). */

@@ -131,6 +131,8 @@ export const config = {
     signingSecret: env.SLACK_SIGNING_SECRET,
     clientId: env.SLACK_CLIENT_ID,
     clientSecret: env.SLACK_CLIENT_SECRET,
+    /** DM people when their CMA or Reel is ready. */
+    results: env.SLACK_RESULTS === "on",
     /** Slack works at all: signed requests, and a token (by hand or from "Add to Slack"). */
     isConfigured: Boolean(env.SLACK_SIGNING_SECRET && (env.SLACK_BOT_TOKEN || (env.SLACK_CLIENT_ID && env.SLACK_CLIENT_SECRET))),
   },

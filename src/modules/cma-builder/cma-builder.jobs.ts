@@ -275,6 +275,7 @@ async function notifyDone(r: CmaReportRow, listing: { address: string }) {
   await mailReadyForReview({
     to: r.requestedByEmail,
     listingId: r.listingId,
+    reportId: r.id,
     address: listing.address,
     version: r.version,
     soldCount: r.analysis?.sold.count ?? 0,

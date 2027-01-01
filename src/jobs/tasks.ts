@@ -1,4 +1,5 @@
 // Scheduled tasks (Vercel Cron calls GET /api/v1/cron/<task>; see vercel.json for the times).
+import { cleanupChatUploads } from "../modules/assistant/assistant.cleanup.js";
 import { recoverStale, runWeeklyRefresh } from "../modules/cma-builder/cma-builder.jobs.js";
 import { dispatchQueued, syncMoved } from "../modules/cma/cma.dispatch.js";
 import { config } from "../config/index.js";
@@ -97,7 +98,11 @@ export const TASKS: Record<string, () => Promise<unknown>> = {
   /** Every 10 minutes: Peak Presence lead / appointment emails in the reports mailbox → Lead Desk "To vet". */
   "desk-intake": () => scanDeskIntake(),
   /** Daily ~4am Chicago: phone uploads no order uses, older than 30 days (and unfinished uploads), are deleted. */
-  "reel-uploads-cleanup": () => cleanupReelUploads(),
+  "reel-uploads-cleanup": async () => {
+    const [reels, chat] = await Promise.allSettled([cleanupReelUploads(), cleanupChatUploads()]); // one failing doesn't stop the other
+    for (const r of [reels, chat]) if (r.status === "rejected") throw r.reason;
+    return { reels: reels.status === "fulfilled" ? reels.value : null, chat: chat.status === "fulfilled" ? chat.value : null };
+  },
   /** ~7am + 5pm Chicago: Google Analytics numbers on live listings' website cards (skipped until GA is connected). */
   "listing-web": () => refreshAllWeb(),
   /** ~8:20am + 5:20pm Chicago: Meta Ads + Google Ads campaigns onto listings' ad cards (skipped until connected). */

@@ -14,6 +14,7 @@ import { findActiveUserByEmail } from "../users/user.service.js";
 import { CARD_PRICE } from "./mail-order.mail.js";
 import { cardsAmount, JOB_PROOF, JOB_SEND, lobMonth } from "./mail-order.service.js";
 import { mailCampaigns, mailHouseholds, type MailCampaign, type MailHousehold } from "./mailer.model.js";
+import { draftOneHome } from "./one-home.service.js";
 import * as repo from "./mailer.repository.js";
 import { can } from "../../shared/permissions.js";
 
@@ -29,6 +30,12 @@ const createInput = z.object({
   name: z.string().trim().min(1).max(80), design: z.enum(designs), agentEmail: z.email(),
   requestId: z.uuid(), homes: z.array(home).max(2000), wisePelican: z.boolean().default(false),
 }).refine(a => a.wisePelican || a.homes.length > 0, "Add the mailing list first.");
+const draftInput = z.object({
+  street: z.string().trim().min(3, "Add the street address.").max(120), city: z.string().trim().min(1, "Add the city.").max(60),
+  state: z.string().trim().toUpperCase().regex(/^[A-Z]{2}$/, "Use the two-letter state."),
+  zip: z.string().trim().regex(/^\d{5}(-\d{4})?$/, "Use a 5-digit ZIP code."),
+  agentEmail: z.email().transform(e => e.toLowerCase()).optional(),
+}).strict();
 const action = z.discriminatedUnion("action", [
   z.object({ action: z.literal("wise-pelican") }),
   z.object({ action: z.literal("print"), note: z.string().trim().max(1000).optional() }),
@@ -106,6 +113,17 @@ mailersRoutes.post("/", async (req, res) => {
   });
   const households = await getOrm().select().from(mailHouseholds).where(eq(mailHouseholds.campaignId, a.requestId)).orderBy(asc(mailHouseholds.id));
   res.status(201).json({ id: a.requestId, baseUrl: baseUrl(), households: households.map(presentHome) });
+});
+
+// One home, no mailing list: a draft the agent finishes in Postcards. Nothing is mailed or charged.
+mailersRoutes.post("/draft", async (req, res) => {
+  const u = req.user!;
+  const a = draftInput.parse(req.body);
+  if (u.role === "guest") throw forbidden();
+  const agent = await findActiveUserByEmail(a.agentEmail ?? u.email);
+  if (!agent || !["agent", "broker", "admin"].includes(agent.role)) throw badRequest("Pick an active agent.");
+  const made = await draftOneHome(u, { email: agent.email.toLowerCase(), name: agent.name }, a);
+  res.status(201).json({ ...made, url: `/mailers?open=${made.campaignId}` });
 });
 
 mailersRoutes.get("/:id", async (req, res) => {

@@ -332,6 +332,8 @@ const EnvSchema = z.object({
   SLACK_SIGNING_SECRET: optionalString,
   SLACK_CLIENT_ID: optionalString,
   SLACK_CLIENT_SECRET: optionalString,
+  // "Your CMA / Reel is ready" as a Slack DM from Kohda's bot (modules/slack/slack.results.ts).
+  SLACK_RESULTS: z.enum(["on", "off"]).default("on"),
   // New Leads reply alerts (email + push). Off unless "on", so local tests never email the team.
   NEW_LEADS_ALERTS: z.enum(["on", "off"]).default("off"),
   // Who gets them (comma-separated). Default: Michael, Cristina (smm@), Anthony (tc@).

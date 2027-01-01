@@ -2,6 +2,7 @@
 //   POST /documents/pdf   { title, markdown, fileName? } → { id, name, pages, url }   url = GET /documents/:id
 //   POST /documents/docx  { title, markdown, fileName? } → { id, name, url }          (Word)
 //   POST /documents/xlsx  { title, sheets: [{ name, rows: [[cell…]…] }], fileName? } → { id, name, url }   (Excel)
+//   POST /documents/deck  { kind, listingId? | seller?, address?, date?, agentEmail? } → { id, name, pages, url }   the listing presentation
 //   GET  /documents/:id/preview?t=…  → see it in the browser first: a PDF in the browser's viewer; a Word or Excel file
 //                             as a page made from its content (headings, lists, tables, sheets), with a Download button.
 //   Each POST answers with url (download) and previewUrl.
@@ -15,10 +16,14 @@ import { z } from "zod";
 import { config } from "../../config/index.js";
 import { putObject, readReportObject, reportObjectExists, signedDownloadUrl, signedViewUrl } from "../../integrations/storage/storage.client.js";
 import { requireAuth } from "../../middlewares/auth.js";
-import { notFound, serviceUnavailable } from "../../utils/http-error.js";
+import { badRequest, forbidden, notFound, serviceUnavailable } from "../../utils/http-error.js";
 import { randomString } from "../../utils/id.js";
+import { can } from "../../shared/permissions.js";
+import { deckContext } from "../listings/listing.service.js";
+import { findActiveUserByEmail, findReportAgentProfile } from "../users/user.service.js";
 import { markdownDocx, workbookXlsx } from "./document.office.js";
 import { markdownPdf } from "./document.pdf.js";
+import { type DeckInput, DECKS, deckName, listingDeck } from "./document.deck.js";
 import { previewPage, type Source } from "./document.preview.js";
 
 const pdfBody = z.object({
@@ -32,6 +37,12 @@ const xlsxBody = z.object({
   sheets: z.array(z.object({ name: z.string().max(100), rows: z.array(z.array(cell).max(200)).max(20_000) })).min(1).max(20)
     .refine(sheets => sheets.reduce((n, s) => n + s.rows.length, 0) <= 50_000, "At most 50,000 rows in all."),
   fileName: z.string().trim().max(120).optional(),
+}).strict();
+const deckBody = z.object({
+  kind: z.enum(Object.keys(DECKS) as [keyof typeof DECKS]),
+  listingId: z.string().min(1).max(64).optional(), // its seller, address and listing agent
+  seller: z.string().trim().max(80).optional(), address: z.string().trim().max(120).optional(), date: z.iso.date().optional(),
+  agentEmail: z.email().optional(), // staff: another agent's deck
 }).strict();
 const idParam = z.string().regex(/^[\w-]{8,40}$/);
 const TYPES = { pdf: "application/pdf", docx: "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
@@ -100,6 +111,25 @@ documentRoutes.post("/xlsx", async (req, res) => {
   if (!config.storage.isConfigured) throw serviceUnavailable("File storage is not configured.");
   const { title, sheets, fileName } = xlsxBody.parse(req.body);
   res.status(201).json(await saved(req.user!.id, "xlsx", await workbookXlsx(sheets), safeName(fileName ?? title, "xlsx"), { kind: "sheets", title, sheets }));
+});
+
+documentRoutes.post("/deck", async (req, res) => {
+  if (!config.storage.isConfigured) throw serviceUnavailable("File storage is not configured.");
+  const a = deckBody.parse(req.body);
+  const me = req.user!;
+  const listing = a.listingId ? await deckContext(me, a.listingId) : null;
+  const email = (a.agentEmail ?? listing?.agent.email ?? me.email).toLowerCase();
+  if (a.agentEmail && email !== me.email.toLowerCase() && email !== listing?.agent.email.toLowerCase() && !can(me, "listings.manage")) {
+    throw forbidden("You can only make your own presentations.");
+  }
+  const [user, profile] = await Promise.all([findActiveUserByEmail(email), findReportAgentProfile(email)]);
+  if (!user) throw badRequest("Pick an active agent.");
+  const input: DeckInput = {
+    kind: a.kind, date: a.date, seller: a.seller ?? listing?.sellerName ?? undefined, address: a.address ?? listing?.address,
+    agent: { name: user.name, email: user.email, phone: user.phone ?? "", title: profile?.title ?? undefined },
+  };
+  const { bytes, pages } = await listingDeck(input);
+  res.status(201).json({ ...(await saved(me.id, "pdf", bytes, safeName(deckName(input)))), pages });
 });
 
 /** Which stored file a request means: the signed link's, or (no link) the signed-in person's own. */
