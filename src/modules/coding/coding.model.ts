@@ -1,5 +1,5 @@
 // Coding desk: one row per coding task an admin gives the AI (admin panel › Coding desk).
-import { index, integer, jsonb, pgTable, text, timestamp } from "drizzle-orm/pg-core";
+import { customType, index, integer, jsonb, pgTable, primaryKey, text, timestamp } from "drizzle-orm/pg-core";
 
 /** working: the AI is coding · checking: tests + preview are running · ready: waiting for Approve ·
  *  attention: needs a person (see `problem`) · deploying: approved, going live · live · rejected */
@@ -10,7 +10,7 @@ export type TaskStatus = (typeof TASK_STATUSES)[number];
  *  and the website reaches it through the API); the website last. */
 export const REPOS = ["backend", "kohda", "frontend"] as const;
 export type Repo = (typeof REPOS)[number];
-/** Repos with a Vercel preview: their branch always exists (an empty commit when unchanged), so the preview has both
+/** Repos with a Vercel test site: their branch always exists (an empty commit when unchanged), so the preview has both
  *  halves. Kohda runs on Render and has no preview: it gets a branch only when a task changes it, and only its
  *  automatic checks run before Approve. */
 export const PREVIEWED: readonly Repo[] = ["backend", "frontend"];
@@ -99,3 +99,24 @@ export const codingTasks = pgTable(
 ).enableRLS();
 
 export type CodingTask = typeof codingTasks.$inferSelect;
+
+const bytea = customType<{ data: Buffer }>({ dataType: () => "bytea" });
+
+/** The preview of a task's finished work (coding.drawn.ts): still pages drawn on the AI's machine, on a link that needs
+ *  no sign-in and works for an hour. Deleted once the task is approved, rejected or changed. */
+export const codingPreviews = pgTable("coding_previews", {
+  taskId: text().primaryKey().references(() => codingTasks.id, { onDelete: "cascade" }),
+  /** The HTML of page n is the file page-n.html. */
+  pages: jsonb().$type<{ path: string; title: string }[]>().notNull(),
+  /** In the link: long and random. */
+  token: text().unique(),
+  expiresAt: timestamp({ withTimezone: true }),
+  createdAt: timestamp({ withTimezone: true }).notNull().defaultNow(),
+}).enableRLS();
+
+export const codingPreviewFiles = pgTable("coding_preview_files", {
+  taskId: text().notNull().references(() => codingPreviews.taskId, { onDelete: "cascade" }),
+  name: text().notNull(),
+  type: text().notNull(),
+  content: bytea().notNull(),
+}, t => [primaryKey({ columns: [t.taskId, t.name] })]).enableRLS();

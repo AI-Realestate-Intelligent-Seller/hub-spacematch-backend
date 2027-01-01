@@ -43,7 +43,7 @@ blocked:                        # never callable, whatever a skill lists: a regu
   - /callback$                  # sign-in callbacks
   - ^/slack-connect(/|$)          # connecting Slack workspaces: admin Settings (Slack's own Allow page)
   - ^/coding/(shots|voice)$     # screenshot uploads and voice drafts: the Coding desk page
-  - ^/coding/tasks/[^/]+/preview-link$   # signed preview links are made on the task page (?preview=1), never in a chat
+  - ^/coding/tasks/[^/]+/preview(-link)?$   # preview links are made by the card or the task page (?preview=1), not by Kohda
 instant:                        # harmless changes that run without a Confirm card (same syntax as blocked)
   - POST ^/forms/[^/]+/share$   # making a form link (nothing is sent; the person shares it)
   - POST ^/feedback/screenshots$  # storing a screenshot for a feedback item they're writing

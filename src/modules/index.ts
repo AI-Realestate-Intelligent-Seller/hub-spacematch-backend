@@ -61,6 +61,7 @@ import { notificationRoutes } from "./notifications/notification.routes.js";
 import { assistantRoutes } from "./assistant/assistant.routes.js";
 import { kohdaConnectRoutes } from "./kohda-connect/kohda-connect.routes.js";
 import { adminDbRoutes } from "./admin-db/admin-db.routes.js";
+import { publicPreviewRoutes } from "./coding/coding.drawn.js";
 import { codingRoutes } from "./coding/coding.routes.js";
 import { documentRoutes } from "./documents/document.routes.js";
 
@@ -142,6 +143,7 @@ export function moduleRoutes(): Router {
   router.use("/fub", fubRoutes); // the agent's own Follow Up Boss (copies Hub leads into it)
   router.use("/assistant", assistantRoutes); // Kohda, the Hub assistant (kohda/ service when KOHDA_URL is set)
   router.use("/kohda-connect", kohdaConnectRoutes); // standalone Kohda: connect, send skills, who gets its chat
+  router.use("/public/previews", publicPreviewRoutes); // a coding task's preview, on its one-hour link
   router.use("/coding", codingRoutes); // Coding desk (admins): coding tasks for the AI, previews, approve → live
   router.use("/admin-db", adminDbRoutes); // admins: Kohda's database tool (kohda_admin login, ADMIN_DB_URL)
 

@@ -86,7 +86,7 @@ test("submit.py in an own repo uses its default branch and hands it over as `own
     const script = join(root, "submit.py");
     writeFileSync(script, ownSubmitScript("master").replaceAll("/workspace/", `${root}/workspace/`).replace("/mnt/session/outputs", `${root}/outputs`));
     writeFileSync(join(root, "summary.md"), "Done.");
-    const submit = () => spawnSync("python3", [script, join(root, "summary.md")], { encoding: "utf8" });
+    const submit = () => spawnSync("python3", [script, join(root, "summary.md"), "--no-preview", "Nothing to see."], { encoding: "utf8" });
 
     writeFileSync(join(work, "a.txt"), "two\n");
     writeFileSync(join(work, "vercel.json"), "{}");

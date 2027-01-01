@@ -22,9 +22,10 @@ import type { AuthUser } from "../../types/auth.js";
 import { HttpError } from "../../utils/http-error.js";
 import { newId } from "../../utils/id.js";
 import { logger } from "../../utils/logger.js";
+import { previewLinkOf } from "../coding/coding.drawn.js";
 import { type CodingTask, codingTasks } from "../coding/coding.model.js";
 import { planBody, planStatus, startPlan, stopPlan } from "../coding/coding.plan.js";
-import { approvalOf, approve, approveBody, askForChanges, create, DEFAULT_BUDGET, onTaskNews, previewUrlOf, reject, taskBody, uploadShot } from "../coding/coding.service.js";
+import { approvalOf, approve, approveBody, askForChanges, create, DEFAULT_BUDGET, onTaskNews, reject, taskBody, uploadShot } from "../coding/coding.service.js";
 import { draftFromVoice } from "../coding/coding.voice.js";
 import { pickRepo, repoOf, writableRepos } from "../coding/coding.repos.js";
 import { findActiveUserByEmail } from "../users/user.service.js";
@@ -514,8 +515,8 @@ async function rejectTask(t: SlackThread, actor: AuthUser, task: CodingTask) {
 }
 
 /** The "Ready to preview" message: the summary, links and Approve / Reject (each asks to confirm). */
-function readyBlocks(t: SlackThread, task: CodingTask): slack.Block[] {
-  const preview = previewUrlOf(task);
+async function readyBlocks(t: SlackThread, task: CodingTask): Promise<slack.Block[]> {
+  const preview = await previewLinkOf(task).catch(() => null);
   const { heads, databaseChange, cautions } = approvalOf(task);
   const summary = task.summary ? `\n${esc(task.summary.slice(0, 2500))}${task.summary.length > 2500 ? "…" : ""}` : "";
   const value = JSON.stringify({ t: t.id, h: heads, d: databaseChange });
@@ -527,9 +528,9 @@ function readyBlocks(t: SlackThread, task: CodingTask): slack.Block[] {
   ].filter((x): x is string => Boolean(x));
   return [
     { type: "section", text: { type: "mrkdwn", text: `*${own ? `Ready to review (\`${esc(own)}\`)` : "Ready to preview"}:* ${esc(task.title)}${summary}`.slice(0, 3000) } },
-    ...(own ? [{ type: "section", text: { type: "mrkdwn", text: `${pull ? `${link(pull, "Open pull request")} · ` : ""}${link(taskUrl(task.id), "Open it in the Hub")}` } }] : []),
-    // The preview opens signed in from the Hub's task page (one click); its own address asks for a Vercel login.
-    ...(own ? [] : [{ type: "section", text: { type: "mrkdwn", text: preview ? `${link(`${taskUrl(task.id)}?preview=1`, "Open preview")} (opens the test site, signed in)` : link(taskUrl(task.id), "Open it in the Hub") } }]),
+    ...(own ? [{ type: "section", text: { type: "mrkdwn", text: `${preview ? `${link(preview.url, "Open preview")} (works for one hour) · ` : ""}${pull ? `${link(pull, "Open pull request")} · ` : ""}${link(taskUrl(task.id), "Open it in the Hub")}` } }] : []),
+    // No sign-in for an hour; after that the Hub's task page makes a new link.
+    ...(own ? [] : [{ type: "section", text: { type: "mrkdwn", text: `${preview ? `${link(preview.url, "Open preview")} (no sign-in, works for one hour) · ` : ""}${link(taskUrl(task.id), "Open it in the Hub")}` } }]),
     ...(notes.length ? [{ type: "context", elements: [{ type: "mrkdwn", text: notes.join("\n").slice(0, 3000) }] }] : []),
     {
       type: "actions",
@@ -769,7 +770,7 @@ async function postNews(t: SlackThread, task: CodingTask) {
   else if (t.statusTs && STAGE[task.status]) await slack.update(t.channel, t.statusTs, buildingLine(task)).catch(() => undefined);
   let sent: string | null | undefined;
   if (task.status === "ready") {
-    sent = await slack.post(t.channel, t.threadTs, `${task.targetRepo ? "Ready to review" : "Ready to preview"}: ${task.title}`, readyBlocks(t, task));
+    sent = await slack.post(t.channel, t.threadTs, `${task.targetRepo ? "Ready to review" : "Ready to preview"}: ${task.title}`, await readyBlocks(t, task));
   } else if (task.status === "attention") {
     sent = await slack.post(t.channel, t.threadTs, `*Needs you:* ${esc(task.note ?? "the task stopped.")} ${hub}.${task.problem === "budget" ? " The budget can be raised there." : ""}`);
   } else if (task.status === "live") {

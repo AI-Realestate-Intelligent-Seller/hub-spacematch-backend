@@ -38,6 +38,7 @@ const NEVER: RegExp[] = [
   /^\/lob-connection(\/|$)/, // the person's own Lob account: always current
   /^\/card-payments(\/|$)/, // payment state must always be current
   /^\/coding(\/|$)/, // Coding desk: live progress
+  /^\/public\/previews\//, // its previews: gone the moment the work is approved
   /^\/assistant(\/|$)/, // Jarvis conversations and usage: always current
   /^\/kohda-connect(\/|$)/, // standalone Kohda: sign-in tokens, OAuth-style hand-off
 ];

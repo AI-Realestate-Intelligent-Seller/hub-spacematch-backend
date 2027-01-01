@@ -8,6 +8,8 @@ import { join } from "node:path";
 import { test } from "node:test";
 import { previewValues } from "../../src/config/env.js";
 import { eventLine, planFileName, planLine, planRequest, SUBMIT_SCRIPT, taskText } from "../../src/modules/coding/coding.agent.js";
+import { readDrawn } from "../../src/modules/coding/coding.drawn.js";
+import { PREVIEW_SCRIPT } from "../../src/modules/coding/coding.preview-script.js";
 import { previewAddress } from "../../src/modules/coding/coding.github.js";
 import { config } from "../../src/config/index.js";
 import { deployKohda, kohdaLive } from "../../src/modules/coding/coding.kohda.js";
@@ -28,12 +30,13 @@ function machine(repos = ["frontend", "backend", "kohda"]) {
     execFileSync("git", ["clone", "-q", origin, join(root, "workspace", repo)]);
   }
   const script = join(root, "submit.py");
-  writeFileSync(script, SUBMIT_SCRIPT.replaceAll("/workspace/", `${root}/workspace/`).replace("/mnt/session/outputs", `${root}/outputs`));
+  writeFileSync(script, SUBMIT_SCRIPT.replaceAll("/workspace/", `${root}/workspace/`).replace("/mnt/session/outputs", `${root}/outputs`).replace("/tmp/hub-preview.json", `${root}/hub-preview.json`));
   writeFileSync(join(root, "summary.md"), "Done.");
   return {
     root, git,
     work: (repo: string) => join(root, "workspace", repo),
-    submit: () => spawnSync("python3", [script, join(root, "summary.md")], { encoding: "utf8" }),
+    submit: (...how: string[]) => spawnSync("python3", [script, join(root, "summary.md"), ...(how.length ? how : ["--no-preview", "Nothing to see."])], { encoding: "utf8" }),
+    preview: join(root, "hub-preview.json"),
     result: () => JSON.parse(readFileSync(join(root, "outputs", readdirSync(join(root, "outputs")).sort().at(-1)!), "utf8")),
     clean: () => rmSync(root, { recursive: true }),
   };
@@ -114,6 +117,46 @@ test("submit.py in a session from before Kohda was added leaves Kohda out", () =
     assert.equal(r.status, 0, r.stderr);
     assert.deepEqual(Object.keys(m.result().repos).sort(), ["backend", "frontend"]);
   } finally { m.clean(); }
+});
+
+test("submit.py hands over the preview, and never one from before the last change", () => {
+  const m = machine();
+  try {
+    const web = m.work("frontend");
+    writeFileSync(join(web, "a.txt"), "two\n");
+    assert.match(m.submit("").stderr, /No preview yet/);
+    assert.match(m.submit("--no-preview", " ").stderr, /Hands the finished work/); // a reason is needed
+    m.git(web, "add", "-A");
+    const pages = [{ path: "/listings", title: "Listings", html: "<p>hi</p>" }];
+    writeFileSync(m.preview, JSON.stringify({ trees: { [web]: m.git(web, "write-tree") }, pages, files: {} }));
+    assert.equal(m.submit("").status, 0);
+    assert.deepEqual(m.result().preview, { pages, files: {} });
+    writeFileSync(join(web, "a.txt"), "three\n");
+    assert.match(m.submit("").stderr, /changed after the preview/);
+    assert.equal(m.submit("--same-preview").status, 0);
+  } finally { m.clean(); }
+});
+
+test("a preview keeps only still pages, styles, pictures and fonts", () => {
+  const data = Buffer.from("x").toString("base64");
+  const got = readDrawn({
+    pages: [{ path: "/listings", title: null, html: "<p>hi</p>" }],
+    files: {
+      "0123456789abcdef.png": { type: "image/png", data }, "0123456789abcdef.js": { type: "text/javascript", data },
+      "../../etc/passwd": { type: "image/png", data }, "page-0.html": { type: "text/css", data },
+    },
+  });
+  assert.deepEqual(got?.pages, [{ path: "/listings", title: "" }]);
+  assert.deepEqual(got?.files.map(f => f.name), ["page-0.html", "0123456789abcdef.png"]);
+  for (const bad of [null, {}, { pages: [] }, { pages: "x" }, { note: "why" }]) assert.equal(readDrawn(bad), null);
+});
+
+test("the preview script is valid Python and explains itself", () => {
+  const root = mkdtempSync(join(tmpdir(), "desk-"));
+  try {
+    writeFileSync(join(root, "preview.py"), PREVIEW_SCRIPT);
+    assert.match(spawnSync("python3", [join(root, "preview.py")], { encoding: "utf8" }).stderr, /--data/);
+  } finally { rmSync(root, { recursive: true }); }
 });
 
 test("the Hub refuses the same files by itself", () => {

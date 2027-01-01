@@ -1,6 +1,6 @@
 // Coding desk: an admin describes a change → the AI codes it (coding.agent.ts) → its changes go on the branch desk/<n>
-// in the API and website repos (and in Kohda's, when it changed) → GitHub runs the checks and Vercel builds a preview
-// (test data only) → the admin approves → merged into main, which Vercel puts live; for Kohda, Render's deploy hook
+// in the API and website repos (and in Kohda's, when it changed) → GitHub runs the checks → the admin looks at the
+// preview the AI made (coding.drawn.ts: a link without sign-in, one hour) and approves → merged into main, which Vercel puts live; for Kohda, Render's deploy hook
 // (coding.kohda.ts).
 //
 // A task can instead be for one of the asking admin's own GitHub repos (targetRepo, coding.repos.ts): then it has a
@@ -21,6 +21,7 @@ import { newId } from "../../utils/id.js";
 import { logger } from "../../utils/logger.js";
 import { notify } from "../notifications/notification.service.js";
 import * as ai from "./coding.agent.js";
+import { endPreview, keepPreview, previewPages } from "./coding.drawn.js";
 import * as github from "./coding.github.js";
 import { ghOf, resolveTarget, type Target, targetOf } from "./coding.repos.js";
 import { deployKohda, kohdaLive } from "./coding.kohda.js";
@@ -80,8 +81,9 @@ export function ownChecks(check: Check, waitedMs: number): Check {
   if (check.state === "waiting" && !check.url && waitedMs > NO_CHECKS_AFTER_MS) return { state: "passed", note: "No automatic checks in this repo" };
   return check;
 }
-/** Deletes the task's AI session (its sandbox, clone and token) once nothing more will be asked of it. */
+/** The task is over: deletes its preview and its AI session (its sandbox, clone and token) once nothing more will be asked of it. */
 async function endTaskSession(t: CodingTask): Promise<CodingTask> {
+  await endPreview(t.id).catch(e => logger.warn("coding desk: preview not deleted", { task: t.number, error: String((e as Error)?.message ?? e).slice(0, 200) }));
   if (!t.sessionId) return t;
   try {
     await ai.endSession(t.sessionId);
@@ -155,7 +157,7 @@ type TaskNews = (t: CodingTask) => Promise<void>;
 const newsListeners: TaskNews[] = [];
 export const onTaskNews = (listener: TaskNews) => void newsListeners.push(listener);
 
-/** The website preview of the task's branch, once Vercel has built it. */
+/** Vercel's test site of the task's branch, once it's built: an extra to click through, never waited for. */
 export const previewUrlOf = (t: CodingTask) =>
   !isOwn(t) && t.repos.frontend?.preview?.state === "passed" && !mergedAny(t) ? github.previewUrl("frontend", branchOf(t)) : null;
 
@@ -190,8 +192,17 @@ function cautions(t: CodingTask) {
     files.some(p => /^backend\/src\/(modules\/(auth|users|settings)|middlewares|auth)\//.test(p) || /^kohda\/src\/kohda\/(api\/security|rag\/access|code\/github)\.py$/.test(p))
       && "It touches sign-in, accounts or permissions. Ask a developer to look at it too.",
     files.some(p => /card-payment|stripe/i.test(p)) && "It touches card payments. Ask a developer to look at it too.",
-    kohdaChanged(t) && "It changes Kohda, which has no preview: only its automatic checks test that part, and the preview still talks to the live Kohda.",
+    kohdaChanged(t) && "It changes Kohda, which has no preview: only its automatic checks test that part.",
+    PREVIEWED.some(r => t.repos[r]?.preview?.state === "failed") && "Vercel couldn't build its test site, so it may not go live after Approve either. Check Vercel first.",
   ].filter((x): x is string => Boolean(x));
+}
+
+const NO_PREVIEW = "No preview: ";
+async function previewOf(t: CodingTask) {
+  const pages = t.status === "ready" ? await previewPages(t.id) : 0;
+  if (pages) return { state: "ready" as const, pages };
+  const why = [...t.log].reverse().find(l => l.text.startsWith(NO_PREVIEW))?.text.slice(NO_PREVIEW.length);
+  return { state: "none" as const, note: why ?? null };
 }
 
 async function view(t: CodingTask) {
@@ -205,6 +216,9 @@ async function view(t: CodingTask) {
     modelName: ai.MODELS[t.model as ai.CodingModel] ?? t.model,
     spentCents: spent(t),
     canResume: Boolean(sessionId),
+    /** The preview to look at before approving (coding.drawn.ts). none: `note` says why. */
+    preview: await previewOf(t),
+    /** Vercel's test site, when there is one. */
     previewUrl: previewUrlOf(t),
     databaseChange: changed(t).some(r => t.repos[r]!.files.some(f => MIGRATION.test(f.path))),
     cautions: cautions(t),
@@ -278,6 +292,7 @@ export async function uploadShot(actor: AuthUser, body: unknown, type: string) {
 
 /** Hands the task to the AI in a new session: fresh from main, or on its branch when work already exists. */
 async function begin(t: CodingTask, request?: string): Promise<CodingTask> {
+  await endPreview(t.id); // it shows the work from before
   const left = t.budgetCents - spent(t);
   if (left < MIN_START) throw badRequest("The budget for this task is used up. Raise it first.");
   const work = { status: "working", problem: null, note: null, waitingSince: null } as const;
@@ -345,6 +360,7 @@ export async function create(actor: AuthUser, input: z.infer<typeof taskBody>) {
 }
 
 async function again(t: CodingTask, text: string) {
+  await endPreview(t.id); // it shows the work from before
   if (t.sessionId) {
     try {
       await ai.askAgain(t.sessionId, text, isOwn(t));
@@ -540,6 +556,8 @@ const submission = z.object({
       content: z.string().optional(),
     })).max(400),
   })),
+  /** What preview.py drew, or { note }: why there is none. Read by coding.drawn.ts. */
+  preview: z.unknown().optional(),
 });
 /** Checked here too, not only by the AI's script: these would change how checks, previews and deployments run. */
 export const isForbidden = (path: string, repo?: RepoKey) =>
@@ -592,11 +610,13 @@ async function publish(t: CodingTask, output: { id: string; text: string }, rema
     }
     repos[repo] = work;
   }
+  const none = await keepPreview(t.id, data.preview);
+  const noted = none ? [NO_PREVIEW + none] : [];
   return save(t, {
     repos, summary, outputId: output.id, status: "checking", problem: null, waitingSince: new Date(),
     ...(isOwn(t)
-      ? { note: "Pull request opened. Waiting for the repository's automatic checks, if it has any.", log: line(t, "Finished coding. Pull request opened, waiting for the repository's checks") }
-      : { note: "Running the automatic checks and building the preview.", log: line(t, `Finished coding${repos.kohda ? " (Kohda too)" : ""}. Running the checks and building the preview`) }),
+      ? { note: "Pull request opened. Waiting for the repository's automatic checks, if it has any.", log: line(t, "Finished coding. Pull request opened, waiting for the repository's checks", ...noted) }
+      : { note: "Running the automatic checks.", log: line(t, `Finished coding${repos.kohda ? " (Kohda too)" : ""}. Running the checks`, ...noted) }),
   });
 }
 
@@ -635,7 +655,7 @@ async function follow(t: CodingTask): Promise<CodingTask> {
   return since(t.waitingSince) > 5 * MINUTE ? park(t, "attention", "The AI stopped before the work was done.", "stopped") : t;
 }
 
-/** After the AI: checks, preview and conflicts decide between checking, ready and attention. */
+/** After the AI: checks and conflicts decide between checking, ready and attention. */
 async function evaluate(t: CodingTask): Promise<CodingTask> {
   if (isOwn(t) && !t.repos.own) return t; // nothing handed over yet
   const repos = { ...t.repos };
@@ -675,22 +695,20 @@ async function evaluate(t: CodingTask): Promise<CodingTask> {
   const failedChecks = work.filter(([, w]) => w.checks?.state === "failed");
   if (failedChecks.length) return park(t, "attention", `The automatic checks found a problem in ${failedChecks.map(([r, w]) => `${nameIn(t, r)} (${w.checks!.note})`).join(" and ")}.`, "checks", { repos });
   if (conflicts.length) return park(t, "attention", `The live code of ${conflicts.map(r => nameIn(t, r)).join(" and ")} changed in the same places since the AI started.`, "conflict", { repos });
-  const failedPreview = work.filter(([, w]) => w.preview?.state === "failed");
-  if (failedPreview.length) return park(t, "attention", `The preview of ${failedPreview.map(([r]) => NAMES[r]).join(" and ")} couldn't be built.`, "preview", { repos });
 
   const noChecks = work.some(([, w]) => w.files.length && w.checks?.state !== "passed");
-  const noPreview = work.some(([r, w]) => hasPreview(r) && w.preview?.state !== "passed");
-  const kohdaNote = repos.kohda?.files.length ? " Kohda's part has no preview: its checks passed, and the preview still uses the live Kohda." : "";
+  const look = (await previewPages(t.id)) ? "Open the preview, then approve." : "There is no preview of it: read the summary, then approve.";
+  const kohdaNote = repos.kohda?.files.length ? " Kohda's part has no preview: its checks passed." : "";
   if (isOwn(t) && settled && !noChecks) {
     const none = repos.own?.checks?.note === "No automatic checks in this repo";
     return park(t, "ready", `${none ? "This repository has no automatic checks." : "Checks passed."} Look at the pull request, then approve to merge it into ${mainOf(t)}.`, null, { repos });
   }
-  if (settled && !noChecks && !noPreview) return park(t, "ready", `Checks passed and the preview is up. Look at it, then approve.${kohdaNote}`, null, { repos });
+  if (settled && !noChecks) return park(t, "ready", `Checks passed. ${look}${kohdaNote}`, null, { repos });
   if (since(t.waitingSince) > 30 * MINUTE) {
-    const what = isOwn(t) ? "The repository's automatic checks haven't finished after 30 minutes. Look at the pull request on GitHub." : noChecks ? "The automatic checks haven't finished after 30 minutes. Are the ci.yml files on main, and is GitHub Actions on?" : "Vercel hasn't reported a preview after 30 minutes. Is each repository connected to its Vercel project?";
-    return park(t, "attention", what, noChecks ? "checks" : "preview", { repos });
+    const what = isOwn(t) ? "The repository's automatic checks haven't finished after 30 minutes. Look at the pull request on GitHub." : noChecks ? "The automatic checks haven't finished after 30 minutes. Are the ci.yml files on main, and is GitHub Actions on?" : "GitHub hasn't said after 30 minutes whether this can be merged. Look at the pull request on GitHub.";
+    return park(t, "attention", what, "checks", { repos });
   }
-  const waits = [noChecks && "running the automatic checks", noPreview && "building the preview"].filter(Boolean).join(" and ") || "finishing up";
+  const waits = noChecks ? "running the automatic checks" : "finishing up";
   return save(t, { repos, status: "checking", problem: null, note: `${waits[0]!.toUpperCase()}${waits.slice(1)}.` });
 }
 

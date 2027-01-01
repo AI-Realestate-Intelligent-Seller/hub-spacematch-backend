@@ -15,9 +15,11 @@
 //   POST /coding/tasks/:id/budget      { budgetCents }
 //   POST /coding/tasks/:id/approve     { heads }   updates the live database (additions only), merges into main → live
 //   POST /coding/tasks/:id/reject      also undoes the task's database change on the test database
+//   POST /coding/tasks/:id/preview     → { url, expiresAt }   the preview's link: no sign-in, one hour
 //   GET  /coding/tasks/:id/database    → { pending: [{ name, sql }], error }   what Approve adds to the live database
 import express, { Router } from "express";
 import { z } from "zod";
+import { makePreviewLink } from "./coding.drawn.js";
 import { previewLink } from "./coding.preview.js";
 import { requireAuth, requireRole } from "../../middlewares/auth.js";
 import { HttpError } from "../../utils/http-error.js";
@@ -45,7 +47,9 @@ codingRoutes.post("/tasks/:id/changes", async (req, res) => void res.json(await 
 codingRoutes.post("/tasks/:id/retry", async (req, res) => void res.json(await service.retry(await idOf(req))));
 codingRoutes.post("/tasks/:id/budget", async (req, res) => void res.json(await service.raiseBudget(await idOf(req), service.budgetBody.parse(req.body).budgetCents)));
 codingRoutes.get("/tasks/:id/database", async (req, res) => void res.json(await service.databaseChange(await idOf(req))));
-// One click into the task's preview, signed in (coding.preview.ts). to: the page to open there.
+// The preview: a link that needs no sign-in, for an hour (coding.drawn.ts).
+codingRoutes.post("/tasks/:id/preview", async (req, res) => void res.json(await makePreviewLink(await service.loadTask(await idOf(req)))));
+// One click into Vercel's test site of the task, signed in (coding.preview.ts). to: the page to open there.
 codingRoutes.post("/tasks/:id/preview-link", async (req, res) =>
   void res.json(previewLink(req.user!, await service.loadTask(await idOf(req)), typeof req.body?.to === "string" ? req.body.to : undefined)));
 codingRoutes.post("/tasks/:id/approve", async (req, res) => void res.json(await service.approve(req.user!, await idOf(req), service.approveBody.parse(req.body))));

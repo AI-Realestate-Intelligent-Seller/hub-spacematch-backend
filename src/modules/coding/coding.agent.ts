@@ -6,6 +6,7 @@ import { serviceUnavailable } from "../../utils/http-error.js";
 import { kohdaQuick } from "../assistant/kohda.client.js";
 import type { CodingTask, Repo } from "./coding.model.js";
 import { OWN, REPOS } from "./coding.model.js";
+import { PREVIEW_SCRIPT } from "./coding.preview-script.js";
 import type { Target } from "./coding.repos.js";
 
 export const MODELS = {
@@ -75,7 +76,12 @@ export const uploadPath = (name: string) => `${UPLOADS}/${name}`;
  *  files are theirs to change). */
 export function submitScript(repos: Record<string, { path: string; main: string }>, own = false) {
   return `#!/usr/bin/env python3
-"""Hands the finished work to the Hub. Usage: python3 ${UPLOADS}/submit.py /tmp/summary.md"""
+"""Hands the finished work to the Hub, with its preview.
+
+  python3 ${UPLOADS}/submit.py /tmp/summary.md                          after preview.py
+  python3 ${UPLOADS}/submit.py /tmp/summary.md --no-preview "<why>"     nothing to see on a page, or it can't run here
+  python3 ${UPLOADS}/submit.py /tmp/summary.md --same-preview           changed since, but it looks the same
+"""
 import base64, json, pathlib, subprocess, sys, time
 
 REPOS = ${JSON.stringify(Object.fromEntries(Object.entries(repos).map(([k, r]) => [k, r.path])))}
@@ -89,7 +95,25 @@ def git(path, *args, check=True):
         sys.exit(f"git {' '.join(args)} failed in {path}: {done.stderr.decode(errors='replace')}")
     return done.stdout
 
-if len(sys.argv) != 2:
+PREVIEW = pathlib.Path("/tmp/hub-preview.json")
+
+def preview(how, why):
+    """The drawn pages, or why there are none. Never pages from before the last change."""
+    if how == "--no-preview":
+        return {"note": why[:300]}
+    if not PREVIEW.exists():
+        sys.exit("No preview yet. The person who approves this looks at one first. Make it with preview.py (run it without "
+                 "anything to see how), then submit again. If nothing can be seen on a page, or it can't run here, submit with: "
+                 '--no-preview "<why, in plain words>"')
+    drawn = json.loads(PREVIEW.read_text())
+    trees = drawn.pop("trees")
+    if how != "--same-preview" and any(git(p, "rev-parse", "HEAD^{tree}").decode().strip() != t for p, t in trees.items()):
+        sys.exit("The code changed after the preview was made. Run preview.py again, then submit. If it still looks exactly "
+                 "the same, submit with --same-preview.")
+    return drawn
+
+how, why = (sys.argv[2:] + ["", ""])[:2]
+if len(sys.argv) < 2 or how not in ("", "--no-preview", "--same-preview") or (how == "--no-preview" and not why.strip()):
     sys.exit(__doc__)
 summary = pathlib.Path(sys.argv[1]).read_text().strip()
 if not summary:
@@ -124,6 +148,7 @@ if not any(r["files"] for r in out["repos"].values()):
     sys.exit("Nothing was changed in any repo.")
 if total > 15_000_000 or sum(len(r["files"]) for r in out["repos"].values()) > 400:
     sys.exit("Too much to submit (15 MB or 400 files at most). Did a build folder or node_modules get in?")
+out["preview"] = preview(how, why)
 target = pathlib.Path("/mnt/session/outputs")
 target.mkdir(parents=True, exist_ok=True)
 (target / f"changes-{int(time.time())}.json").write_text(json.dumps(out))
@@ -141,7 +166,7 @@ export const SYSTEM_PROMPT = `You are the developer behind the SpaceMatch Hub, a
 - ${folder("backend")}: the API. Node 22, Express, TypeScript, Drizzle on Postgres. Features live in src/modules/<feature>.
 - ${folder("kohda")}: Kohda, the Hub's AI assistant. Python 3.12, FastAPI and LangGraph, managed with uv. Code in src/kohda (api/ routes, chat/, graph/, rag/, code/), what it knows about the Hub in agents/spacematch (AGENT.md and skills/*.md: the API calls it may make). The API reaches it through src/modules/assistant (its routes mirror Kohda's). Change it only when the request needs it: a new Hub feature Kohda should know about or use usually means a skill file in agents/spacematch/skills, plus the matching API route.
 - All three are cloned at main. Run \`npm ci\` in the website and API where you work. If the machine's Node is older than 22, install it from npm (\`npm i -g node@22\`). For Kohda: \`pip install uv\` if it's missing, then \`uv sync\`.
-- There is no internet except package registries, and there are no API keys and no database. Don't try to reach the live site or any outside service. Build and test without them.
+- There is no internet except package registries, and there are no API keys and no database (preview.py starts an empty one for itself). Don't try to reach the live site or any outside service. Build and test without them.
 
 ## How to work
 1. Read the code around the change first and follow how it's already done: same patterns, components, names and wording style. Reuse what exists.
@@ -168,6 +193,7 @@ const RUBRIC = `- Everything the request asks for is done, including each point 
 - Only what the request needs was changed, following the patterns of the surrounding code.
 - No secret is in the code, and sign-in and role checks are as strict as before.
 - /tmp/summary.md is in plain language for a non-developer and says where to see the change on the preview.
+- When the change can be seen on a page, the preview shows it, with something on it to judge.
 - After the last change, submit.py was run and printed "Submitted."`;
 
 /** For a task in an admin's own repository (not the Hub): replaces the Hub's instructions for that session. */
@@ -200,10 +226,24 @@ const OWN_RUBRIC = `- Everything the request asks for is done, including each po
 - Only what the request needs was changed, following the patterns of the surrounding code.
 - No secret is in the code, and sign-in and permission checks are as strict as before.
 - /tmp/summary.md is in plain language for a non-developer and says how to try the change.
+- When the change can be seen on a page, the preview shows it, with something on it to judge.
 - After the last change, submit.py was run and printed "Submitted."`;
 
+const preview = (how: string) => `## The preview
+The person who approves this looks at a preview first: still pictures of the pages, on a link that needs no sign-in. When the change can be seen on a page, make one after your last change and before you submit:
+
+${how}
+
+It prints what each page says: read that. A page that shows only an error, a spinner, an empty list or a sign-in is no use. Never change the code for the preview. Then run submit.py. When nothing can be seen on a page, or it really can't run here, submit with --no-preview "<why, in plain words>". In the summary, say which page of the preview shows the change.`;
+const PREVIEW = preview(`    python3 ${UPLOADS}/preview.py /the/page "/another/page >> Button to press" …
+
+It starts the Hub here by itself, on an empty database, signed in as an admin (--as agent, ops or broker for what they see). ">>" presses a button, tab or link by its name first, for a dialog or a tab. Put a few made-up rows in the tables the page shows, in a SQL file outside the repos, and pass it with --data /tmp/sample.sql before the pages: invented names, example.com addresses and 555-01xx phone numbers only. The signed-in person is preview.admin@example.com.`);
+const OWN_PREVIEW = preview(`    python3 ${UPLOADS}/preview.py http://localhost:<port> <the paths of the pages that changed>
+
+Start the site on this machine first (its production build, or its dev server).`);
+
 const outcomeWith = (content: string) => (description: string) => ({ type: "user.define_outcome", description, rubric: { type: "text", content }, max_iterations: 3 });
-const outcome = (description: string, own = false) => outcomeWith(own ? OWN_RUBRIC : RUBRIC)(description);
+const outcome = (description: string, own = false) => outcomeWith(own ? OWN_RUBRIC : RUBRIC)(`${description}\n\n${own ? OWN_PREVIEW : PREVIEW}`);
 
 export function taskText(t: Pick<CodingTask, "title" | "details" | "doneWhen"> & { plan?: string | null }, shots: string[]) {
   return [
@@ -254,7 +294,7 @@ export async function startSession(task: Pick<CodingTask, "model" | "title"> & {
   const { client, toFile } = await anthropic();
   const own = opts.target?.kind === "own" ? opts.target : null;
   const upload = async (body: Buffer, name: string, type: string) => ({ type: "file", file_id: (await client.files.upload({ file: await toFile(body, name, { type }) })).id, mount_path: `/${name}` });
-  const files = [await upload(Buffer.from(own ? ownSubmitScript(own.branch) : SUBMIT_SCRIPT), "submit.py", "text/plain")];
+  const files = [await upload(Buffer.from(own ? ownSubmitScript(own.branch) : SUBMIT_SCRIPT), "submit.py", "text/plain"), await upload(Buffer.from(PREVIEW_SCRIPT), "preview.py", "text/plain")];
   for (const s of opts.shots) files.push(await upload(s.body, s.name, s.type));
   return client.beta.sessions.create({
     agent: { type: "agent_with_overrides", id: config.coding.agentId, model: { id: task.model, effort: "medium" }, ...(own ? { system: OWN_SYSTEM_PROMPT } : {}) },
@@ -347,7 +387,7 @@ export function planLine(e: AgentEvent): string | null {
   return null;
 }
 
-export const changeText = (text: string) => `The admin looked at your work and asks for this change. Keep everything else as it is, update the summary so it describes the whole task, and submit again.\n\n${text}`;
+export const changeText = (text: string) => `The admin looked at your work and asks for this change. Keep everything else as it is, update the summary so it describes the whole task, make the preview again, and submit again.\n\n${text}`;
 
 export async function askAgain(sessionId: string, text: string, own = false) {
   const { client } = await anthropic();
@@ -413,7 +453,8 @@ export async function newestOutput(sessionId: string, known: string | null) {
     if (/^changes-\d+\.json$/.test(f.filename) && (!newest || f.filename > newest.filename)) newest = f;
   }
   if (!newest || newest.id === known) return null;
-  if (newest.size_bytes > 30_000_000) throw new Error("The AI's result is too big.");
+  if (newest.size_bytes > 60_000_000) // the changes and the preview
+    throw new Error("The AI's result is too big.");
   return { id: newest.id, text: await (await client.beta.files.download(newest.id)).text() };
 }
 
@@ -431,6 +472,7 @@ export function eventLine(e: AgentEvent): string | null {
     if (e.name === "bash") {
       const command = String(input.command ?? "");
       if (command.includes("submit.py")) return "Handing over the finished work";
+      if (command.includes("preview.py")) return "Making the preview";
       const run = command.match(/npm (?:ci|install|run [\w:.-]+|test)|uv sync|uv run pytest|ruff check/)?.[0];
       return run ? (/npm (ci|install)|uv sync/.test(run) ? "Getting the project ready" : `Checking the work (${run})`) : null;
     }
