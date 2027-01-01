@@ -94,6 +94,6 @@ Each agent has a personal cash buyer page at /cash/<their name>: a short form fo
 - GET /forms/cash-pages → {items: [{name, mine, path, url}], staff} (staff see every agent's). Hand it over: {"label": "Copy my cash buyer link", "copy": url}, {"label": "Open it", "open": path}.
 
 ## Send to client (decks and guides)
-On Listing decks (/presentations) an agent picks decks and guides and sends one link (/d/<token>) by text, email or copy; the Hub counts the client's opens. The files are made in their browser, so sending is done there: button {"label": "Send to a client", "open": "/presentations"}.
+On Listing decks (/presentations) an agent picks decks and guides and sends one link (/d/<token>) by text, email or copy; the Hub counts the client's opens. You can make the listing presentation PDF yourself (documents skill, POST /documents/deck). Only sending a link whose opens are counted is done on that page: button {"label": "Send to a client", "open": "/presentations"}.
 - GET /doc-shares/mine (staff: ?agentEmail=) → {items: their last 8 sends, each {clientName, channel, titles, url, createdAt, opens, firstOpenedAt, lastOpenedAt}}. "Did Maria open the decks I sent?": answer from opens and lastOpenedAt.
 
