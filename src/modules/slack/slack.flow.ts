@@ -272,8 +272,8 @@ export async function handleKohdaEvent(e: SlackEvent): Promise<boolean> {
   if (!mine && (thread || (e.channel_type === "im" && e.thread_ts))) return false; // another conversation
   const actor = await adminFor(e.user);
   if (mine) {
-    if (!actor) await slack.post(e.channel, root, NOT_ADMIN);
-    else if (!(await locked(mine.id, t => reply(t, actor, text, e)))) await slack.post(e.channel, root, BUSY);
+    if (!actor) return false; // anyone may talk to Kohda in this thread; only admins steer its coding task
+    if (!(await locked(mine.id, t => reply(t, actor, text, e)))) await slack.post(e.channel, root, BUSY);
     return true;
   }
   if (!actor || (await kindOf(text)) !== "code") return false;

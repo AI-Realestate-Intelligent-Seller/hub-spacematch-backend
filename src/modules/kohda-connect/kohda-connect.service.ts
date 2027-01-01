@@ -243,7 +243,7 @@ export async function removeSlack(actor: AuthUser, team: string) {
   return slack();
 }
 
-// ---- Settings › App connections › Slack: each person's own account. Kohda keeps the access and uses it as them.
+// ---- Settings › App connections › Slack: an admin's own account. Kohda keeps the access and uses it as them.
 
 const MY_SLACK = "/settings?app=slack"; // Kohda adds &slack=connected · cancelled · other-team · expired · failed
 const asPerson = (user: AuthUser): kohda.Person => ({ id: user.id, email: user.email.toLowerCase(), name: user.name, role: user.role });
@@ -252,10 +252,12 @@ const asPerson = (user: AuthUser): kohda.Person => ({ id: user.id, email: user.e
 export async function mySlack(user: AuthUser) {
   const [c, audience] = await Promise.all([connection(), audienceNow()]);
   if (!c || !maySee(audience, user)) return { on: false, available: false, workspaces: [], connection: null };
-  return { on: true, ...(await kohda.ownSlack(c.panelId, open(c.secret, PURPOSE), asPerson(user))) };
+  const mine = await kohda.ownSlack(c.panelId, open(c.secret, PURPOSE), asPerson(user));
+  return { on: true, ...mine, available: mine.available && user.role === "admin" }; // connecting is for admins; others can still disconnect
 }
 
 export async function connectMySlack(user: AuthUser) {
+  if (user.role !== "admin") throw forbidden("Only admins can connect Slack. You can talk to Kohda in Slack without it.");
   const [c, audience] = await Promise.all([connected(), audienceNow()]);
   if (!maySee(audience, user)) throw forbidden("Kohda isn't switched on for you yet. Ask an admin.");
   return kohda.startOwnSlack(c.panelId, open(c.secret, PURPOSE), { ...asPerson(user), back: MY_SLACK });

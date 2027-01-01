@@ -25,6 +25,13 @@ test("popup buttons only where Kohda's bot is; the older bot's plan is as before
   assert.deepEqual(buttons(kohdaTeam("T123"), "Questions:\n- None").map(b => b.text.text), ["Build it", "Change the plan", "Cancel"]);
 });
 
+test("only admins connect their own Slack", async () => {
+  const { connectMySlack } = await import("../../src/modules/kohda-connect/kohda-connect.service.js");
+  for (const role of ["broker", "ops", "agent"] as const) {
+    await assert.rejects(connectMySlack({ id: "u", email: "a@example.com", name: "A", role }), /Only admins can connect Slack/);
+  }
+});
+
 test("long questions still fit on a Slack button", () => {
   const q = Array.from({ length: 8 }, (_, i) => `${i} ${'"why" '.repeat(200)}`);
   const value = askButton("answers", "Answer", { t: "row1", q }).value as string;

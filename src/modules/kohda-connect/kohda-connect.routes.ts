@@ -2,7 +2,7 @@
 // Anyone signed in:
 //   GET    /chat       → { chat: "hub" } or { chat: "standalone", panelId, script }   which chat this person gets
 //   GET    /token      → { token }   who is signed in, for Kohda (10 minutes); 403 when the new chat isn't on for them
-//   GET    /my-slack   → { on, available, workspaces, connection }   their own Slack account (Settings › App connections)
+//   GET    /my-slack   → { on, available, workspaces, connection }   their own Slack account (Settings › App connections; connecting is for admins)
 //   POST   /my-slack   → { url }   Slack's Allow page, which leads back to Settings · DELETE /my-slack   disconnect
 // Admins (Admin › Kohda):
 //   GET    /           → { configured, audience, connection, project, problem, skills }
