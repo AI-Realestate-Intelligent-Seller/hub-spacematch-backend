@@ -1,5 +1,5 @@
 // Google Gemini (generativelanguage API), called with fetch so no SDK is needed. Used by Voice Fill to turn the
-// ElevenLabs transcript into the form's fields, and by Kohda to edit or make images (generateImage). Key: GEMINI_API_KEY (Google AI Studio, https://aistudio.google.com/apikey).
+// ElevenLabs transcript into the form's fields, by Reels as the backup transcript (reel-transcribe.ts), and by Kohda to edit or make images (generateImage). Key: GEMINI_API_KEY (Google AI Studio, https://aistudio.google.com/apikey).
 import { config } from "../../config/index.js";
 
 const API = "https://generativelanguage.googleapis.com/v1beta/models";
@@ -25,11 +25,19 @@ type GeminiResponse = {
 const BUSY = new Set([429, 500, 503, 504]);
 const pause = (ms: number) => new Promise(r => setTimeout(r, ms));
 
+type JsonRequest = {
+  model: string; system: string; user: string; schema: object; signal?: AbortSignal;
+  /** Sound to listen to, each after its label. */
+  audio?: { label: string; mimeType: string; data: Buffer }[];
+  /** How long one model may take (default 20 s). */
+  timeoutMs?: number;
+};
+
 /**
  * One answer that must match `schema` (standard JSON Schema), as parsed JSON. Tries `model`, then each of
  * `fallbacks`; a busy model gets one quick retry before moving on. Other errors stop at once.
  */
-export async function generateJson(req: { model: string; fallbacks?: string[]; system: string; user: string; schema: object; signal?: AbortSignal }): Promise<Record<string, unknown>> {
+export async function generateJson(req: JsonRequest & { fallbacks?: string[] }): Promise<Record<string, unknown>> {
   const models = [...new Set([req.model, ...(req.fallbacks ?? [])])];
   let last: unknown;
   for (const model of models) {
@@ -48,11 +56,12 @@ export async function generateJson(req: { model: string; fallbacks?: string[]; s
   throw last;
 }
 
-async function generateOnce(req: { model: string; system: string; user: string; schema: object; signal?: AbortSignal }): Promise<Record<string, unknown>> {
+async function generateOnce(req: JsonRequest): Promise<Record<string, unknown>> {
   const apiKey = config.gemini.apiKey;
   if (!apiKey) throw new GeminiError("The Gemini key isn't set (GEMINI_API_KEY).", 501);
-  // A model that hasn't answered in 20 s is treated as busy, so the next one is tried while the agent waits.
-  const timeout = AbortSignal.timeout(20_000);
+  // A model that hasn't answered in time is treated as busy, so the next one is tried while the agent waits.
+  const ms = req.timeoutMs ?? 20_000;
+  const timeout = AbortSignal.timeout(ms);
   const signal = req.signal ? AbortSignal.any([req.signal, timeout]) : timeout;
   let res: Response;
   try {
@@ -62,12 +71,12 @@ async function generateOnce(req: { model: string; system: string; user: string; 
     signal,
     body: JSON.stringify({
       systemInstruction: { parts: [{ text: req.system }] },
-      contents: [{ role: "user", parts: [{ text: req.user }] }],
+      contents: [{ role: "user", parts: [{ text: req.user }, ...(req.audio ?? []).flatMap(a => [{ text: a.label }, { inlineData: { mimeType: a.mimeType, data: a.data.toString("base64") } }])] }],
       generationConfig: { responseMimeType: "application/json", responseJsonSchema: req.schema, temperature: 0 },
     }),
     });
   } catch (e) {
-    if (timeout.aborted && !req.signal?.aborted) throw new GeminiError(`Gemini (${req.model}) didn't answer in 20 seconds.`, 504);
+    if (timeout.aborted && !req.signal?.aborted) throw new GeminiError(`Gemini (${req.model}) didn't answer in ${ms / 1000} seconds.`, 504);
     throw new GeminiError(`Couldn't reach Gemini: ${e instanceof Error ? e.message : String(e)}`, 503);
   }
   const json = (await res.json().catch(() => ({}))) as GeminiResponse;

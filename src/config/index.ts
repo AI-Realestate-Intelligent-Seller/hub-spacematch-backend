@@ -86,6 +86,7 @@ export const config = {
     driveKey: env.REEL_DRIVE_PRIVATE_KEY,
     driveFolders: env.REEL_DRIVE_FOLDERS,
     scribeKey: env.REEL_SCRIBE_KEY,
+    transcribeModels: splitList(env.REEL_TRANSCRIBE_MODELS), // Gemini, the backup
     anthropicKey,
     anthropicModel: env.REEL_ANTHROPIC_MODEL,
     plannerKey: openaiKey,

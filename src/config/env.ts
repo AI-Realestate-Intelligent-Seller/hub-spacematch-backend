@@ -138,6 +138,8 @@ const EnvSchema = z.object({
   COOK_COUNTY_APP_TOKEN: optionalString,
   // Google AI Studio key for Gemini (https://aistudio.google.com/apikey).
   GEMINI_API_KEY: optionalString,
+  // Reels: Gemini models that write the transcript when ElevenLabs can't (no credits, an outage). Tried in order.
+  REEL_TRANSCRIBE_MODELS: z.string().trim().default("gemini-flash-lite-latest,gemini-3.5-flash-lite,gemini-flash-latest"),
   // Kohda's image editing and making (POST /assistant/images): providers in order (the next is the backup when one
   // can't, e.g. no quota), then each provider's models, tried in order (a missing one is skipped).
   IMAGE_PROVIDERS: z.string().trim().default("openai,gemini"),

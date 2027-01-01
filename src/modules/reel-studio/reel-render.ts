@@ -12,10 +12,12 @@ import { z } from "zod";
 import { logger } from "../../utils/logger.js";
 import { config } from "../../config/index.js";
 import { putObject, signedDownloadUrl } from "../../integrations/storage/storage.client.js";
+import { geminiConfigured } from "../../integrations/gemini/gemini.client.js";
 import { downloadDriveClip } from "./reel-drive.js";
 import { fishSpeak } from "./reel-voice.js";
 import { type AiPlacement, agentEffects, aiOnly, aiPicks, effectPicksSchema, mergeEffects, shiftForTrims } from "./reel-picks.js";
 import { parseSceneLog, sceneArgs, sceneTimes, splitAtScenes } from "./reel-scenes.js";
+import { geminiTranscribe } from "./reel-transcribe.js";
 import { isStudioTransition, renderStudioTransition } from "./reel-studio-transitions.js";
 import { effectsJsonSchema, FPS, joinGraph, studioSeconds, type MappedEffects, mapEffects, musicLibrary, NO_EFFECTS, parseEffects, renderGraphic, SOUNDS, zoomFilter } from "./reel-effects.js";
 import { type Caption, type EditEffects, type EditSegment, type EffectPick, type Output, type ReelOrder, TRANSITIONS } from "./reel.model.js";
@@ -53,7 +55,24 @@ async function streamTo(path: string, response: Response, append: boolean, signa
   await pipeline(Readable.fromWeb(response.body as Parameters<typeof Readable.fromWeb>[0]), createWriteStream(path, { flags: append ? "a" : "w" }), { signal });
 }
 
-async function transcribe(audio: string, signal: AbortSignal) {
+/** ElevenLabs, and Gemini when it can't (no credits left, an outage). With both down, the order says both reasons. */
+export async function transcribe(audio: string, signal: AbortSignal, first = scribe, backup = geminiConfigured() ? geminiTranscribe : null): Promise<Word[]> {
+  try {
+    return await first(audio, signal);
+  } catch (error) {
+    if (signal.aborted || !backup) throw error;
+    logger.warn("Reel transcript: ElevenLabs failed, using Gemini", { error: String(error).slice(0, 300) });
+    try {
+      return await backup(audio, signal);
+    } catch (second) {
+      if (signal.aborted) throw second;
+      const said = (e: unknown) => (e instanceof Error ? e.message : String(e)).slice(0, 200);
+      throw new Error(`${said(error)} The Gemini backup failed too: ${said(second)}`);
+    }
+  }
+}
+
+async function scribe(audio: string, signal: AbortSignal) {
   const key = config.reelStudio.scribeKey;
   if (!key) throw new Error("Reel transcription is not configured.");
   const form = new FormData();
@@ -366,7 +385,7 @@ export const headlineFits = (graphics: { start: number; end: number }[]) => !gra
 export const renderIo = {
   readObject: async (key: string, signal: AbortSignal) => fetch(await signedDownloadUrl(key), { signal }),
   downloadDriveClip,
-  transcribe,
+  transcribe: (audio: string, signal: AbortSignal): Promise<Word[]> => transcribe(audio, signal),
   plan,
   changeVoice,
   speak: fishSpeak,
@@ -376,7 +395,7 @@ export const renderIo = {
 /** Use the submitted clip order when the planner is unavailable. Scribe can still caption it. */
 export const testRenderIo: typeof renderIo = {
   ...renderIo,
-  transcribe: config.reelStudio.scribeKey ? transcribe : async () => [],
+  transcribe: config.reelStudio.scribeKey ? renderIo.transcribe : async () => [],
   plan: async (_order, clips, length) => {
     let remaining = length;
     const segments: EditSegment[] = [];
